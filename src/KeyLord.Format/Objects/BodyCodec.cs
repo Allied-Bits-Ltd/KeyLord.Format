@@ -73,11 +73,15 @@ public static class BodyCodec
             case ObjectKind.Tombstone:
                 return DecodeTombstone(Validate(kind, body));
             default:
-                return new UnknownBody(kind, body);
+                return new UnknownBody(kind, body.Detach());
         }
     }
 
-    /// <summary>Encodes a body into the body element of an object.</summary>
+    /// <summary>
+    /// Encodes a body into the body element of an object. An empty Text value is not written, so a field, custom field or
+    /// history item that ends up empty is dropped; that is allowed only when it carries nothing else (for a custom field:
+    /// no caption, not secret, no unknown elements). Otherwise the call fails rather than lose data.
+    /// </summary>
     /// <param name="body">The body.</param>
     /// <returns>A container with tag 0x0002.</returns>
     /// <exception cref="ArgumentException">The body breaks a format rule, for example a limit or the field identifier pattern.</exception>
@@ -94,6 +98,8 @@ public static class BodyCodec
         };
     }
 
+    private static IReadOnlyList<TlvElement> Extra(IReadOnlyList<TlvElement>? unknown) => unknown ?? [];
+
     private static VaultFormatException Corrupt() => new(FormatError.Corrupt, "The object body is malformed.");
 
     private static IReadOnlyList<TlvElement> Validate(ObjectKind kind, TlvElement body)
@@ -107,7 +113,7 @@ public static class BodyCodec
     }
 
     private static IReadOnlyList<TlvElement> UnknownOf(IReadOnlyList<TlvElement> children, ushort[] knownTags) =>
-        children.Where(c => Array.IndexOf(knownTags, c.Tag) < 0).ToArray();
+        children.Where(c => Array.IndexOf(knownTags, c.Tag) < 0).Select(static c => c.Detach()).ToArray();
 
     private static TlvElement? First(IReadOnlyList<TlvElement> children, ushort tag)
     {
@@ -278,7 +284,7 @@ public static class BodyCodec
             TlvElement.OfTimestamp(ModifiedTag, folder.Modified),
         };
         AddOptionalString(children, LabelTag, folder.Label, FormatLimits.MaxStringLength);
-        children.AddRange(folder.UnknownElements);
+        children.AddRange(Extra(folder.UnknownElements));
         return TlvElement.OfContainer(BodyTag, children);
     }
 
@@ -289,7 +295,7 @@ public static class BodyCodec
             TlvElement.OfTimestamp(DeletedAtTag, tombstone.DeletedAt),
             TlvElement.OfInt64(PreviousKindTag, (long)tombstone.PreviousKind),
         };
-        children.AddRange(tombstone.UnknownElements);
+        children.AddRange(Extra(tombstone.UnknownElements));
         return TlvElement.OfContainer(BodyTag, children);
     }
 
@@ -352,13 +358,13 @@ public static class BodyCodec
             }
         }
 
-        items.AddRange(record.HistoryUnknownElements);
+        items.AddRange(Extra(record.HistoryUnknownElements));
         if (items.Count > 0)
         {
             children.Add(TlvElement.OfContainer(HistoryTag, items));
         }
 
-        children.AddRange(record.UnknownElements);
+        children.AddRange(Extra(record.UnknownElements));
         return TlvElement.OfContainer(BodyTag, children);
     }
 
@@ -373,11 +379,16 @@ public static class BodyCodec
         var value = EncodeValue(field.Value);
         if (value is null)
         {
+            if (Extra(field.UnknownElements).Count > 0)
+            {
+                throw new ArgumentException("An empty field carries elements that would be lost.", nameof(field));
+            }
+
             return null;
         }
 
         var children = new List<TlvElement> { TlvElement.OfString(FieldIdTag, field.FieldId), value };
-        children.AddRange(field.UnknownElements);
+        children.AddRange(Extra(field.UnknownElements));
         return TlvElement.OfContainer(tag, children);
     }
 
@@ -393,12 +404,17 @@ public static class BodyCodec
         var value = EncodeValue(field.Value);
         if (value is null)
         {
+            if (caption.Length > 0 || field.Secret || Extra(field.UnknownElements).Count > 0)
+            {
+                throw new ArgumentException("An empty custom field carries data that would be lost.", nameof(field));
+            }
+
             return null;
         }
 
         var children = new List<TlvElement> { TlvElement.OfBool(SecretTag, field.Secret), value };
         AddOptionalString(children, CaptionTag, caption, FormatLimits.MaxStringLength);
-        children.AddRange(field.UnknownElements);
+        children.AddRange(Extra(field.UnknownElements));
         return TlvElement.OfContainer(CustomFieldTag, children);
     }
 
@@ -439,7 +455,7 @@ public static class BodyCodec
             children.Add(TlvElement.OfInt64(WarnDaysTag, days));
         }
 
-        children.AddRange(expiry.UnknownElements);
+        children.AddRange(Extra(expiry.UnknownElements));
         return TlvElement.OfContainer(ExpiryTag, children);
     }
 
@@ -460,6 +476,11 @@ public static class BodyCodec
 
         if (count == 0)
         {
+            if (Extra(item.UnknownElements).Count > 0)
+            {
+                throw new ArgumentException("An empty history item carries elements that would be lost.", nameof(item));
+            }
+
             return null;
         }
 
@@ -473,7 +494,7 @@ public static class BodyCodec
             children.Add(TlvElement.OfTimestamp(ChangedAtTag, changedAt));
         }
 
-        children.AddRange(item.UnknownElements);
+        children.AddRange(Extra(item.UnknownElements));
         return TlvElement.OfContainer(HistoryItemTag, children);
     }
 

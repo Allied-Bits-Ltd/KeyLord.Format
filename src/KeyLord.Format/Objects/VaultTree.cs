@@ -21,7 +21,10 @@ public sealed class VaultTree
     /// <summary>Gets the objects that the repairs moved to the root, ordered by identifier: orphan folders, records and unknown Kinds, cycle members and folders that were too deep.</summary>
     public IReadOnlyList<Id16> MovedToRoot { get; }
 
-    /// <summary>Builds the tree of the live objects.</summary>
+    /// <summary>
+    /// Builds the tree of the live objects. Of a chain of folders deeper than 64 levels only the topmost over-deep folder moves
+    /// to the root; the folders below it then count their depth from it.
+    /// </summary>
     /// <param name="live">The live objects. Tombstones, deleted-set shards, device states, epoch recipients and re-identification key history do not take part in the tree.</param>
     /// <returns>The tree.</returns>
     /// <exception cref="ArgumentException">Two nodes have the same identifier.</exception>

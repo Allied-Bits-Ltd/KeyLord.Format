@@ -191,13 +191,13 @@ public static class ObjectPlaintextCodec
             infoElement.Single(WriterVersionTag)?.AsString(),
             infoElement.Single(ConflictOfTag)?.AsId())
         {
-            UnknownElements = infoElement.Children.Where(static c => !c.IsKnown).ToArray(),
+            UnknownElements = infoElement.Children.Where(static c => !c.IsKnown).Select(static c => c.Detach()).ToArray(),
         };
 
         result = new ObjectPlaintext(
             info,
             bodyElement.AsKnown(bodyChildren),
-            root.Where(static e => !e.IsKnown).ToArray(),
+            root.Where(static e => !e.IsKnown).Select(static e => e.Detach()).ToArray(),
             unknownBytes + bodyUnknown);
         failure = PlaintextFailure.None;
         return true;

@@ -218,6 +218,30 @@ public sealed class TlvElement
     internal static TlvElement Decoded(ushort tag, TlvType type, ReadOnlyMemory<byte> value, IReadOnlyList<TlvElement> children, ReadOnlyMemory<byte> raw)
         => new(tag, type, value, children, false, raw);
 
+    /// <summary>
+    /// Returns a deep copy that shares no memory with this element: the value, the exact bytes and every child are copied.
+    /// Use it to keep an element after the buffer it was decoded from is wiped or reused.
+    /// </summary>
+    /// <returns>The copy, with the same tag, type, raw bytes and known flag.</returns>
+    public TlvElement Detach()
+    {
+        ReadOnlyMemory<byte> value;
+        ReadOnlyMemory<byte>? raw = null;
+        if (Raw is { } original)
+        {
+            var copy = original.ToArray();
+            raw = copy;
+            value = copy.AsMemory(TlvHeader.Size);
+        }
+        else
+        {
+            value = Value.IsEmpty ? Value : Value.ToArray();
+        }
+
+        var children = Children.Count == 0 ? Children : Children.Select(static c => c.Detach()).ToArray();
+        return new TlvElement(Tag, Type, value, children, IsKnown, raw);
+    }
+
     /// <summary>Returns a built copy without raw bytes; children are stripped recursively.</summary>
     /// <returns>The copy.</returns>
     internal TlvElement StripRaw()
