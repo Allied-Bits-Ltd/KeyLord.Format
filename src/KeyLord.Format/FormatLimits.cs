@@ -1,0 +1,88 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format;
+
+/// <summary>The size and count limits of the vault file format.</summary>
+public static class FormatLimits
+{
+    /// <summary>Maximum key block length in bytes.</summary>
+    public const int MaxKeyBlockLength = 2_097_152;
+
+    /// <summary>Maximum number of key slots.</summary>
+    public const int MaxSlots = 32;
+
+    /// <summary>Maximum number of links in the key block.</summary>
+    public const int MaxLinks = 4_096;
+
+    /// <summary>Maximum number of objects in a vault.</summary>
+    public const int MaxObjects = 500_000;
+
+    /// <summary>Maximum sealed object length in bytes (the manifest excepted).</summary>
+    public const int MaxSealedObjectLength = 4_194_388;
+
+    /// <summary>Maximum object plaintext length in bytes.</summary>
+    public const int MaxObjectPlaintextLength = 4_194_304;
+
+    /// <summary>Maximum manifest plaintext length in bytes.</summary>
+    public const int MaxManifestPlaintextLength = 67_108_864;
+
+    /// <summary>Maximum file length in bytes.</summary>
+    public const long MaxFileLength = 4_294_967_296L;
+
+    /// <summary>Maximum length of a string value in bytes, Notes excepted.</summary>
+    public const int MaxStringLength = 65_536;
+
+    /// <summary>Maximum length of a Notes value in bytes.</summary>
+    public const int MaxNotesLength = 1_048_576;
+
+    /// <summary>Maximum length of a binary field value in bytes.</summary>
+    public const int MaxBinaryLength = 65_536;
+
+    /// <summary>Maximum length of a certificate value in bytes.</summary>
+    public const int MaxCertificateLength = 65_536;
+
+    /// <summary>Maximum length of a PGP public key value in bytes.</summary>
+    public const int MaxPgpPublicKeyLength = 262_144;
+
+    /// <summary>Maximum length of a PGP message value in bytes.</summary>
+    public const int MaxPgpMessageLength = 16_384;
+
+    /// <summary>Size of an attachment chunk in bytes.</summary>
+    public const int ChunkSize = 1_047_552;
+
+    /// <summary>Maximum attachment size in bytes.</summary>
+    public const long MaxAttachmentSize = 268_435_456L;
+
+    /// <summary>Maximum number of fields in a record.</summary>
+    public const int MaxFieldsPerRecord = 256;
+
+    /// <summary>Maximum number of fields in a history item.</summary>
+    public const int MaxFieldsPerHistoryItem = 32;
+
+    /// <summary>Maximum number of history items in a record.</summary>
+    public const int MaxHistoryItems = 1_000;
+
+    /// <summary>Maximum number of unknown bytes preserved per object.</summary>
+    public const int MaxUnknownBytesPerObject = 65_536;
+
+    /// <summary>Maximum container nesting depth.</summary>
+    public const int MaxDepth = 8;
+
+    /// <summary>Maximum folder depth.</summary>
+    public const int MaxFolderDepth = 64;
+
+    /// <summary>Maximum number of ancestors in a change record.</summary>
+    public const int MaxAncestors = 32;
+
+    /// <summary>Maximum number of introduced pairs.</summary>
+    public const int MaxIntroducedPairs = 2_048;
+
+    /// <summary>Maximum Lamport clock value.</summary>
+    public const long MaxLamport = 4_611_686_018_427_387_904L;
+
+    /// <summary>Maximum epoch number.</summary>
+    public const long MaxEpoch = 4_294_967_295L;
+
+    /// <summary>The highest <c>format_minor</c> value this reader knows.</summary>
+    public const int KnownFormatMinor = 0;
+}
