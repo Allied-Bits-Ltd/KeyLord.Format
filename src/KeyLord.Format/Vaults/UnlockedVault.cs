@@ -90,7 +90,10 @@ public sealed class UnlockedVault : IDisposable
     /// <summary>Gets the device states, one per writing device. Their content is unverified.</summary>
     public IReadOnlyList<DeviceStateInfo> DeviceStates { get; }
 
-    /// <summary>Gets the tree view: effective parents after orphan and cycle repair, and hidden objects.</summary>
+    /// <summary>
+    /// Gets the tree view: effective parents after orphan and cycle repair, and hidden objects. Objects of unknown Kinds stay in
+    /// the tree for cascades; consumers filter unknown Kinds and derived-ID Kinds out of display themselves.
+    /// </summary>
     public VaultTree Tree { get; }
 
     /// <summary>Gets the keys of the current epoch.</summary>

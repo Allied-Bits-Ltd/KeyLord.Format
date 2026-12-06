@@ -107,7 +107,7 @@ public sealed class KeyBlockSummary
 /// <summary>The public data of one slot, as a trust store pins it.</summary>
 /// <param name="SlotId">The slot identifier.</param>
 /// <param name="SlotType">The slot type.</param>
-/// <param name="SlotContextHash">SHA-256 of the slot's SlotContext; null for slots of an unknown type and malformed slots of a known type.</param>
+/// <param name="SlotContextHash">SHA-256 of the slot's 32-byte SlotContext (itself a SHA-256 value, as <see cref="SlotContext.Compute"/> returns it), exactly as the trust store lists it; null for slots of an unknown type and malformed slots of a known type.</param>
 /// <param name="IsUsable">Whether this reader can unlock with the slot: a passphrase slot within the reader bounds. False for every other slot.</param>
 /// <param name="Kdf">The Argon2id parameters of a passphrase slot; null otherwise.</param>
 /// <param name="KdfSalt">The salt of a passphrase slot; null otherwise.</param>

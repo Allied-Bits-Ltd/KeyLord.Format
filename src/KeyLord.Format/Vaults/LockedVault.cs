@@ -23,6 +23,10 @@ using KeyLord.Format.Objects.Bodies;
 /// failure the stream is partly consumed and this instance is spent: further unlocks throw <see cref="InvalidOperationException"/>,
 /// and the caller reads the file again. After a successful unlock, further unlocks also throw.
 /// </para>
+/// <para>
+/// An instance is single-use and runs one unlock at a time: a call made while another is running throws
+/// <see cref="InvalidOperationException"/> before any key derivation.
+/// </para>
 /// </remarks>
 public sealed class LockedVault
 {
@@ -33,7 +37,7 @@ public sealed class LockedVault
     private readonly byte[] _keyBlockBytes;
     private readonly KeyBlock _keyBlock;
     private readonly VaultContext _context;
-    private State _state;
+    private int _state;
 
     /// <summary>Initializes a new instance of the <see cref="LockedVault"/> class.</summary>
     /// <param name="source">The stream, positioned right after the key block.</param>
@@ -56,6 +60,7 @@ public sealed class LockedVault
     private enum State
     {
         Ready,
+        Unlocking,
         Spent,
         Unlocked,
     }
@@ -70,6 +75,11 @@ public sealed class LockedVault
     /// Unlocks the vault with a passphrase slot and reads the rest of the file: the manifest and every object, with all file
     /// consistency checks. Objects that authenticate but fail a later check are quarantined.
     /// </summary>
+    /// <remarks>
+    /// A successful unlock proves the credentials and the file's internal consistency, not that the key block is trusted. The
+    /// caller completes the trust decision (from <see cref="KeyBlock"/>, the verified recipients and its trust store) before
+    /// acting on the content: before showing it as trusted, saving, merging or unlocking automatically again.
+    /// </remarks>
     /// <param name="slotId">The passphrase slot to use. Only this slot runs Argon2id.</param>
     /// <param name="passphrase">The passphrase. The caller owns and wipes it.</param>
     /// <returns>The unlocked vault. The caller disposes it.</returns>
@@ -78,7 +88,7 @@ public sealed class LockedVault
     /// is not a usable passphrase slot, wrong passphrase), with the same message each time; otherwise
     /// <see cref="FormatError.Tampered"/>, <see cref="FormatError.Corrupt"/> or <see cref="FormatError.UnsupportedVersion"/>.
     /// </exception>
-    /// <exception cref="InvalidOperationException">This instance is spent or already unlocked.</exception>
+    /// <exception cref="InvalidOperationException">This instance is spent, already unlocked, or another unlock is running.</exception>
     public UnlockedVault UnlockWithPassphrase(Id16 slotId, ReadOnlySpan<char> passphrase)
         => UnlockWithPassphrase(slotId, passphrase, Argon2id.Derive);
 
@@ -90,28 +100,45 @@ public sealed class LockedVault
     internal UnlockedVault UnlockWithPassphrase(Id16 slotId, ReadOnlySpan<char> passphrase, KdfFunction deriveKey)
     {
         ArgumentNullException.ThrowIfNull(deriveKey);
-        if (_state != State.Ready)
+        var previous = (State)Interlocked.CompareExchange(ref _state, (int)State.Unlocking, (int)State.Ready);
+        if (previous != State.Ready)
         {
-            throw new InvalidOperationException(_state == State.Unlocked
-                ? "The vault has already been unlocked; read the file again to unlock it again."
-                : "An earlier unlock failed after reading part of the file; read the file again.");
+            throw new InvalidOperationException(previous switch
+            {
+                State.Unlocked => "The vault has already been unlocked; read the file again to unlock it again.",
+                State.Unlocking => "Another unlock of this instance is running.",
+                _ => "An earlier unlock failed after reading part of the file; read the file again.",
+            });
         }
 
-        var core = _keyBlock.Core;
-        var vdk = core.Slots.FirstOrDefault(s => s.SlotId == slotId) is PassphraseSlot { IsUsable: true } slot
-            ? slot.TryUnwrapVdk(passphrase, Header.VaultId, core.Epoch, core.EpochVerifyKey.Span, deriveKey)
-            : null;
+        SecretBuffer? vdk = null;
+        try
+        {
+            var core = _keyBlock.Core;
+            vdk = core.Slots.FirstOrDefault(s => s.SlotId == slotId) is PassphraseSlot { IsUsable: true } slot
+                ? slot.TryUnwrapVdk(passphrase, Header.VaultId, core.Epoch, core.EpochVerifyKey.Span, deriveKey)
+                : null;
+        }
+        finally
+        {
+            // No byte of the file has been read yet, so the instance stays usable.
+            if (vdk is null)
+            {
+                Volatile.Write(ref _state, (int)State.Ready);
+            }
+        }
+
         if (vdk is null)
         {
             throw new VaultFormatException(FormatError.WrongCredentials, WrongCredentialsDetail);
         }
 
-        _state = State.Spent;
-        var keys = VaultKeys.FromVdk(vdk, Header.VaultId, core.Epoch);
+        Volatile.Write(ref _state, (int)State.Spent);
+        var keys = VaultKeys.FromVdk(vdk, Header.VaultId, _keyBlock.Core.Epoch);
         try
         {
             var vault = Open(keys);
-            _state = State.Unlocked;
+            Volatile.Write(ref _state, (int)State.Unlocked);
             return vault;
         }
         catch
@@ -134,6 +161,15 @@ public sealed class LockedVault
         _ => QuarantineReason.MalformedPlaintext,
     };
 
+    /// <summary>
+    /// Tells whether an exception thrown while decoding authenticated plaintext means that the plaintext is malformed. Such an
+    /// object is quarantined instead of failing the whole open.
+    /// </summary>
+    /// <param name="ex">The exception.</param>
+    /// <returns>True for the exception types a decoder can raise on bad input.</returns>
+    internal static bool IsDecodeFailure(Exception ex)
+        => ex is VaultFormatException or ArgumentException or InvalidOperationException or OverflowException or IndexOutOfRangeException or FormatException;
+
     private static byte FirstByte(Id16 id)
     {
         Span<byte> bytes = stackalloc byte[16];
@@ -145,23 +181,26 @@ public sealed class LockedVault
     private static QuarantineReason? DecodeObject(SealedObject sealedObject, byte[] plaintext, DerivedIdChecker checker, out VaultObject? result)
     {
         result = null;
-        if (!ObjectPlaintextCodec.TryDecode(plaintext, out var decoded, out var failure))
-        {
-            return ReasonFor(failure);
-        }
-
-        var info = decoded!.Info;
+        ObjectPlaintext? decoded;
         IObjectBody body;
         try
         {
-            body = BodyCodec.Decode(info.Kind, decoded.Body);
+            if (!ObjectPlaintextCodec.TryDecode(plaintext, out decoded, out var failure))
+            {
+                return ReasonFor(failure);
+            }
+
+            body = BodyCodec.Decode(decoded!.Info.Kind, decoded.Body);
         }
-        catch (VaultFormatException)
+        catch (Exception ex) when (IsDecodeFailure(ex))
         {
             return QuarantineReason.MalformedPlaintext;
         }
 
-        if (!sealedObject.ObjectId.IsUuidV4 || !checker.HasRequiredId(sealedObject.ObjectId, info, body))
+        var info = decoded.Info;
+        if (!sealedObject.ObjectId.IsUuidV4
+            || !checker.HasRequiredId(sealedObject.ObjectId, info, body)
+            || checker.IsForeignAtDerivedId(sealedObject.ObjectId, info))
         {
             return QuarantineReason.InvalidObjectId;
         }
@@ -231,6 +270,7 @@ public sealed class LockedVault
         CheckEpoch(sealedManifest);
         if (!sealedManifest.TryUnseal(keys, out var plaintext))
         {
+            CryptographicOperations.ZeroMemory(plaintext);
             throw Tampered("The manifest does not authenticate.");
         }
 
@@ -351,13 +391,19 @@ public sealed class LockedVault
     private void CheckReIdHistory(List<VaultObject> objects)
     {
         var reIdLinks = _keyBlock.Lineage.Where(static l => l.ReId).OrderBy(static l => l.Epoch).ToArray();
+        var found = objects.FirstOrDefault(static o => o.Kind == ObjectKind.ReIdKeyHistory)?.Body as ReIdKeyHistoryBody;
         if (reIdLinks.Length == 0)
         {
+            // Without re-ID epochs a history is optional, but its entries must still be exactly the re-ID epochs: none.
+            if (found is { Entries.Count: > 0 })
+            {
+                throw Tampered("The re-ID key history lists epochs that did not re-ID the vault.");
+            }
+
             return;
         }
 
-        var history = objects.FirstOrDefault(static o => o.Kind == ObjectKind.ReIdKeyHistory)?.Body as ReIdKeyHistoryBody
-            ?? throw Tampered("The lineage has re-ID epochs but the file has no valid re-ID key history.");
+        var history = found ?? throw Tampered("The lineage has re-ID epochs but the file has no valid re-ID key history.");
         if (history.Entries.Count != reIdLinks.Length)
         {
             throw Tampered("The re-ID key history does not list exactly the re-ID epochs.");
@@ -382,13 +428,29 @@ public sealed class LockedVault
         private readonly VaultKeys _keys;
         private readonly Id16 _recipientsId;
         private readonly Id16 _historyId;
-        private Dictionary<Id16, byte>? _shards;
+        private readonly Dictionary<Id16, byte> _shards;
 
         internal DerivedIdChecker(VaultKeys keys)
         {
             _keys = keys;
             _recipientsId = DerivedIds.EpochRecipients(keys);
             _historyId = DerivedIds.ReIdKeyHistory(keys);
+            _shards = Enumerable.Range(0, 256).ToDictionary(s => DerivedIds.DeletedShard(keys, (byte)s), static s => (byte)s);
+        }
+
+        /// <summary>
+        /// Tells whether an object of another Kind sits at a derived identifier: the epoch recipients, the re-ID key history, a
+        /// deleted-set shard, or the device state of the device named in its own ObjectInfo. Derived identifiers accept only
+        /// their own Kind.
+        /// </summary>
+        internal bool IsForeignAtDerivedId(Id16 objectId, ObjectInfo info)
+        {
+            var required = objectId == _recipientsId ? ObjectKind.EpochRecipients
+                : objectId == _historyId ? ObjectKind.ReIdKeyHistory
+                : _shards.ContainsKey(objectId) ? ObjectKind.DeletedSetShard
+                : objectId == DerivedIds.DeviceState(_keys, info.DeviceId) ? ObjectKind.DeviceState
+                : (ObjectKind?)null;
+            return required is { } kind && kind != info.Kind;
         }
 
         internal bool HasRequiredId(Id16 objectId, ObjectInfo info, IObjectBody body) => info.Kind switch
@@ -402,7 +464,6 @@ public sealed class LockedVault
 
         private bool IsShardId(Id16 objectId, DeletedSetShardBody shard)
         {
-            _shards ??= Enumerable.Range(0, 256).ToDictionary(s => DerivedIds.DeletedShard(_keys, (byte)s), static s => (byte)s);
             return _shards.TryGetValue(objectId, out var s) && shard.Entries.All(e => FirstByte(e.ObjectId) == s);
         }
     }

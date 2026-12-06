@@ -105,6 +105,10 @@ public sealed class VaultTree
         _parents.TryGetValue(id, out var parent) ? parent : throw new ArgumentException("The object is not in the tree.", nameof(id));
 
     /// <summary>Tells whether the object is hidden: an orphan attachment or chunk, or anything below one.</summary>
+    /// <remarks>
+    /// Objects of unknown Kinds stay in the tree so that cascades follow their <c>Parent</c>, and are not hidden here. Consumers
+    /// filter unknown Kinds and derived-ID Kinds out of display themselves.
+    /// </remarks>
     /// <param name="id">The object identifier.</param>
     /// <returns>True if the object is not shown.</returns>
     /// <exception cref="ArgumentException">The object is not in the tree.</exception>
