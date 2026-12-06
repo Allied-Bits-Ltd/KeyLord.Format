@@ -117,6 +117,77 @@ public class ManifestTests
     }
 
     [Fact]
+    public void RoundTrip_KeepsUnknownIgnorableElementsInVaultInfo()
+    {
+        var info = InfoChildren();
+        info.Add(TlvElement.OfBytes(0x8010, new byte[] { 4, 5, 6 }));
+        var root = new List<TlvElement>
+        {
+            TlvElement.OfContainer(InfoTag, info),
+            TlvElement.OfBytes(DigestTag, new byte[32]),
+            TlvElement.OfContainer(ObjectsTag, [Ref(IdOf(1))]),
+        };
+        var bytes = Seal(root);
+        var decoded = ManifestCodec.Decode(bytes, 0);
+        Array.Clear(bytes);
+        Assert.Single(decoded.Info.UnknownElements);
+        Assert.Equal(new byte[] { 4, 5, 6 }, decoded.Info.UnknownElements[0].Value.ToArray());
+
+        var again = ManifestCodec.Decode(ManifestCodec.Encode(decoded), 0);
+        Assert.Single(again.Info.UnknownElements);
+        Assert.Equal(0x8010, again.Info.UnknownElements[0].Tag);
+        Assert.Equal(new byte[] { 4, 5, 6 }, again.Info.UnknownElements[0].Value.ToArray());
+    }
+
+    [Fact]
+    public void Encode_EmitsUnknownElementsInAscendingTagOrder()
+    {
+        var m = Sample(1);
+        m = m with
+        {
+            Info = m.Info with { UnknownElements = [TlvElement.OfBytes(0x8030, new byte[1]), TlvElement.OfBytes(0x8010, new byte[1])] },
+            UnknownElements = [TlvElement.OfBytes(0x8030, new byte[1]), TlvElement.OfBytes(0x8010, new byte[1])],
+        };
+        var decoded = ManifestCodec.Decode(ManifestCodec.Encode(m), 0);
+        Assert.Equal(new ushort[] { 0x8010, 0x8030 }, decoded.UnknownElements.Select(static e => e.Tag).ToArray());
+        Assert.Equal(new ushort[] { 0x8010, 0x8030 }, decoded.Info.UnknownElements.Select(static e => e.Tag).ToArray());
+    }
+
+    [Theory]
+    [InlineData(0x0010, false)]
+    [InlineData(0x0001, false)]
+    [InlineData(0x8005, true)]
+    [InlineData(0xFFFF, false)]
+    [InlineData(0xFFFF, true)]
+    public void Encode_RejectsBadUnknownElements(int tag, bool inInfo)
+    {
+        var m = Sample(1);
+        var bad = new TlvElement[] { TlvElement.OfBytes((ushort)tag, new byte[1]) };
+        m = inInfo ? m with { Info = m.Info with { UnknownElements = bad } } : m with { UnknownElements = bad };
+        Assert.Throws<ArgumentException>(() => ManifestCodec.Encode(m));
+    }
+
+    [Fact]
+    public void Decode_SortsByUnsignedRawBytes()
+    {
+        var low = Id16.Parse("01000000-0000-4000-8000-000000000000");
+        var high = Id16.Parse("80000000-0000-4000-8000-000000000000");
+        Assert.True(low.CompareTo(high) < 0);
+        ManifestCodec.Decode(Seal(Root([Ref(low), Ref(high)])), 0);
+        AssertCorrupt(() => ManifestCodec.Decode(Seal(Root([Ref(high), Ref(low)])), 0));
+
+        var a = Id16.Parse("11111111-1111-4111-8fff-ffffffffffff");
+        var b = Id16.Parse("11111111-1111-4111-9000-000000000000");
+        ManifestCodec.Decode(Seal(Root([Ref(a), Ref(b)])), 0);
+        AssertCorrupt(() => ManifestCodec.Decode(Seal(Root([Ref(b), Ref(a)])), 0));
+
+        var hiDiffers = Id16.Parse("11111111-1111-4111-ffff-ffffffffffff");
+        var next = Id16.Parse("11111111-1111-4112-0000-000000000000");
+        ManifestCodec.Decode(Seal(Root([Ref(hiDiffers), Ref(next)])), 0);
+        AssertCorrupt(() => ManifestCodec.Decode(Seal(Root([Ref(next), Ref(hiDiffers)])), 0));
+    }
+
+    [Fact]
     public void Decode_SurvivesWipingTheInputBuffer()
     {
         var root = Root([Ref(IdOf(1))]);

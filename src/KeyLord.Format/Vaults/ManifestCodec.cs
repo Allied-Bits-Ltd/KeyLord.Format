@@ -47,7 +47,7 @@ public static class ManifestCodec
     /// <summary>Decodes a manifest plaintext.</summary>
     /// <param name="plaintext">The decrypted bytes.</param>
     /// <param name="formatMinor">The <c>format_minor</c> of the file header; it decides how an unknown critical tag is reported.</param>
-    /// <returns>The manifest. It shares no memory with <paramref name="plaintext"/>, so the caller may wipe the input.</returns>
+    /// <returns>The manifest; unknown ignorable elements are kept at the root and inside the vault information, but not inside entries. It shares no memory with <paramref name="plaintext"/>, so the caller may wipe the input.</returns>
     /// <exception cref="VaultFormatException">
     /// The plaintext is malformed (<see cref="FormatError.Corrupt"/>), or holds an unknown critical tag
     /// (<see cref="FormatError.UnsupportedVersion"/> when <paramref name="formatMinor"/> is newer than this reader knows, otherwise <see cref="FormatError.Corrupt"/>).
@@ -93,7 +93,10 @@ public static class ManifestCodec
             info.Single(SavedAtTag)!.AsTimestamp(),
             info.Single(WriterTag)!.AsString(),
             info.Single(WriterDeviceIdTag)!.AsId(),
-            info.Single(VaultNameTag)?.AsString());
+            info.Single(VaultNameTag)?.AsString())
+        {
+            UnknownElements = info.Children.Where(static e => !e.IsKnown).Select(static e => e.Detach()).ToArray(),
+        };
 
         return new Manifest(
             manifestInfo,
@@ -138,6 +141,8 @@ public static class ManifestCodec
             }
         }
 
+        ValidateUnknown(manifest.UnknownElements, RootSchema, nameof(manifest));
+        ValidateUnknown(manifest.Info.UnknownElements, InfoSchema, nameof(manifest));
         var infoChildren = new List<TlvElement>
         {
             TlvElement.OfInt64(RevisionTag, manifest.Info.Revision),
@@ -149,6 +154,8 @@ public static class ManifestCodec
         {
             infoChildren.Add(TlvElement.OfString(VaultNameTag, name));
         }
+
+        infoChildren.AddRange(manifest.Info.UnknownElements.OrderBy(static e => e.Tag));
 
         var root = new List<TlvElement>
         {
@@ -165,11 +172,22 @@ public static class ManifestCodec
                         TlvElement.OfBytes(SealedDigestTag, e.SealedDigest),
                     }))),
         };
-        root.AddRange(manifest.UnknownElements);
+        root.AddRange(manifest.UnknownElements.OrderBy(static e => e.Tag));
 
         var unpadded = TlvEncoder.EncodedLength(root);
         root.Add(Padding.Create(unpadded, FormatLimits.MaxManifestPlaintextLength));
         return TlvEncoder.Encode(root);
+    }
+
+    private static void ValidateUnknown(IReadOnlyList<TlvElement> elements, TlvSchema schema, string paramName)
+    {
+        foreach (var element in elements)
+        {
+            if (element.Tag == Padding.Tag || !element.IsIgnorable || schema.TryGetRule(element.Tag, out _))
+            {
+                throw new ArgumentException("An unknown element must be ignorable and must not use a known tag.", paramName);
+            }
+        }
     }
 
     /// <summary>Computes the key block digest a manifest carries: SHA-256 of the header followed by the key block.</summary>
