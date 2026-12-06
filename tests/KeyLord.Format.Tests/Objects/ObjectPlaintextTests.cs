@@ -39,6 +39,16 @@ public class ObjectPlaintextTests
         new((ObjectKind)kind, 5, Device, Stamp, new[] { Change }, Id16.Parse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), "app 1.2", null);
 
     [Fact]
+    public void Encode_NullUnknownElements_WrittenAsNone()
+    {
+        var info = new ObjectInfo((ObjectKind)UnknownKind, 1, Device, Stamp, [], null, null, null) { UnknownElements = null! };
+        Assert.Empty(info.UnknownElements);
+        var plaintext = ObjectPlaintextCodec.Encode(info, SmallBody(), null);
+        Assert.Empty(ObjectPlaintextCodec.Decode(plaintext).Info.UnknownElements);
+        Assert.Throws<ArgumentException>(() => ObjectPlaintextCodec.Encode(info, SmallBody(), [null!]));
+    }
+
+    [Fact]
     public void Decode_MissingPadding_IsCorrupt()
     {
         var bytes = Build(InfoChildren(UnknownKind, 1), padding: false);

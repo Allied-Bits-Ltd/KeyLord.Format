@@ -23,6 +23,15 @@ public sealed record ObjectInfo(
     string? WriterVersion,
     Id16? ConflictOf)
 {
-    /// <summary>Gets the elements of the header that this reader does not know, kept so that they are written back unchanged.</summary>
-    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+    private readonly IReadOnlyList<TlvElement> _unknownElements = [];
+
+    /// <summary>
+    /// Gets the elements of the header that this reader does not know, kept so that they are written back unchanged. Setting
+    /// null stores an empty list.
+    /// </summary>
+    public IReadOnlyList<TlvElement> UnknownElements
+    {
+        get => _unknownElements;
+        init => _unknownElements = value ?? [];
+    }
 }

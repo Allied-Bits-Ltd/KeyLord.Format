@@ -2,10 +2,12 @@
 
 namespace KeyLord.Format.Vaults;
 
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using KeyLord.Format.Crypto;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Objects;
+using KeyLord.Format.Objects.Bodies;
 using KeyLord.Format.Tlv;
 
 /// <summary>Seals objects and the manifest and writes a whole file: the parts that creating and saving a vault share.</summary>
@@ -31,25 +33,77 @@ internal static class VaultAssembler
         IReadOnlyList<TlvElement> unknownRootElements,
         IRandomSource random)
     {
-        ArgumentNullException.ThrowIfNull(keys);
-        ArgumentNullException.ThrowIfNull(info);
-        ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(unknownRootElements);
-        ArgumentNullException.ThrowIfNull(random);
-        if (objectId == Id16.Nil)
-        {
-            throw new ArgumentException("Only the manifest has the zero identifier.", nameof(objectId));
-        }
-
-        if (body.Kind != info.Kind)
-        {
-            throw new ArgumentException("The body does not belong to the Kind in the object information.", nameof(body));
-        }
-
-        var plaintext = ObjectPlaintextCodec.Encode(info, BodyCodec.Encode(body), unknownRootElements);
+        var plaintext = EncodeObject(keys, objectId, info, body, unknownRootElements, random);
         try
         {
             return SealedObject.Seal(keys, keyBlockId, objectId, changeId, plaintext, random);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    /// <summary>
+    /// Encodes and seals a non-manifest object version and returns it as a reader sees it after opening the file: the plaintext
+    /// is decoded again, so nothing is written that cannot be read back. The plaintext is wiped; the returned object shares no
+    /// memory with it, and a chunk's data is dropped as on open.
+    /// </summary>
+    /// <param name="keys">The keys of the current epoch.</param>
+    /// <param name="keyBlockId">The KeyBlockId of the current epoch.</param>
+    /// <param name="objectId">The object identifier; not zero.</param>
+    /// <param name="changeId">The change identifier of the new version.</param>
+    /// <param name="info">The object information.</param>
+    /// <param name="body">The body.</param>
+    /// <param name="unknownRootElements">Unknown root-level elements to write back.</param>
+    /// <param name="random">The random source for the nonce.</param>
+    /// <returns>The decoded version, with its sealed bytes.</returns>
+    /// <exception cref="ArgumentException">The object breaks a format rule.</exception>
+    internal static VaultObject SealVersion(
+        VaultKeys keys,
+        Id16 keyBlockId,
+        Id16 objectId,
+        Id16 changeId,
+        ObjectInfo info,
+        IObjectBody body,
+        IReadOnlyList<TlvElement> unknownRootElements,
+        IRandomSource random)
+    {
+        var plaintext = EncodeObject(keys, objectId, info, body, unknownRootElements, random);
+        try
+        {
+            ObjectPlaintext? decoded;
+            IObjectBody decodedBody;
+            try
+            {
+                if (!ObjectPlaintextCodec.TryDecode(plaintext, out decoded, out _))
+                {
+                    throw new ArgumentException("The object does not decode after encoding.", nameof(info));
+                }
+
+                decodedBody = BodyCodec.Decode(decoded!.Info.Kind, decoded.Body);
+            }
+            catch (VaultFormatException)
+            {
+                throw new ArgumentException("The body breaks a rule of its Kind.", nameof(body));
+            }
+
+            if (decodedBody is ChunkBody chunk)
+            {
+                if (MemoryMarshal.TryGetArray(chunk.Data, out var segment))
+                {
+                    CryptographicOperations.ZeroMemory(segment.AsSpan());
+                }
+
+                decodedBody = chunk with { Data = ReadOnlyMemory<byte>.Empty };
+            }
+
+            var sealedObject = SealedObject.Seal(keys, keyBlockId, objectId, changeId, plaintext, random);
+            return new VaultObject(objectId, changeId, decoded.Info, decodedBody, decoded.UnknownBytes)
+            {
+                UnknownRootElements = decoded.UnknownRootElements,
+                Sealed = sealedObject,
+            };
         }
         finally
         {
@@ -186,6 +240,32 @@ internal static class VaultAssembler
         {
             destination.Write(sealedObject.Bytes.Span);
         }
+    }
+
+    private static byte[] EncodeObject(
+        VaultKeys keys,
+        Id16 objectId,
+        ObjectInfo info,
+        IObjectBody body,
+        IReadOnlyList<TlvElement> unknownRootElements,
+        IRandomSource random)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(unknownRootElements);
+        ArgumentNullException.ThrowIfNull(random);
+        if (objectId == Id16.Nil)
+        {
+            throw new ArgumentException("Only the manifest has the zero identifier.", nameof(objectId));
+        }
+
+        if (body.Kind != info.Kind)
+        {
+            throw new ArgumentException("The body does not belong to the Kind in the object information.", nameof(body));
+        }
+
+        return ObjectPlaintextCodec.Encode(info, BodyCodec.Encode(body), unknownRootElements);
     }
 
     private static VaultHeader CheckHeader(ReadOnlySpan<byte> header32)

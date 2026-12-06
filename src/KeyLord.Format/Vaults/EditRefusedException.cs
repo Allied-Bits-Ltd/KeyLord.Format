@@ -1,0 +1,72 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Vaults;
+
+/// <summary>Why a save refused a change set.</summary>
+public enum EditRefusal
+{
+    /// <summary>The identifier is not that of a live object of this vault: it is unknown, deleted or removed.</summary>
+    UnknownObject,
+
+    /// <summary>The object holds more than 64 KiB of data this reader does not understand; it can be read and deleted, not edited.</summary>
+    UnknownDataTooLarge,
+
+    /// <summary>The object, or an object the save would have to change, is quarantined.</summary>
+    QuarantinedObject,
+
+    /// <summary>
+    /// The change is not allowed for the object's Kind: an unknown Kind or a derived-identifier Kind cannot be edited, chunks are
+    /// immutable, only folders, records and attachments can be moved, and only attachments have content to replace.
+    /// </summary>
+    NotEditableKind,
+
+    /// <summary>The new body has another Kind than the object.</summary>
+    KindChange,
+
+    /// <summary>
+    /// The parent is not a live object of a suitable Kind (a folder for folders and records, a record for attachments), or the
+    /// move would put a folder below itself.
+    /// </summary>
+    UnsuitableParent,
+
+    /// <summary>The new Lamport value would exceed 2^62.</summary>
+    LamportOverflow,
+
+    /// <summary>The file would hold more than 500,000 objects.</summary>
+    TooManyObjects,
+}
+
+/// <summary>A save refused a change set before anything was written; the vault is unchanged.</summary>
+#pragma warning disable RCS1194 // The constructor shape is part of the public contract.
+public sealed class EditRefusedException : InvalidOperationException
+#pragma warning restore RCS1194
+{
+    /// <summary>Initializes a new instance of the <see cref="EditRefusedException"/> class.</summary>
+    /// <param name="reason">Why the change set was refused.</param>
+    /// <param name="objectId">The object the refusal concerns, if any.</param>
+    public EditRefusedException(EditRefusal reason, Id16? objectId = null)
+        : base(MessageFor(reason))
+    {
+        Reason = reason;
+        ObjectId = objectId;
+    }
+
+    /// <summary>Gets why the change set was refused.</summary>
+    public EditRefusal Reason { get; }
+
+    /// <summary>Gets the object the refusal concerns, if any.</summary>
+    public Id16? ObjectId { get; }
+
+    private static string MessageFor(EditRefusal reason) => reason switch
+    {
+        EditRefusal.UnknownObject => "The object is not a live object of this vault.",
+        EditRefusal.UnknownDataTooLarge => "The object holds data of a newer version and cannot be edited.",
+        EditRefusal.QuarantinedObject => "The object is quarantined.",
+        EditRefusal.NotEditableKind => "Objects of this Kind cannot be changed this way.",
+        EditRefusal.KindChange => "An object keeps its Kind.",
+        EditRefusal.UnsuitableParent => "The parent is not suitable for the object.",
+        EditRefusal.LamportOverflow => "The object's clock cannot advance any further.",
+        EditRefusal.TooManyObjects => "A vault holds at most 500,000 objects.",
+        _ => "The change was refused.",
+    };
+}

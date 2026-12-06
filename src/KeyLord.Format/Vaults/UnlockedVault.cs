@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using KeyLord.Format.Attachments;
 using KeyLord.Format.Crypto;
+using KeyLord.Format.IO;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
@@ -13,10 +14,15 @@ using KeyLord.Format.Objects.Bodies;
 /// <summary>
 /// An open vault: its header, key block, manifest and objects, with the keys of the current epoch. Dispose it to wipe the keys.
 /// </summary>
+/// <remarks>
+/// A successful save replaces the manifest, the objects, the device states and the tree with the saved state. An instance is
+/// not safe for concurrent use.
+/// </remarks>
 public sealed class UnlockedVault : IDisposable
 {
     private readonly VaultKeys _keys;
-    private readonly Dictionary<Id16, VaultObject> _byId;
+    private Dictionary<Id16, VaultObject> _byId;
+    private HashSet<Id16> _sealedIds;
     private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="UnlockedVault"/> class. It only stores state; every check runs before.</summary>
@@ -59,11 +65,9 @@ public sealed class UnlockedVault : IDisposable
         Tree = tree;
         Context = context;
         _byId = objects.ToDictionary(static o => o.ObjectId);
+        _sealedIds = sealedInOrder.Select(static s => s.ObjectId).ToHashSet();
         KeyBlockSummary = new KeyBlockSummary(header, keyBlock);
-        DeviceStates = objects
-            .Where(static o => o.Body is DeviceStateBody)
-            .Select(static o => new DeviceStateInfo(o.Info.DeviceId, (DeviceStateBody)o.Body))
-            .ToArray();
+        DeviceStates = StatesOf(objects);
     }
 
     /// <summary>Gets the header.</summary>
@@ -76,7 +80,7 @@ public sealed class UnlockedVault : IDisposable
     public ManifestInfo Manifest => FullManifest.Info;
 
     /// <summary>Gets the objects that authenticated and decoded, in file order (ascending by identifier).</summary>
-    public IReadOnlyList<VaultObject> Objects { get; }
+    public IReadOnlyList<VaultObject> Objects { get; private set; }
 
     /// <summary>Gets the objects that are kept but not used.</summary>
     public IReadOnlyList<QuarantinedObject> Quarantined { get; }
@@ -88,13 +92,13 @@ public sealed class UnlockedVault : IDisposable
     public IReadOnlyList<RecipientInfo> Recipients { get; }
 
     /// <summary>Gets the device states, one per writing device. Their content is unverified.</summary>
-    public IReadOnlyList<DeviceStateInfo> DeviceStates { get; }
+    public IReadOnlyList<DeviceStateInfo> DeviceStates { get; private set; }
 
     /// <summary>
     /// Gets the tree view: effective parents after orphan and cycle repair, and hidden objects. Objects of unknown Kinds stay in
     /// the tree for cascades; consumers filter unknown Kinds and derived-ID Kinds out of display themselves.
     /// </summary>
-    public VaultTree Tree { get; }
+    public VaultTree Tree { get; private set; }
 
     /// <summary>Gets the keys of the current epoch.</summary>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
@@ -108,7 +112,7 @@ public sealed class UnlockedVault : IDisposable
     }
 
     /// <summary>Gets the manifest with its unknown elements.</summary>
-    internal Manifest FullManifest { get; }
+    internal Manifest FullManifest { get; private set; }
 
     /// <summary>Gets the randomness and clock used by saves.</summary>
     internal VaultContext Context { get; }
@@ -120,13 +124,87 @@ public sealed class UnlockedVault : IDisposable
     internal byte[] KeyBlockBytes { get; }
 
     /// <summary>Gets the sealed objects in file order, the manifest excluded, quarantined objects included.</summary>
-    internal IReadOnlyList<SealedObject> SealedInOrder { get; }
+    internal IReadOnlyList<SealedObject> SealedInOrder { get; private set; }
 
     /// <summary>Builds the tree view over decoded objects.</summary>
     /// <param name="objects">The decoded objects.</param>
     /// <returns>The tree.</returns>
     internal static VaultTree BuildTree(IEnumerable<VaultObject> objects)
         => VaultTree.Build(objects.Select(static o => new VaultTreeNode(o.ObjectId, o.Kind, o.Info.Parent, o.Info.Lamport, o.Info.DeviceId, o.ChangeId)));
+
+    /// <summary>Begins a change set for this vault. Nothing changes until the change set is saved.</summary>
+    /// <returns>The empty change set; its vault name starts as the current one.</returns>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public VaultChangeSet BeginChanges()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new VaultChangeSet(this, Manifest.VaultName);
+    }
+
+    /// <summary>
+    /// Saves the vault with a change set, without credentials: changed objects get new versions sealed under the current
+    /// epoch, unchanged objects (quarantined ones and objects of newer versions included) are copied byte for byte, the
+    /// writer's device state and the manifest are rewritten, and the header and key block are copied unchanged.
+    /// </summary>
+    /// <remarks>
+    /// The whole new state is built before the first byte is written, so a refused change set writes nothing. The vault takes
+    /// the new state only after the last byte has been written and <paramref name="destination"/> has been flushed; after any
+    /// exception it is unchanged and can be saved again.
+    /// </remarks>
+    /// <param name="changes">A change set of this vault that has not been saved yet.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="destination">The stream to write the whole file to; it is flushed but not disposed.</param>
+    /// <param name="options">Device-local state; null for none.</param>
+    /// <exception cref="EditRefusedException">A change is not allowed; nothing was written.</exception>
+    /// <exception cref="ArgumentException">
+    /// The change set belongs to another vault, the destination is not writable, or a body, name or writer value breaks a format
+    /// rule.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The change set has already been saved, or a content stream cannot be read again.</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public void Save(VaultChangeSet changes, WriterIdentity writer, Stream destination, SaveOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(destination);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("The destination is not writable.", nameof(destination));
+        }
+
+        var result = SaveEngine.Build(this, changes, writer, options ?? new SaveOptions());
+        Write(destination, result);
+        destination.Flush();
+        Commit(result, changes);
+    }
+
+    /// <summary>
+    /// Saves the vault with a change set, as <see cref="Save"/> does, and replaces the file atomically. The vault takes the new
+    /// state only after the replacement succeeded; after any exception it is unchanged and can be saved again.
+    /// </summary>
+    /// <param name="changes">A change set of this vault that has not been saved yet.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="path">The vault file to create or replace.</param>
+    /// <param name="writeOptions">Backup and fallback settings of the atomic replacement; null for the defaults.</param>
+    /// <param name="options">Device-local state; null for none.</param>
+    /// <exception cref="EditRefusedException">A change is not allowed; nothing was written.</exception>
+    /// <exception cref="ArgumentException">The change set belongs to another vault, or a value breaks a format rule.</exception>
+    /// <exception cref="InvalidOperationException">The change set has already been saved, or a content stream cannot be read again.</exception>
+    /// <exception cref="IOException">The file could not be replaced.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file or its folder cannot be written.</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public void SaveToFile(VaultChangeSet changes, WriterIdentity writer, string path, AtomicWriteOptions? writeOptions = null, SaveOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var result = SaveEngine.Build(this, changes, writer, options ?? new SaveOptions());
+        AtomicFileWriter.Write(path, stream => Write(stream, result), writeOptions);
+        Commit(result, changes);
+    }
 
     /// <summary>Finds an object that authenticated and decoded.</summary>
     /// <param name="id">The object identifier.</param>
@@ -172,6 +250,11 @@ public sealed class UnlockedVault : IDisposable
         }
     }
 
+    /// <summary>Tells whether the file holds an object with the given identifier, decoded or quarantined.</summary>
+    /// <param name="id">The object identifier.</param>
+    /// <returns>True if the identifier is taken.</returns>
+    internal bool HoldsObject(Id16 id) => _sealedIds.Contains(id);
+
     /// <summary>Wipes the vault data key and the epoch key.</summary>
     public void Dispose()
     {
@@ -181,6 +264,12 @@ public sealed class UnlockedVault : IDisposable
             _keys.Dispose();
         }
     }
+
+    private static DeviceStateInfo[] StatesOf(IEnumerable<VaultObject> objects)
+        => objects
+            .Where(static o => o.Body is DeviceStateBody)
+            .Select(static o => new DeviceStateInfo(o.Info.DeviceId, (DeviceStateBody)o.Body))
+            .ToArray();
 
     private static void Wipe(ReadOnlyMemory<byte> data)
     {
@@ -214,5 +303,21 @@ public sealed class UnlockedVault : IDisposable
         {
             CryptographicOperations.ZeroMemory(plaintext);
         }
+    }
+
+    private void Write(Stream destination, SaveResult result)
+        => VaultAssembler.Write(destination, HeaderBytes, KeyBlockBytes, result.SealedManifest, result.SealedInOrder);
+
+    /// <summary>Takes the saved state. Quarantined objects and the recipients are unchanged by a save.</summary>
+    private void Commit(SaveResult result, VaultChangeSet changes)
+    {
+        FullManifest = result.Manifest;
+        SealedInOrder = result.SealedInOrder;
+        Objects = result.Objects;
+        Tree = result.Tree;
+        _byId = result.Objects.ToDictionary(static o => o.ObjectId);
+        _sealedIds = result.SealedInOrder.Select(static s => s.ObjectId).ToHashSet();
+        DeviceStates = StatesOf(result.Objects);
+        changes.MarkSaved();
     }
 }

@@ -117,12 +117,15 @@ public static class ObjectPlaintextCodec
             infoChildren.Add(TlvElement.OfId(ConflictOfTag, TlvType.ObjectRef, conflictOf));
         }
 
-        infoChildren.AddRange(info.UnknownElements);
+        infoChildren.AddRange(info.UnknownElements ?? []);
 
         var root = new List<TlvElement> { TlvElement.OfContainer(InfoTag, infoChildren), body };
         if (unknownRootElements is not null)
         {
-            root.AddRange(unknownRootElements);
+            foreach (var element in unknownRootElements)
+            {
+                root.Add(element ?? throw new ArgumentException("An unknown root element is null.", nameof(unknownRootElements)));
+            }
         }
 
         var unpadded = TlvEncoder.EncodedLength(root);

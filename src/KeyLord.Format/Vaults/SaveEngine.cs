@@ -1,0 +1,733 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Vaults;
+
+using System.Security.Cryptography;
+using KeyLord.Format.Attachments;
+using KeyLord.Format.Crypto;
+using KeyLord.Format.Objects;
+using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.Tlv;
+
+/// <summary>
+/// Builds the complete next state of a vault from a change set: the new and changed objects, the device state of the writer,
+/// the manifest and the file layout. It never touches the vault; the caller writes the result and commits it.
+/// </summary>
+internal sealed class SaveEngine
+{
+    private static readonly TimeSpan GoneDevicePruneAge = TimeSpan.FromDays(180);
+
+    private readonly UnlockedVault _vault;
+    private readonly VaultKeys _keys;
+    private readonly Id16 _keyBlockId;
+    private readonly WriterIdentity _writer;
+    private readonly SaveOptions _options;
+    private readonly IRandomSource _random;
+    private readonly DateTimeOffset _clock;
+    private readonly VaultTimestamp _now;
+    private readonly Dictionary<Id16, VaultObject> _stored;
+    private readonly Dictionary<Id16, SealedObject> _sealed;
+    private readonly HashSet<Id16> _quarantined;
+    private readonly Dictionary<Id16, List<Id16>> _children = [];
+    private readonly Dictionary<Id16, Pending> _pending = [];
+    private readonly List<Id16> _order = [];
+    private readonly Dictionary<Id16, VaultObject> _removedChunks = [];
+
+    private SaveEngine(UnlockedVault vault, WriterIdentity writer, SaveOptions options)
+    {
+        _vault = vault;
+        _keys = vault.Keys;
+        _keyBlockId = vault.KeyBlock.KeyBlockId;
+        _writer = writer;
+        _options = options;
+        _random = vault.Context.Random;
+        _clock = vault.Context.Time.GetUtcNow();
+        _now = VaultTimestamp.FromDateTimeOffset(_clock);
+        _sealed = vault.SealedInOrder.ToDictionary(static s => s.ObjectId);
+        _quarantined = vault.Quarantined.Select(static q => q.ObjectId).ToHashSet();
+        _stored = new Dictionary<Id16, VaultObject>(vault.Objects.Count);
+        foreach (var stored in vault.Objects)
+        {
+            // The sealed bytes the vault read or wrote are the only source of truth for an unchanged object.
+            if (!_sealed.TryGetValue(stored.ObjectId, out var sealedObject) || sealedObject.ChangeId != stored.ChangeId)
+            {
+                throw new InvalidOperationException("The vault's objects do not match its sealed objects.");
+            }
+
+            _stored.Add(stored.ObjectId, stored);
+            if (stored.Info.Parent is { } parent)
+            {
+                AddChild(parent, stored.ObjectId);
+            }
+        }
+    }
+
+    /// <summary>Checks the object cap.</summary>
+    /// <param name="objectCountAfterSave">The number of objects the file would hold, the manifest excluded.</param>
+    /// <exception cref="EditRefusedException">More than 500,000 objects (<see cref="EditRefusal.TooManyObjects"/>).</exception>
+    internal static void CheckObjectCount(int objectCountAfterSave)
+    {
+        if (objectCountAfterSave > FormatLimits.MaxObjects)
+        {
+            throw new EditRefusedException(EditRefusal.TooManyObjects);
+        }
+    }
+
+    /// <summary>Builds the next state of the vault. Nothing is written and the vault is not changed.</summary>
+    /// <param name="vault">The vault.</param>
+    /// <param name="changes">The change set of this vault.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="options">Device-local state.</param>
+    /// <returns>The next state.</returns>
+    /// <exception cref="EditRefusedException">A change is not allowed.</exception>
+    internal static SaveResult Build(UnlockedVault vault, VaultChangeSet changes, WriterIdentity writer, SaveOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(vault);
+        ArgumentNullException.ThrowIfNull(changes);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(options);
+        if (!ReferenceEquals(changes.Vault, vault))
+        {
+            throw new ArgumentException("The change set belongs to another vault.", nameof(changes));
+        }
+
+        if (changes.IsSaved)
+        {
+            throw new InvalidOperationException("The change set has already been saved; begin a new one.");
+        }
+
+        writer.Validate();
+        NewVaultSpec.CheckString(changes.VaultName, nameof(changes.VaultName));
+        var engine = new SaveEngine(vault, writer, options);
+        foreach (var operation in changes.Operations)
+        {
+            engine.Apply(operation);
+        }
+
+        return engine.Finish(changes.VaultName);
+    }
+
+    private static EditRefusedException Refused(EditRefusal reason, Id16 objectId) => new(reason, objectId);
+
+    private static byte FirstByte(Id16 id)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        id.WriteTo(bytes);
+        return bytes[0];
+    }
+
+    private void Apply(ChangeOperation operation)
+    {
+        switch (operation)
+        {
+            case AddOperation add:
+                RequireSuitableParent(add.Body.Kind, add.Parent, add.ObjectId);
+                AddPending(new Pending(add.ObjectId, null, add.Body.Kind, add.Body, add.Parent));
+                break;
+            case AddAttachmentOperation add:
+                RequireSuitableParent(ObjectKind.Attachment, add.RecordId, add.ObjectId);
+                var placeholder = new AttachmentBody(add.Name, 0, new byte[32], [], add.MediaType, _now);
+                AddPending(new Pending(add.ObjectId, null, ObjectKind.Attachment, placeholder, add.RecordId) { Content = add.Content });
+                break;
+            case UpdateOperation update:
+                ApplyUpdate(update);
+                break;
+            case MoveOperation move:
+                ApplyMove(move);
+                break;
+            case DeleteOperation delete:
+                ApplyDelete(delete.ObjectId);
+                break;
+            case ReplaceContentOperation replace:
+                ApplyReplace(replace);
+                break;
+            default:
+                throw new InvalidOperationException("Unknown change.");
+        }
+    }
+
+    private void ApplyUpdate(UpdateOperation update)
+    {
+        var id = update.ObjectId;
+        var kind = RequireLive(id);
+        if (!ObjectKindRules.IsKnown(kind) || ObjectKindRules.IsDerivedId(kind) || kind == ObjectKind.AttachmentChunk)
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
+        }
+
+        RequireEditableData(id);
+        if (update.Body.Kind != kind)
+        {
+            throw Refused(EditRefusal.KindChange, id);
+        }
+
+        Edit(id).Body = update.Body;
+    }
+
+    private void ApplyMove(MoveOperation move)
+    {
+        var id = move.ObjectId;
+        var kind = RequireLive(id);
+        if (kind is not (ObjectKind.Folder or ObjectKind.Record or ObjectKind.Attachment))
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
+        }
+
+        RequireEditableData(id);
+        RequireSuitableParent(kind, move.NewParent, id);
+
+        // A folder must not end up below itself.
+        var visited = new HashSet<Id16>();
+        for (var current = move.NewParent; current is { } ancestor && visited.Add(ancestor); current = CurrentParent(ancestor))
+        {
+            if (ancestor == id)
+            {
+                throw Refused(EditRefusal.UnsuitableParent, id);
+            }
+        }
+
+        var pending = Edit(id);
+        if (pending.Parent is { } oldParent)
+        {
+            RemoveChild(oldParent, id);
+        }
+
+        pending.Parent = move.NewParent;
+        if (move.NewParent is { } newParent)
+        {
+            AddChild(newParent, id);
+        }
+    }
+
+    private void ApplyDelete(Id16 id)
+    {
+        var kind = RequireLive(id);
+        if (!ObjectKindRules.CanBeTombstoned(kind))
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
+        }
+
+        // Every descendant along Parent, of any Kind. Quarantined objects are not in the index: their Parent is not trusted.
+        var queue = new Queue<Id16>();
+        var visited = new HashSet<Id16> { id };
+        queue.Enqueue(id);
+        var subtree = new List<Id16>();
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            subtree.Add(current);
+            if (_children.TryGetValue(current, out var below))
+            {
+                foreach (var child in below)
+                {
+                    if (visited.Add(child))
+                    {
+                        queue.Enqueue(child);
+                    }
+                }
+            }
+        }
+
+        foreach (var current in subtree)
+        {
+            if (_pending.TryGetValue(current, out var pending) && pending.Stored is null)
+            {
+                // Added in this change set: it is simply not written.
+                _pending.Remove(current);
+                _order.Remove(current);
+                continue;
+            }
+
+            if (_removedChunks.ContainsKey(current) || !_stored.TryGetValue(current, out var stored))
+            {
+                continue;
+            }
+
+            var currentKind = pending?.Kind ?? stored.Kind;
+            if (currentKind == ObjectKind.AttachmentChunk)
+            {
+                RemoveChunk(stored);
+            }
+            else if (currentKind != ObjectKind.Tombstone && ObjectKindRules.CanBeTombstoned(currentKind))
+            {
+                // Tombstoning is not a body edit: neither the Kind nor the amount of unknown data limits it.
+                var tombstone = Edit(current);
+                tombstone.Kind = ObjectKind.Tombstone;
+                tombstone.Body = new TombstoneBody(_now, stored.Kind);
+                tombstone.Content = null;
+            }
+        }
+    }
+
+    private void ApplyReplace(ReplaceContentOperation replace)
+    {
+        var id = replace.ObjectId;
+        if (RequireLive(id) != ObjectKind.Attachment)
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
+        }
+
+        RequireEditableData(id);
+        if (_stored.ContainsKey(id) && _children.TryGetValue(id, out var below))
+        {
+            foreach (var child in below.ToArray())
+            {
+                if (_stored.TryGetValue(child, out var chunk) && chunk.Kind == ObjectKind.AttachmentChunk && !_pending.ContainsKey(child))
+                {
+                    RemoveChunk(chunk);
+                }
+            }
+        }
+
+        Edit(id).Content = replace.Content;
+    }
+
+    private SaveResult Finish(string? vaultName)
+    {
+        var introduced = new List<IntroducedPair>();
+        var changed = new Dictionary<Id16, VaultObject>();
+        foreach (var id in _order)
+        {
+            var pending = _pending[id];
+            var chunks = new List<VaultObject>();
+            var body = pending.Kind == ObjectKind.Attachment ? AttachmentBodyFor(pending, chunks) : pending.Body;
+            var version = Seal(pending.Stored, id, pending.Kind, body, pending.Parent);
+            changed.Add(id, version);
+            introduced.Add(new IntroducedPair(id, version.ChangeId));
+            foreach (var chunk in chunks)
+            {
+                changed.Add(chunk.ObjectId, chunk);
+                introduced.Add(new IntroducedPair(chunk.ObjectId, chunk.ChangeId));
+            }
+        }
+
+        foreach (var shard in BuildShards())
+        {
+            changed.Add(shard.ObjectId, shard);
+            introduced.Add(new IntroducedPair(shard.ObjectId, shard.ChangeId));
+        }
+
+        var stateId = DerivedIds.DeviceState(_keys, _writer.DeviceId);
+        if (_quarantined.Contains(stateId))
+        {
+            throw Refused(EditRefusal.QuarantinedObject, stateId);
+        }
+
+        // The file after the save: unchanged objects (quarantined ones included) as stored, then the new versions.
+        var sealedAfter = new Dictionary<Id16, SealedObject>(_sealed);
+        foreach (var id in _removedChunks.Keys)
+        {
+            sealedAfter.Remove(id);
+        }
+
+        foreach (var (id, version) in changed)
+        {
+            sealedAfter[id] = version.Sealed;
+        }
+
+        CheckObjectCount(sealedAfter.Count + (sealedAfter.ContainsKey(stateId) ? 0 : 1));
+
+        var kinds = new Dictionary<Id16, ObjectKind>(_stored.Count);
+        foreach (var (id, stored) in _stored)
+        {
+            kinds[id] = stored.Kind;
+        }
+
+        foreach (var (id, version) in changed)
+        {
+            kinds[id] = version.Kind;
+        }
+
+        var heads = sealedAfter.Values
+            .Where(s => s.ObjectId != stateId)
+            .Select(s => (s.ObjectId, s.ChangeId, kinds.TryGetValue(s.ObjectId, out var kind) ? kind : default))
+            .ToArray();
+        var previousState = _stored.GetValueOrDefault(stateId);
+        var previousBody = previousState?.Body as DeviceStateBody;
+        var state = DeviceStateComputer.Next(previousBody, _keys.Epoch, _now, heads, introduced, _writer.DeviceLabel) with
+        {
+            Merged = ComputeMerged(previousBody),
+        };
+        var stateObject = Seal(previousState, stateId, ObjectKind.DeviceState, state, previousState?.Info.Parent);
+        changed[stateId] = stateObject;
+        sealedAfter[stateId] = stateObject.Sealed;
+
+        var sealedInOrder = sealedAfter.Values.OrderBy(static s => s.ObjectId).ToArray();
+        var objects = _stored.Values
+            .Where(o => !changed.ContainsKey(o.ObjectId) && !_removedChunks.ContainsKey(o.ObjectId))
+            .Concat(changed.Values)
+            .OrderBy(static o => o.ObjectId)
+            .ToArray();
+
+        var info = _vault.Manifest with
+        {
+            Revision = checked(_vault.Manifest.Revision + 1),
+            SavedAt = _now,
+            Writer = _writer.WriterName,
+            WriterDeviceId = _writer.DeviceId,
+            VaultName = vaultName,
+        };
+        var manifest = VaultAssembler.BuildManifest(info, _vault.HeaderBytes, _vault.KeyBlockBytes, sealedInOrder, _vault.FullManifest.UnknownElements);
+        var sealedManifest = VaultAssembler.SealManifest(_keys, _keyBlockId, manifest, _random);
+        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects));
+    }
+
+    private AttachmentBody AttachmentBodyFor(Pending pending, List<VaultObject> chunks)
+    {
+        var body = (AttachmentBody)pending.Body;
+        if (pending.Content is null)
+        {
+            // The content stays as stored; only the descriptive fields come from the change set.
+            var stored = (AttachmentBody)pending.Stored!.Body;
+            return body with
+            {
+                Size = stored.Size,
+                Sha256 = stored.Sha256,
+                Chunks = stored.Chunks,
+                ChunkListUnknownElements = stored.ChunkListUnknownElements,
+            };
+        }
+
+        var ids = new List<Id16>();
+        using var reader = new AttachmentChunkReader(new NonClosingStream(pending.Content.Open()));
+        var index = 0L;
+        foreach (var data in reader.ReadChunks())
+        {
+            try
+            {
+                var chunkId = NewObjectId();
+                var info = new ObjectInfo(ObjectKind.AttachmentChunk, 1, _writer.DeviceId, _now, [], pending.Id, null, null);
+                chunks.Add(VaultAssembler.SealVersion(_keys, _keyBlockId, chunkId, Id16.Random(_random), info, new ChunkBody(index++, data), [], _random));
+                ids.Add(chunkId);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(data);
+            }
+        }
+
+        return body with { Size = reader.Size, Sha256 = reader.Sha256, Chunks = ids, ChunkListUnknownElements = [] };
+    }
+
+    private IEnumerable<VaultObject> BuildShards()
+    {
+        foreach (var group in _removedChunks.Values.GroupBy(static c => FirstByte(c.ObjectId)).OrderBy(static g => g.Key))
+        {
+            var shardId = DerivedIds.DeletedShard(_keys, group.Key);
+            if (_quarantined.Contains(shardId))
+            {
+                throw Refused(EditRefusal.QuarantinedObject, shardId);
+            }
+
+            var stored = _stored.GetValueOrDefault(shardId);
+            var existing = stored?.Body as DeletedSetShardBody;
+            var entries = existing?.Entries.ToList() ?? [];
+            var present = entries.Select(static e => e.ObjectId).ToHashSet();
+            foreach (var chunk in group)
+            {
+                if (present.Add(chunk.ObjectId))
+                {
+                    entries.Add(new DeletedEntry(chunk.ObjectId, chunk.ChangeId, _now));
+                }
+            }
+
+            entries.Sort(static (a, b) => a.ObjectId.CompareTo(b.ObjectId));
+            var body = existing is null ? new DeletedSetShardBody(entries) : existing with { Entries = entries };
+            yield return Seal(stored, shardId, ObjectKind.DeletedSetShard, body, stored?.Info.Parent);
+        }
+    }
+
+    /// <summary>
+    /// Advances <c>Merged</c> for every other device whose state this device holds completely, and prunes entries of devices
+    /// whose state has been gone for 180 days.
+    /// </summary>
+    private MergedEntry[] ComputeMerged(DeviceStateBody? previous)
+    {
+        var merged = new Dictionary<Id16, MergedEntry>();
+        foreach (var entry in previous?.Merged ?? [])
+        {
+            merged[entry.DeviceId] = entry;
+        }
+
+        HashSet<Id16>? deleted = null;
+        foreach (var other in _stored.Values)
+        {
+            if (other.Body is not DeviceStateBody state || other.Info.DeviceId == _writer.DeviceId)
+            {
+                continue;
+            }
+
+            var device = other.Info.DeviceId;
+            var known = merged.GetValueOrDefault(device);
+            if (known is not null && known.Counter >= state.Counter)
+            {
+                continue;
+            }
+
+            deleted ??= DeletedIds();
+            if (state.IntroducedTruncated || state.Introduced.All(p => Holds(p, deleted)))
+            {
+                merged[device] = known is null ? new MergedEntry(device, state.Counter) : known with { Counter = state.Counter };
+            }
+        }
+
+        foreach (var device in merged.Keys.ToArray())
+        {
+            if (!_sealed.ContainsKey(DerivedIds.DeviceState(_keys, device))
+                && _options.DeviceStateGoneSince?.Invoke(device) is { } goneSince
+                && _clock - goneSince >= GoneDevicePruneAge)
+            {
+                merged.Remove(device);
+            }
+        }
+
+        return merged.Values.OrderBy(static m => m.DeviceId).ToArray();
+    }
+
+    private HashSet<Id16> DeletedIds()
+        => _stored.Values
+            .Select(static o => o.Body)
+            .OfType<DeletedSetShardBody>()
+            .SelectMany(static s => s.Entries)
+            .Select(static e => e.ObjectId)
+            .ToHashSet();
+
+    /// <summary>Tells whether this device holds a change: as the head or an ancestor of the object, or the object as deleted.</summary>
+    private bool Holds(IntroducedPair pair, HashSet<Id16> deleted)
+    {
+        if (_stored.TryGetValue(pair.Object, out var stored))
+        {
+            return stored.ChangeId == pair.Change || stored.Info.Ancestors.Contains(pair.Change);
+        }
+
+        if (_quarantined.Contains(pair.Object))
+        {
+            return _sealed[pair.Object].ChangeId == pair.Change;
+        }
+
+        return deleted.Contains(pair.Object);
+    }
+
+    /// <summary>Seals a new version: a new object when <paramref name="stored"/> is null, otherwise an edit of it.</summary>
+    private VaultObject Seal(VaultObject? stored, Id16 id, ObjectKind kind, IObjectBody body, Id16? parent)
+    {
+        ObjectInfo info;
+        IReadOnlyList<TlvElement> unknownRoot;
+        if (stored is null)
+        {
+            info = new ObjectInfo(kind, 1, _writer.DeviceId, _now, [], parent, _writer.WriterVersion, null);
+            unknownRoot = [];
+        }
+        else
+        {
+            var seen = _options.HighestSeenLamport?.Invoke(id) ?? stored.Info.Lamport;
+            var basis = Math.Max(stored.Info.Lamport, seen);
+            if (basis >= FormatLimits.MaxLamport)
+            {
+                throw Refused(EditRefusal.LamportOverflow, id);
+            }
+
+            info = stored.Info with
+            {
+                Kind = kind,
+                Lamport = basis + 1,
+                DeviceId = _writer.DeviceId,
+                ChangedAt = _now,
+                Ancestors = new[] { stored.ChangeId }.Concat(stored.Info.Ancestors ?? []).Take(FormatLimits.MaxAncestors).ToArray(),
+                Parent = parent,
+                WriterVersion = _writer.WriterVersion,
+                UnknownElements = stored.Info.UnknownElements ?? [],
+            };
+            unknownRoot = stored.UnknownRootElements ?? [];
+        }
+
+        return VaultAssembler.SealVersion(_keys, _keyBlockId, id, Id16.Random(_random), info, body, unknownRoot, _random);
+    }
+
+    private Id16 NewObjectId()
+    {
+        Id16 id;
+        do
+        {
+            id = Id16.NewUuidV4(_random);
+        }
+        while (_sealed.ContainsKey(id) || _pending.ContainsKey(id) || _vault.HoldsObject(id));
+
+        return id;
+    }
+
+    /// <summary>Returns the Kind of a live object as it stands in this save, or refuses the change.</summary>
+    private ObjectKind RequireLive(Id16 id)
+    {
+        if (_quarantined.Contains(id))
+        {
+            throw Refused(EditRefusal.QuarantinedObject, id);
+        }
+
+        return LiveKind(id) ?? throw Refused(EditRefusal.UnknownObject, id);
+    }
+
+    private ObjectKind? LiveKind(Id16 id)
+    {
+        ObjectKind kind;
+        if (_pending.TryGetValue(id, out var pending))
+        {
+            kind = pending.Kind;
+        }
+        else if (!_removedChunks.ContainsKey(id) && _stored.TryGetValue(id, out var stored))
+        {
+            kind = stored.Kind;
+        }
+        else
+        {
+            return null;
+        }
+
+        return kind == ObjectKind.Tombstone ? null : kind;
+    }
+
+    private Id16? CurrentParent(Id16 id)
+        => _pending.TryGetValue(id, out var pending) ? pending.Parent : _stored.GetValueOrDefault(id)?.Info.Parent;
+
+    private void RequireEditableData(Id16 id)
+    {
+        if (_stored.TryGetValue(id, out var stored) && stored.UnknownBytes > FormatLimits.MaxUnknownBytesPerObject)
+        {
+            throw Refused(EditRefusal.UnknownDataTooLarge, id);
+        }
+    }
+
+    private void RequireSuitableParent(ObjectKind kind, Id16? parent, Id16 objectId)
+    {
+        var required = kind == ObjectKind.Attachment ? ObjectKind.Record : ObjectKind.Folder;
+        if (parent is null)
+        {
+            if (kind == ObjectKind.Attachment)
+            {
+                throw Refused(EditRefusal.UnsuitableParent, objectId);
+            }
+
+            return;
+        }
+
+        if (_quarantined.Contains(parent.Value) || LiveKind(parent.Value) != required)
+        {
+            throw Refused(EditRefusal.UnsuitableParent, objectId);
+        }
+    }
+
+    /// <summary>Returns the pending version of a stored or new object, creating an edit of the stored version if needed.</summary>
+    private Pending Edit(Id16 id)
+    {
+        if (_pending.TryGetValue(id, out var pending))
+        {
+            return pending;
+        }
+
+        var stored = _stored[id];
+        pending = new Pending(id, stored, stored.Kind, stored.Body, stored.Info.Parent);
+        _pending.Add(id, pending);
+        _order.Add(id);
+        return pending;
+    }
+
+    private void AddPending(Pending pending)
+    {
+        _pending.Add(pending.Id, pending);
+        _order.Add(pending.Id);
+        if (pending.Parent is { } parent)
+        {
+            AddChild(parent, pending.Id);
+        }
+    }
+
+    private void RemoveChunk(VaultObject chunk)
+    {
+        _removedChunks[chunk.ObjectId] = chunk;
+        if (chunk.Info.Parent is { } parent)
+        {
+            RemoveChild(parent, chunk.ObjectId);
+        }
+    }
+
+    private void AddChild(Id16 parent, Id16 child)
+    {
+        if (!_children.TryGetValue(parent, out var list))
+        {
+            _children[parent] = list = [];
+        }
+
+        list.Add(child);
+    }
+
+    private void RemoveChild(Id16 parent, Id16 child)
+    {
+        if (_children.TryGetValue(parent, out var list))
+        {
+            list.Remove(child);
+        }
+    }
+
+    /// <summary>The next version of one object in this save.</summary>
+    private sealed class Pending(Id16 id, VaultObject? stored, ObjectKind kind, IObjectBody body, Id16? parent)
+    {
+        public Id16 Id { get; } = id;
+
+        /// <summary>Gets the stored version this edits; null for a new object.</summary>
+        public VaultObject? Stored { get; } = stored;
+
+        public ObjectKind Kind { get; set; } = kind;
+
+        public IObjectBody Body { get; set; } = body;
+
+        public Id16? Parent { get; set; } = parent;
+
+        /// <summary>Gets or sets the new content of an attachment; null keeps the stored content.</summary>
+        public AttachmentContent? Content { get; set; }
+    }
+
+    /// <summary>Hands a caller's stream to a reader that disposes it, without closing it.</summary>
+    private sealed class NonClosingStream(Stream inner) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+
+        public override int Read(Span<byte> buffer) => inner.Read(buffer);
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}
+
+/// <summary>The complete next state of a vault, built by <see cref="SaveEngine"/>.</summary>
+/// <param name="Manifest">The manifest.</param>
+/// <param name="SealedManifest">The sealed manifest.</param>
+/// <param name="SealedInOrder">The sealed objects, ascending by identifier, quarantined ones included.</param>
+/// <param name="Objects">The decoded objects, ascending by identifier.</param>
+/// <param name="Tree">The tree view of the objects.</param>
+internal sealed record SaveResult(
+    Manifest Manifest,
+    SealedObject SealedManifest,
+    IReadOnlyList<SealedObject> SealedInOrder,
+    IReadOnlyList<VaultObject> Objects,
+    VaultTree Tree);

@@ -18,7 +18,10 @@ public sealed class ObjectPlaintext
     /// <summary>Gets the common header.</summary>
     public ObjectInfo Info { get; }
 
-    /// <summary>Gets the body element.</summary>
+    /// <summary>
+    /// Gets the body element. It shares memory with the plaintext it was decoded from: decode it (or call
+    /// <see cref="TlvElement.Detach"/>) before that buffer is wiped, and do not keep this instance after the wipe.
+    /// </summary>
     public TlvElement Body { get; }
 
     /// <summary>Gets the root elements that this reader does not know.</summary>
