@@ -421,7 +421,7 @@ public class KeyBlockCodecTests
     public void PassphrasePublicSlotData_Layout()
     {
         var salt = TestBytes.Seq(1, 32);
-        var slot = PassphraseSlot.Draft(SlotId(1), salt, new KdfParameters(65_536, 4, 2), "Hé");
+        var slot = PassphraseSlot.Draft(SlotId(1), salt, new KdfParameters(65_536, 4, 2), "H\u00e9");
         var expected = Concat(U64(2), Lp(salt), U64(65_536), U64(4), U64(2), Lp(new byte[] { 0x48, 0xC3, 0xA9 }));
         Assert.Equal(expected, slot.PublicSlotData());
     }
