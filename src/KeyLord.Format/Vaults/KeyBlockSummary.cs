@@ -1,0 +1,122 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Vaults;
+
+using System.Security.Cryptography;
+using KeyLord.Format.KeyBlocks;
+using KeyLord.Format.Text;
+
+/// <summary>
+/// What a trust store needs from a key block before any unlock: the vault and epoch identity, the validated lineage and the
+/// public slot data. Everything here is public metadata; it holds no secret.
+/// </summary>
+public sealed class KeyBlockSummary
+{
+    /// <summary>Initializes a new instance of the <see cref="KeyBlockSummary"/> class from a key block whose lineage was validated.</summary>
+    /// <param name="header">The header.</param>
+    /// <param name="keyBlock">The parsed key block.</param>
+    internal KeyBlockSummary(VaultHeader header, KeyBlock keyBlock)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        ArgumentNullException.ThrowIfNull(keyBlock);
+        var core = keyBlock.Core;
+        VaultId = header.VaultId;
+        FormatMinor = header.FormatMinor;
+        Epoch = core.Epoch;
+        Created = core.Created;
+        CoreDigest = keyBlock.CoreDigest;
+        EpochVerifyKey = core.EpochVerifyKey.ToArray();
+        KeyBlockId = keyBlock.KeyBlockId;
+        Links = keyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
+        ReIdEpochs = Links.Where(static l => l.ReId).Select(static l => l.Epoch).ToArray();
+        ReId = core.ReId;
+        HasAttribution = keyBlock.Attribution is not null;
+        Slots = core.Slots.Select(s => Summarize(header.VaultId, core.Epoch, core.EpochVerifyKey.Span, s)).ToArray();
+    }
+
+    /// <summary>Gets the vault identifier.</summary>
+    public Id16 VaultId { get; }
+
+    /// <summary>Gets the <c>format_minor</c> of the header.</summary>
+    public byte FormatMinor { get; }
+
+    /// <summary>Gets the epoch of the core.</summary>
+    public uint Epoch { get; }
+
+    /// <summary>Gets when the core was created.</summary>
+    public VaultTimestamp Created { get; }
+
+    /// <summary>Gets the digest of the core.</summary>
+    public ReadOnlyMemory<byte> CoreDigest { get; }
+
+    /// <summary>Gets the epoch verify key of the core.</summary>
+    public ReadOnlyMemory<byte> EpochVerifyKey { get; }
+
+    /// <summary>Gets the KeyBlockId of the epoch.</summary>
+    public Id16 KeyBlockId { get; }
+
+    /// <summary>Gets the lineage links in epoch order, from the genesis link to the head.</summary>
+    public IReadOnlyList<LineageLink> Links { get; }
+
+    /// <summary>Gets the link of epoch 1.</summary>
+    public LineageLink Genesis => Links[0];
+
+    /// <summary>Gets the link of the current epoch.</summary>
+    public LineageLink Head => Links[^1];
+
+    /// <summary>Gets the epochs whose links have <c>ReId</c> set, ascending.</summary>
+    public IReadOnlyList<uint> ReIdEpochs { get; }
+
+    /// <summary>Gets a value indicating whether the current epoch re-IDed the vault.</summary>
+    public bool ReId { get; }
+
+    /// <summary>Gets a value indicating whether the key block carries an attribution signature.</summary>
+    public bool HasAttribution { get; }
+
+    /// <summary>Gets the slots of the core, in core order.</summary>
+    public IReadOnlyList<SlotSummary> Slots { get; }
+
+    /// <summary>Computes the vault fingerprint from the vault identifier and the genesis epoch verify key. It runs Argon2id (64 MiB).</summary>
+    /// <returns>The fingerprint.</returns>
+    public VaultFingerprint ComputeFingerprint() => VaultFingerprint.Compute(VaultId, Genesis.EpochVerifyKey);
+
+    private static SlotSummary Summarize(Id16 vaultId, uint epoch, ReadOnlySpan<byte> evk, Slot slot)
+    {
+        ReadOnlyMemory<byte>? contextHash = null;
+        if (slot.PublicSlotData() is not null)
+        {
+            contextHash = SHA256.HashData(SlotContext.Compute(vaultId, epoch, evk, slot));
+        }
+
+        if (slot is PassphraseSlot passphrase)
+        {
+            return new SlotSummary(
+                slot.SlotId,
+                slot.SlotType,
+                contextHash,
+                passphrase.IsUsable,
+                passphrase.Kdf,
+                passphrase.KdfSalt.ToArray(),
+                passphrase.Hint is null ? null : HintText.ForDisplay(passphrase.Hint));
+        }
+
+        return new SlotSummary(slot.SlotId, slot.SlotType, contextHash, false, null, null, null);
+    }
+}
+
+/// <summary>The public data of one slot, as a trust store pins it.</summary>
+/// <param name="SlotId">The slot identifier.</param>
+/// <param name="SlotType">The slot type.</param>
+/// <param name="SlotContextHash">SHA-256 of the slot's SlotContext; null for slots of an unknown type and malformed slots of a known type.</param>
+/// <param name="IsUsable">Whether this reader can unlock with the slot: a passphrase slot within the reader bounds. False for every other slot.</param>
+/// <param name="Kdf">The Argon2id parameters of a passphrase slot; null otherwise.</param>
+/// <param name="KdfSalt">The salt of a passphrase slot; null otherwise.</param>
+/// <param name="DisplayHint">The hint of a passphrase slot, made safe for display; null without a hint and for other slots.</param>
+public sealed record SlotSummary(
+    Id16 SlotId,
+    long SlotType,
+    ReadOnlyMemory<byte>? SlotContextHash,
+    bool IsUsable,
+    KdfParameters? Kdf,
+    ReadOnlyMemory<byte>? KdfSalt,
+    string? DisplayHint);

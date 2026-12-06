@@ -90,6 +90,9 @@ internal sealed record TestVaultOptions
     /// <summary>Gets a value indicating whether the vault is in epoch 2, reached by a re-ID from epoch 1.</summary>
     public bool ReIdSecondEpoch { get; init; }
 
+    /// <summary>Gets a value indicating whether the vault is in epoch 3, reached by re-IDs from epoch 1 and from epoch 2.</summary>
+    public bool ReIdThirdEpoch { get; init; }
+
     /// <summary>Gets the vault name.</summary>
     public string? VaultName { get; init; }
 }
@@ -297,20 +300,19 @@ internal sealed class TestVault : IDisposable
         BuiltKeyBlock built;
         using (var vdk1 = NewVdk(random))
         {
-            var genesis = KeyBlockBuilder.Build(vaultId, 1, now, vdk1, CreateSlots, [], null, reId: false, formatMinor: options.FormatMinor);
-            if (options.ReIdSecondEpoch)
-            {
-                using (genesis)
-                using (var vdk2 = NewVdk(random))
-                {
-                    built = KeyBlockBuilder.Build(
-                        vaultId, 2, now, vdk2, CreateSlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: true, formatMinor: options.FormatMinor);
-                }
-            }
-            else
-            {
-                built = genesis;
-            }
+            built = KeyBlockBuilder.Build(vaultId, 1, now, vdk1, CreateSlots, [], null, reId: false, formatMinor: options.FormatMinor);
+        }
+
+        var lastEpoch = options.ReIdThirdEpoch ? 3u : options.ReIdSecondEpoch ? 2u : 1u;
+        var history = new List<ReIdKeyEntry>();
+        for (var epoch = 2u; epoch <= lastEpoch; epoch++)
+        {
+            using var previous = built;
+            using var vdk = NewVdk(random);
+            built = KeyBlockBuilder.Build(
+                vaultId, epoch, now, vdk, CreateSlots, previous.KeyBlock.Lineage, previous.Keys.EpochKey, reId: true, formatMinor: options.FormatMinor);
+            using var idKey = built.Keys.IdKey();
+            history.Add(new ReIdKeyEntry(epoch, idKey.Span.ToArray()));
         }
 
         var vault = new TestVault(built, context, options);
@@ -318,11 +320,9 @@ internal sealed class TestVault : IDisposable
             .Concat(options.OpaqueSlots.Select(static s => s.Recipient).OfType<RecipientEntry>())
             .ToArray();
         vault.Put(vault.Seal(vault.RecipientsId, vault.Info(ObjectKind.EpochRecipients), new EpochRecipientsBody(built.KeyBlock.CoreDigest, recipients)));
-        if (options.ReIdSecondEpoch)
+        if (history.Count > 0)
         {
-            using var idKey = vault.Keys.IdKey();
-            var history = new ReIdKeyHistoryBody([new ReIdKeyEntry(2, idKey.Span.ToArray())]);
-            vault.Put(vault.Seal(vault.ReIdHistoryId, vault.Info(ObjectKind.ReIdKeyHistory), history));
+            vault.Put(vault.Seal(vault.ReIdHistoryId, vault.Info(ObjectKind.ReIdKeyHistory), new ReIdKeyHistoryBody(history)));
         }
 
         vault.RefreshDeviceState();

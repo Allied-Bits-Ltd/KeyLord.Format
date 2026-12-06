@@ -127,7 +127,20 @@ public static class VaultFile
             var sealedManifest = VaultAssembler.SealManifest(keys, keyBlockId, manifest, random);
 
             VaultAssembler.Write(destination, headerBytes, built.KeyBlockBytes, sealedManifest, sealedObjects);
-            var vault = new UnlockedVault(built.Header, headerBytes, built.KeyBlockBytes, built.KeyBlock, keys, manifest, sealedObjects, objects, [], context);
+            var recipientInfo = RecipientBinding.Verify(built.KeyBlock.Core, recipients);
+            var vault = new UnlockedVault(
+                built.Header,
+                headerBytes,
+                built.KeyBlockBytes,
+                built.KeyBlock,
+                keys,
+                manifest,
+                sealedObjects,
+                objects,
+                [],
+                recipientInfo,
+                UnlockedVault.BuildTree(objects),
+                context);
             built = null;
             return vault;
         }
@@ -135,6 +148,40 @@ public static class VaultFile
         {
             built?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Reads the header and the key block of a vault file, exactly 32 + <c>keyblock_length</c> bytes, and validates the lineage.
+    /// No private-key operation happens. The result exposes what the trust decision needs and unlocks the rest of the file.
+    /// </summary>
+    /// <param name="source">The file, positioned at its start. It is never disposed; keep it open and unmoved until the unlock.</param>
+    /// <returns>The locked vault.</returns>
+    /// <exception cref="VaultFormatException">
+    /// The header or the key block is malformed or cut short (<see cref="FormatError.Corrupt"/>), uses an unsupported version
+    /// (<see cref="FormatError.UnsupportedVersion"/>), or the lineage is invalid (<see cref="FormatError.Tampered"/>).
+    /// </exception>
+    public static LockedVault ReadLocked(Stream source) => ReadLocked(source, VaultContext.Default);
+
+    /// <summary>Reads the header and the key block of a vault file; the context is handed to the unlocked vault.</summary>
+    /// <param name="source">The file, positioned at its start.</param>
+    /// <param name="context">The randomness and clock of later saves.</param>
+    /// <returns>The locked vault.</returns>
+    internal static LockedVault ReadLocked(Stream source, VaultContext context)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(context);
+        if (!source.CanRead)
+        {
+            throw new ArgumentException("The source is not readable.", nameof(source));
+        }
+
+        var reader = new FileReader(source, 0);
+        var headerBytes = reader.ReadExact(VaultHeader.Length, "the header");
+        var header = VaultHeader.Parse(headerBytes);
+        var keyBlockBytes = reader.ReadExact((int)header.KeyBlockLength, "the key block");
+        var keyBlock = KeyBlockCodec.Parse(keyBlockBytes, header);
+        LineageValidator.Validate(header.VaultId, keyBlock);
+        return new LockedVault(source, header, headerBytes, keyBlockBytes, keyBlock, context);
     }
 
     private static Id16[] NewDistinctIds(IRandomSource random, int count)

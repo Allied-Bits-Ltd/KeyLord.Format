@@ -56,20 +56,8 @@ public sealed class SealedObject
     /// <exception cref="VaultFormatException">The data is malformed or its length does not match.</exception>
     public static SealedObject Parse(ReadOnlyMemory<byte> exact)
     {
-        var span = exact.Span;
-        if (span.Length < FixedHeaderLength)
-        {
-            throw Corrupt("sealed object shorter than its header");
-        }
-
-        var manifest = span[..16].IndexOfAnyExcept((byte)0) < 0;
-        var total = CheckLength(span, manifest, span.Length);
-        if (total != span.Length)
-        {
-            throw Corrupt("sealed object length does not match its sealed_length");
-        }
-
-        return new SealedObject(span.ToArray());
+        CheckExact(exact.Span);
+        return new SealedObject(exact.ToArray());
     }
 
     /// <summary>Reads one object from a stream. All length checks happen before the body is allocated or read.</summary>
@@ -93,6 +81,33 @@ public sealed class SealedObject
         header.CopyTo(bytes, 0);
         ReadExactly(stream, bytes.AsSpan(FixedHeaderLength));
         return new SealedObject(bytes);
+    }
+
+    /// <summary>Parses an object from a buffer that holds exactly that object and takes the buffer over without copying it.</summary>
+    /// <param name="exact">The encoded object; the caller must not change it afterwards.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="VaultFormatException">The data is malformed or its length does not match.</exception>
+    internal static SealedObject ParseOwned(byte[] exact)
+    {
+        ArgumentNullException.ThrowIfNull(exact);
+        CheckExact(exact);
+        return new SealedObject(exact);
+    }
+
+    /// <summary>Checks the <c>sealed_length</c> of a fixed header against the size limits and the bytes remaining.</summary>
+    /// <param name="fixedHeader">The first 56 bytes of the object.</param>
+    /// <param name="manifest">Whether the manifest limit applies.</param>
+    /// <param name="bytesRemaining">The bytes available from the start of the object.</param>
+    /// <returns>The total length of the object, header included.</returns>
+    /// <exception cref="VaultFormatException">The length is below the minimum or above a limit (<see cref="FormatError.Corrupt"/>).</exception>
+    internal static long TotalLength(ReadOnlySpan<byte> fixedHeader, bool manifest, long bytesRemaining)
+    {
+        if (fixedHeader.Length < FixedHeaderLength)
+        {
+            throw Corrupt("sealed object shorter than its header");
+        }
+
+        return CheckLength(fixedHeader, manifest, bytesRemaining);
     }
 
     /// <summary>Computes SHA-256 over the whole encoded object, tag included.</summary>
@@ -143,6 +158,21 @@ public sealed class SealedObject
         var ok = Aead.TryOpen(key.Span, _bytes.AsSpan(FixedHeaderLength, NonceLength), _bytes.AsSpan(PrefixLength), aad, buffer);
         plaintext = buffer;
         return ok;
+    }
+
+    private static void CheckExact(ReadOnlySpan<byte> span)
+    {
+        if (span.Length < FixedHeaderLength)
+        {
+            throw Corrupt("sealed object shorter than its header");
+        }
+
+        var manifest = span[..16].IndexOfAnyExcept((byte)0) < 0;
+        var total = CheckLength(span, manifest, span.Length);
+        if (total != span.Length)
+        {
+            throw Corrupt("sealed object length does not match its sealed_length");
+        }
     }
 
     private static long CheckLength(ReadOnlySpan<byte> header, bool manifest, long bytesRemaining)

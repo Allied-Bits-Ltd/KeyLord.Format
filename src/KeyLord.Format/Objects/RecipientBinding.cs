@@ -14,6 +14,7 @@ public static class RecipientBinding
     /// Verifies that there is exactly one entry per slot and that each entry matches its slot: the implied type for slots of a known type,
     /// and the hash of the certificate or public key for well-formed X.509 and device-key slots. Slots of an unknown type
     /// skip the type check, malformed slots skip the hash check, and OpenPGP identities are not verified.
+    /// This method does not compare the body's CoreDigest with the core; the caller checks that first.
     /// </summary>
     /// <param name="core">The core of the epoch.</param>
     /// <param name="body">The epoch recipients.</param>
