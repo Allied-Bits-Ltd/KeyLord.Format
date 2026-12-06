@@ -53,6 +53,23 @@ public class HintTextTests
         Assert.Equal(HintCheck.ForbiddenCharacter, HintText.Check(hint, "correct horse"));
     }
 
+    [Theory]
+    [InlineData("a\u2028b")]
+    [InlineData("a\u2029b")]
+    public void Hint_LineOrParagraphSeparator_MultiLine(string hint)
+    {
+        Assert.Equal(HintCheck.MultiLine, HintText.Check(hint, "correct horse"));
+    }
+
+    [Fact]
+    public void Hint_EditDistanceBoundary_TwoIsSimilar_ThreeIsNot()
+    {
+        // No run of four shared characters in any case, so only the distance rule decides.
+        Assert.Equal(HintCheck.TooSimilarToPassphrase, HintText.Check("abXdeYg", "abcdefg"));
+        Assert.Equal(HintCheck.Ok, HintText.Check("aXcYeZg", "abcdefg"));
+        Assert.Equal(HintCheck.TooSimilarToPassphrase, HintText.Check("ABXDEYG", "abcdefg"));
+    }
+
     [Fact]
     public void Hint_SharedFourRuneSubstring_TooSimilar()
     {

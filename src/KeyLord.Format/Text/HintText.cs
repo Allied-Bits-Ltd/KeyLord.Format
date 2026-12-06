@@ -60,7 +60,7 @@ public static class HintText
             return HintCheck.TooLong;
         }
 
-        if (hint.AsSpan().IndexOfAny('\r', '\n') >= 0)
+        if (hint.AsSpan().IndexOfAny("\r\n\u2028\u2029") >= 0)
         {
             return HintCheck.MultiLine;
         }

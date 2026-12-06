@@ -80,7 +80,7 @@ public sealed class PassphraseSlot : Slot
     public override bool CanUnlock => IsUsable && !IsDraft;
 
     /// <inheritdoc/>
-    /// <remarks>The layout is <c>u64(KdfId) â€– lp(KdfSalt) â€– u64(m) â€– u64(t) â€– u64(p) â€– lp(UTF-8(Hint))</c>; it does not depend on the wrap fields.</remarks>
+    /// <remarks>The layout is <c>u64(KdfId) || lp(KdfSalt) || u64(m) || u64(t) || u64(p) || lp(UTF-8(Hint))</c>; it does not depend on the wrap fields.</remarks>
     public override byte[] PublicSlotData()
     {
         using var builder = new ByteBuilder();
