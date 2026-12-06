@@ -108,7 +108,7 @@ public sealed class SealedObject
         var limit = manifest ? FormatLimits.MaxManifestPlaintextLength : FormatLimits.MaxObjectPlaintextLength;
         if (plaintext.Length > limit)
         {
-            throw new VaultFormatException(FormatError.PolicyRefused, "object plaintext exceeds the size limit");
+            throw new ArgumentOutOfRangeException(nameof(plaintext), "The plaintext exceeds the size limit of the object.");
         }
 
         var sealedLength = NonceLength + plaintext.Length + TagLength;

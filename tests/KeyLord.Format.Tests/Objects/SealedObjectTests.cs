@@ -175,6 +175,72 @@ public class SealedObjectTests
     }
 
     [Fact]
+    public void ReadFrom_SealedLengthWithinLimitButBeyondRemaining_IsCorrupt_BeforeReadingBody()
+    {
+        using var stream = new OverReadGuardStream(HeaderWithSealedLength(1000), 56);
+        var ex = Assert.Throws<VaultFormatException>(() => SealedObject.ReadFrom(stream, 100, manifest: false));
+        Assert.Equal(FormatError.Corrupt, ex.Category);
+    }
+
+    [Fact]
+    public void Parse_FlippedSealedLengthBit_IsCorrupt()
+    {
+        using var keys = NewKeys();
+        var bytes = Seal(keys, TestBytes.Seq(7, 100)).Bytes.ToArray();
+        bytes[52] ^= 0x01;
+        var ex = Assert.Throws<VaultFormatException>(() => SealedObject.Parse(bytes));
+        Assert.Equal(FormatError.Corrupt, ex.Category);
+    }
+
+    [Fact]
+    public void Seal_PlaintextAtObjectLimit_IsAcceptedAndAtLimitParses()
+    {
+        using var keys = NewKeys();
+        var plaintext = new byte[FormatLimits.MaxObjectPlaintextLength];
+        var sealedObject = Seal(keys, plaintext);
+        Assert.Equal(FormatLimits.MaxSealedObjectLength, sealedObject.Bytes.Length);
+
+        var parsed = SealedObject.Parse(sealedObject.Bytes);
+        Assert.True(parsed.TryUnseal(keys, out var opened));
+        Assert.Equal(plaintext.Length, opened.Length);
+
+        using var stream = new MemoryStream(sealedObject.Bytes.ToArray());
+        var read = SealedObject.ReadFrom(stream, stream.Length, manifest: false);
+        Assert.Equal(FormatLimits.MaxSealedObjectLength, read.Bytes.Length);
+    }
+
+    [Fact]
+    public void Seal_PlaintextAboveObjectLimit_Throws()
+    {
+        using var keys = NewKeys();
+        var plaintext = new byte[FormatLimits.MaxObjectPlaintextLength + 1];
+        Assert.Throws<ArgumentOutOfRangeException>(() => Seal(keys, plaintext));
+    }
+
+    [Fact]
+    public void Seal_ManifestPlaintextAboveLimit_Throws()
+    {
+        using var keys = NewKeys();
+        var plaintext = new byte[FormatLimits.MaxManifestPlaintextLength + 1];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            SealedObject.Seal(keys, KeyBlockId, Id16.Nil, ChangeId, plaintext, new DeterministicRandom("m")));
+    }
+
+    [Fact]
+    public void Aad_BindsEpoch_AndHeaderEpochPatchDoesNotOpen()
+    {
+        Assert.NotEqual(
+            ObjectAad.Build(VaultId, ObjectId, ChangeId, KeyBlockId, 3),
+            ObjectAad.Build(VaultId, ObjectId, ChangeId, KeyBlockId, 4));
+
+        using var keys3 = NewKeys(3);
+        using var keys4 = NewKeys(4);
+        var bytes = Seal(keys3, TestBytes.Seq(7, 20)).Bytes.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(48, 4), 4);
+        Assert.False(SealedObject.Parse(bytes).TryUnseal(keys4, out _));
+    }
+
+    [Fact]
     public void Aad_Is73Bytes_WithSpecLayout()
     {
         var aad = ObjectAad.Build(VaultId, ObjectId, ChangeId, KeyBlockId, 0x01020304);
