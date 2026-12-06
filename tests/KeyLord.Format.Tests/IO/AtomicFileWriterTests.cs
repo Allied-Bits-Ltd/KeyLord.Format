@@ -211,6 +211,53 @@ public sealed class AtomicFileWriterTests : IDisposable
     }
 
     [Fact]
+    public void Write_Fallback_CopyThrowsMidway_RecoveredFileKeptWithFullContent()
+    {
+        var target = Path.Combine(_dir, "v.klv");
+        File.WriteAllBytes(target, new byte[] { 7, 7, 7 });
+
+        var ex = Assert.Throws<IOException>(() => AtomicFileWriter.Write(
+            target,
+            s => s.Write(new byte[] { 1, 2, 3 }),
+            new AtomicWriteOptions(AllowNonAtomicFallback: true),
+            static (_, _) => throw AtomicFileWriter.ReplaceNotSupported(),
+            static (_, t) =>
+            {
+                File.WriteAllBytes(t, new byte[] { 1 });
+                throw new IOException("disk full");
+            }));
+
+        AssertRecovered(ex, new byte[] { 1, 2, 3 });
+    }
+
+    [Fact]
+    public void Write_Fallback_VerificationMismatch_RecoveredFileKeptWithFullContent()
+    {
+        var target = Path.Combine(_dir, "v.klv");
+        File.WriteAllBytes(target, new byte[] { 7, 7, 7 });
+
+        var ex = Assert.Throws<IOException>(() => AtomicFileWriter.Write(
+            target,
+            s => s.Write(new byte[] { 1, 2, 3 }),
+            new AtomicWriteOptions(AllowNonAtomicFallback: true),
+            static (_, _) => throw AtomicFileWriter.ReplaceNotSupported(),
+            static (_, t) => File.WriteAllBytes(t, new byte[] { 1, 2, 4 })));
+
+        AssertRecovered(ex, new byte[] { 1, 2, 3 });
+    }
+
+    [Fact]
+    public void DeleteLeftoverTempFiles_KeepsRecoveredFiles()
+    {
+        var target = Path.Combine(_dir, "v.klv");
+        var recovered = Path.Combine(_dir, "v.klv.recovered-0123456789abcdef");
+        File.WriteAllBytes(recovered, new byte[] { 1 });
+
+        Assert.Equal(0, AtomicFileWriter.DeleteLeftoverTempFiles(target));
+        Assert.True(File.Exists(recovered));
+    }
+
+    [Fact]
     public void Write_ReplaceFailsOtherwise_FallbackNotUsed()
     {
         var target = Path.Combine(_dir, "v.klv");
@@ -268,6 +315,15 @@ public sealed class AtomicFileWriterTests : IDisposable
             .Select(r => $"{r.IdentityReference.Value}|{(int)r.FileSystemRights}|{r.AccessControlType}|{r.IsInherited}|{(int)r.InheritanceFlags}")
             .OrderBy(s => s, StringComparer.Ordinal)
             .ToArray();
+
+    private void AssertRecovered(IOException ex, byte[] expected)
+    {
+        Assert.Contains("partially written", ex.Message, StringComparison.Ordinal);
+        var recovered = Assert.Single(Directory.GetFiles(_dir, "*.recovered-*"));
+        Assert.Contains(recovered, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(expected, File.ReadAllBytes(recovered));
+        Assert.Empty(TempFiles());
+    }
 
     private string[] TempFiles() => Directory.GetFiles(_dir, "*" + AtomicFileWriter.TempInfix + "*");
 

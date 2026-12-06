@@ -14,6 +14,7 @@ public static class AtomicFileWriter
     /// <summary>The text between the target file name and the random suffix of a temporary file name.</summary>
     public const string TempInfix = ".tmp-";
 
+    private const string RecoveredInfix = ".recovered-";
     private const int WindowsNotSupported = 50;
     private const int WindowsAccessDenied = 5;
     private const int ErrnoPermission = 1;
@@ -25,17 +26,19 @@ public static class AtomicFileWriter
     /// <summary>
     /// Writes <paramref name="targetPath"/> atomically. The content is produced by <paramref name="writeContent"/> into a temporary
     /// file next to the target; on success the temporary file replaces the target, and on any failure the target is left untouched
-    /// and the temporary file is removed. A symbolic link is followed, so the real file is replaced and the link is kept.
+    /// and the temporary file is removed. A symbolic link is followed, so the real file is replaced and the link is kept. The
+    /// exception is the opt-in non-atomic fallback (<see cref="AtomicWriteOptions.AllowNonAtomicFallback"/>), which can leave the
+    /// target partially written; the complete new content is then kept in a recovery file named in the exception message.
     /// </summary>
     /// <param name="targetPath">The file to create or replace.</param>
-    /// <param name="writeContent">Writes the new content. The stream is flushed to disk and closed afterwards.</param>
+    /// <param name="writeContent">Writes the new content. The stream is flushed to disk and closed afterwards; the callback must not dispose it.</param>
     /// <param name="options">Optional backup and fallback settings.</param>
     /// <exception cref="IOException">
     /// The file could not be replaced, including when the volume cannot replace files atomically and the fallback is not allowed.
     /// </exception>
     /// <exception cref="UnauthorizedAccessException">The file or the folder cannot be written.</exception>
     public static void Write(string targetPath, Action<Stream> writeContent, AtomicWriteOptions? options = null) =>
-        Write(targetPath, writeContent, options, PlatformReplace);
+        Write(targetPath, writeContent, options, PlatformReplace, CopyOverwrite);
 
     /// <summary>
     /// Deletes the temporary files that an interrupted <see cref="Write(string, Action{Stream}, AtomicWriteOptions?)"/> left next to
@@ -75,17 +78,27 @@ public static class AtomicFileWriter
         return deleted;
     }
 
-    internal static void Write(string targetPath, Action<Stream> writeContent, AtomicWriteOptions? options, Action<string, string> replace)
+    internal static void Write(string targetPath, Action<Stream> writeContent, AtomicWriteOptions? options, Action<string, string> replace) =>
+        Write(targetPath, writeContent, options, replace, CopyOverwrite);
+
+    internal static void Write(
+        string targetPath,
+        Action<Stream> writeContent,
+        AtomicWriteOptions? options,
+        Action<string, string> replace,
+        Action<string, string> copyOver)
     {
         ArgumentNullException.ThrowIfNull(targetPath);
         ArgumentNullException.ThrowIfNull(writeContent);
         ArgumentNullException.ThrowIfNull(replace);
+        ArgumentNullException.ThrowIfNull(copyOver);
 
         var target = ResolveTarget(targetPath);
         var directory = Path.GetDirectoryName(target) ?? throw new ArgumentException("The path has no directory.", nameof(targetPath));
         var temp = Path.Combine(directory, Path.GetFileName(target) + TempInfix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)));
 
         var replaced = false;
+        var keepTemp = false;
         try
         {
             var streamOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
@@ -128,14 +141,17 @@ public static class AtomicFileWriter
                         ex);
                 }
 
-                CopyAndVerify(temp, target);
+                // From here on the temporary file is the only intact copy of the new content.
+                keepTemp = true;
+                CopyAndVerify(temp, target, copyOver);
+                keepTemp = false;
             }
 
             replaced = true;
         }
         finally
         {
-            if (!replaced || File.Exists(temp))
+            if (!keepTemp && (!replaced || File.Exists(temp)))
             {
                 TryDelete(temp);
             }
@@ -143,6 +159,8 @@ public static class AtomicFileWriter
     }
 
     internal static IOException ReplaceNotSupported() => new ReplaceNotSupportedException();
+
+    private static void CopyOverwrite(string source, string destination) => File.Copy(source, destination, overwrite: true);
 
     private static string ResolveTarget(string path)
     {
@@ -168,13 +186,45 @@ public static class AtomicFileWriter
         new FileInfo(destination).SetAccessControl(copy);
     }
 
-    private static void CopyAndVerify(string temp, string target)
+    // On failure the complete new content is kept in a recovery file that DeleteLeftoverTempFiles does not remove, and the
+    // exception names it.
+    private static void CopyAndVerify(string temp, string target, Action<string, string> copyOver)
     {
-        File.Copy(temp, target, overwrite: true);
-        if (!SHA256.HashData(File.ReadAllBytes(temp)).AsSpan().SequenceEqual(SHA256.HashData(File.ReadAllBytes(target))))
+        try
         {
-            throw new IOException("The saved file did not match what was written; it was not verified.");
+            copyOver(temp, target);
+            using (var stream = new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.None))
+            {
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (!SHA256.HashData(File.ReadAllBytes(temp)).AsSpan().SequenceEqual(SHA256.HashData(File.ReadAllBytes(target))))
+            {
+                throw new IOException("The saved file did not match what was written.");
+            }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            var kept = temp;
+            var recovered = Path.Combine(
+                Path.GetDirectoryName(temp)!,
+                Path.GetFileName(target) + RecoveredInfix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)));
+            try
+            {
+                File.Move(temp, recovered);
+                kept = recovered;
+            }
+            catch (Exception moveEx) when (moveEx is IOException or UnauthorizedAccessException)
+            {
+                // The file keeps its temporary name; the message still names it.
+            }
+
+            throw new IOException(
+                "Saving without atomic replacement failed, and the file may be partially written. The complete new content is kept in '" + kept + "'.",
+                ex);
+        }
+
+        File.Delete(temp);
     }
 
     private static void TryDelete(string path)
