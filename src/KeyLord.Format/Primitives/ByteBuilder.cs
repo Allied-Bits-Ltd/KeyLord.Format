@@ -93,6 +93,10 @@ internal sealed class ByteBuilder : IDisposable
         _length += 16;
     }
 
+    /// <summary>Gets a view of the accumulated bytes. It is invalidated by any further append and by <see cref="Clear"/>.</summary>
+    /// <returns>The view.</returns>
+    public ReadOnlySpan<byte> AsSpan() => _buffer.AsSpan(0, _length);
+
     /// <summary>Returns an exact-length copy of the accumulated bytes. The caller owns (and should wipe) the copy.</summary>
     /// <returns>A new array.</returns>
     public byte[] ToArray() => _buffer.AsSpan(0, _length).ToArray();
