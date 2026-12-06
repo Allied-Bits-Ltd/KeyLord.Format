@@ -2,6 +2,7 @@
 
 namespace KeyLord.Format.Objects;
 
+using KeyLord.Format.Attachments;
 using KeyLord.Format.Objects.Bodies;
 using KeyLord.Format.Tlv;
 
@@ -35,6 +36,17 @@ public static class BodyCodec
     private const ushort FlagTag = 0x0012;
     private const ushort DateTag = 0x0013;
     private const ushort BinaryTag = 0x0014;
+    private const ushort AttachmentNameTag = 0x0002;
+    private const ushort AttachmentSizeTag = 0x0003;
+    private const ushort Sha256Tag = 0x0004;
+    private const ushort ChunkListTag = 0x0005;
+    private const ushort MediaTypeTag = 0x8006;
+    private const ushort AttachmentCreatedTag = 0x0007;
+    private const ushort ChunkRefTag = 0x0001;
+    private const ushort ChunkIndexTag = 0x0001;
+    private const ushort ChunkDataTag = 0x0002;
+    private const int MaxAttachmentNameRunes = 255;
+    private const int Sha256Length = 32;
     private const int MaxCaptionRunes = 128;
     private const int MaxFieldIdLength = 64;
     private const long MaxWarnDays = 3_650;
@@ -51,10 +63,16 @@ public static class BodyCodec
     private static readonly ushort[] HistoryItemElementTags = [ChangedAtTag, HistoryFieldTag];
     private static readonly ushort[] TombstoneTags = [DeletedAtTag, PreviousKindTag];
 
+    private static readonly ushort[] AttachmentTags =
+        [AttachmentNameTag, AttachmentSizeTag, Sha256Tag, ChunkListTag, MediaTypeTag, AttachmentCreatedTag];
+
+    private static readonly ushort[] ChunkListElementTags = [ChunkRefTag];
+    private static readonly ushort[] ChunkTags = [ChunkIndexTag, ChunkDataTag];
+
     /// <summary>Decodes the body element of an object of the given Kind.</summary>
     /// <param name="kind">The Kind of the object.</param>
     /// <param name="body">The body element, a container with tag 0x0002.</param>
-    /// <returns>The decoded body; folders, records and tombstones get their own types, any other Kind an <see cref="UnknownBody"/>.</returns>
+    /// <returns>The decoded body; folders, records, attachments, chunks and tombstones get their own types, any other Kind an <see cref="UnknownBody"/>.</returns>
     /// <exception cref="VaultFormatException">The body breaks the rules of its Kind (<see cref="FormatError.Corrupt"/>).</exception>
     public static IObjectBody Decode(ObjectKind kind, TlvElement body)
     {
@@ -72,6 +90,10 @@ public static class BodyCodec
                 return DecodeRecord(Validate(kind, body));
             case ObjectKind.Tombstone:
                 return DecodeTombstone(Validate(kind, body));
+            case ObjectKind.Attachment:
+                return DecodeAttachment(Validate(kind, body));
+            case ObjectKind.AttachmentChunk:
+                return DecodeChunk(Validate(kind, body));
             default:
                 return new UnknownBody(kind, body.Detach());
         }
@@ -93,6 +115,8 @@ public static class BodyCodec
             FolderBody folder => EncodeFolder(folder),
             RecordBody record => EncodeRecord(record),
             TombstoneBody tombstone => EncodeTombstone(tombstone),
+            AttachmentBody attachment => EncodeAttachment(attachment),
+            ChunkBody chunk => EncodeChunk(chunk),
             UnknownBody unknown => unknown.Raw,
             _ => throw new ArgumentException("The body type is not supported.", nameof(body)),
         };
@@ -149,6 +173,49 @@ public static class BodyCodec
         return new TombstoneBody(First(children, DeletedAtTag)!.AsTimestamp(), (ObjectKind)previous)
         {
             UnknownElements = UnknownOf(children, TombstoneTags),
+        };
+    }
+
+    private static AttachmentBody DecodeAttachment(IReadOnlyList<TlvElement> children)
+    {
+        var name = First(children, AttachmentNameTag)!.AsString();
+        var size = First(children, AttachmentSizeTag)!.AsInt64();
+        var listElement = First(children, ChunkListTag);
+        var chunks = listElement is null
+            ? []
+            : listElement.Children.Where(static c => c.Tag == ChunkRefTag).Select(static c => c.AsId()).ToArray();
+        if (name.EnumerateRunes().Count() > MaxAttachmentNameRunes
+            || size is < 0 or > FormatLimits.MaxAttachmentSize
+            || chunks.Length != AttachmentChunkReader.ChunkCount(size))
+        {
+            throw Corrupt();
+        }
+
+        return new AttachmentBody(
+            name,
+            size,
+            First(children, Sha256Tag)!.AsBytes().ToArray(),
+            chunks,
+            First(children, MediaTypeTag)?.AsString(),
+            First(children, AttachmentCreatedTag)!.AsTimestamp())
+        {
+            UnknownElements = UnknownOf(children, AttachmentTags),
+            ChunkListUnknownElements = listElement is null ? [] : UnknownOf(listElement.Children, ChunkListElementTags),
+        };
+    }
+
+    private static ChunkBody DecodeChunk(IReadOnlyList<TlvElement> children)
+    {
+        var index = First(children, ChunkIndexTag)!.AsInt64();
+        var data = First(children, ChunkDataTag)!.AsBytes();
+        if (index < 0 || data.Length is 0 or > FormatLimits.ChunkSize)
+        {
+            throw Corrupt();
+        }
+
+        return new ChunkBody(index, data.ToArray())
+        {
+            UnknownElements = UnknownOf(children, ChunkTags),
         };
     }
 
@@ -296,6 +363,70 @@ public static class BodyCodec
             TlvElement.OfInt64(PreviousKindTag, (long)tombstone.PreviousKind),
         };
         children.AddRange(Extra(tombstone.UnknownElements));
+        return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    private static TlvElement EncodeAttachment(AttachmentBody attachment)
+    {
+        ArgumentNullException.ThrowIfNull(attachment.Name);
+        ArgumentNullException.ThrowIfNull(attachment.Chunks);
+        if (attachment.Name.EnumerateRunes().Count() > MaxAttachmentNameRunes)
+        {
+            throw new ArgumentException("An attachment name is too long.", nameof(attachment));
+        }
+
+        if (attachment.Size is < 0 or > FormatLimits.MaxAttachmentSize)
+        {
+            throw new ArgumentException("An attachment size is out of range.", nameof(attachment));
+        }
+
+        if (attachment.Sha256.Length != Sha256Length)
+        {
+            throw new ArgumentException("An attachment hash is not 32 bytes.", nameof(attachment));
+        }
+
+        if (attachment.Chunks.Count != AttachmentChunkReader.ChunkCount(attachment.Size))
+        {
+            throw new ArgumentException("The chunk count does not fit the attachment size.", nameof(attachment));
+        }
+
+        var children = new List<TlvElement>
+        {
+            Limited(AttachmentNameTag, attachment.Name, FormatLimits.MaxStringLength),
+            TlvElement.OfInt64(AttachmentSizeTag, attachment.Size),
+            TlvElement.OfBytes(Sha256Tag, attachment.Sha256),
+            TlvElement.OfTimestamp(AttachmentCreatedTag, attachment.Created),
+        };
+        AddOptionalString(children, MediaTypeTag, attachment.MediaType, FormatLimits.MaxStringLength);
+        var list = attachment.Chunks.Select(static id => TlvElement.OfId(ChunkRefTag, TlvType.ObjectRef, id)).ToList();
+        list.AddRange(Extra(attachment.ChunkListUnknownElements));
+        if (list.Count > 0)
+        {
+            children.Add(TlvElement.OfContainer(ChunkListTag, list));
+        }
+
+        children.AddRange(Extra(attachment.UnknownElements));
+        return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    private static TlvElement EncodeChunk(ChunkBody chunk)
+    {
+        if (chunk.Index < 0)
+        {
+            throw new ArgumentException("A chunk index is negative.", nameof(chunk));
+        }
+
+        if (chunk.Data.Length is 0 or > FormatLimits.ChunkSize)
+        {
+            throw new ArgumentException("A chunk holds 1 to 1,047,552 bytes.", nameof(chunk));
+        }
+
+        var children = new List<TlvElement>
+        {
+            TlvElement.OfInt64(ChunkIndexTag, chunk.Index),
+            TlvElement.OfBytes(ChunkDataTag, chunk.Data),
+        };
+        children.AddRange(Extra(chunk.UnknownElements));
         return TlvElement.OfContainer(BodyTag, children);
     }
 

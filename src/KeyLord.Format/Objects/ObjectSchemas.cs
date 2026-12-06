@@ -10,6 +10,12 @@ internal static class ObjectSchemas
     // The longest caption: 128 scalar values of at most four bytes each.
     private const int MaxCaptionBytes = 512;
 
+    // The longest attachment name: 255 scalar values of at most four bytes each.
+    private const int MaxAttachmentNameBytes = 1020;
+
+    // The chunk count of an attachment of the largest size.
+    private const int AttachmentChunkLimit = 257;
+
     private static readonly TlvSchema FieldSchema = TlvSchema.Of(
         new TlvTagRule(0x0001, TlvType.String, MaxLength: 64, MinCount: 1),
         new TlvTagRule(0x0010, TlvType.String, MaxLength: FormatLimits.MaxStringLength),
@@ -61,6 +67,21 @@ internal static class ObjectSchemas
         new TlvTagRule(0x0001, TlvType.Timestamp, MinCount: 1),
         new TlvTagRule(0x0002, TlvType.Int64, MinCount: 1));
 
+    private static readonly TlvSchema ChunkListSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.ObjectRef, Repeatable: true, MaxCount: AttachmentChunkLimit));
+
+    private static readonly TlvSchema AttachmentSchema = TlvSchema.Of(
+        new TlvTagRule(0x0002, TlvType.String, MaxLength: MaxAttachmentNameBytes, MinCount: 1),
+        new TlvTagRule(0x0003, TlvType.Int64, MinCount: 1),
+        new TlvTagRule(0x0004, TlvType.Bytes, MinCount: 1) { ExactLength = 32 },
+        new TlvTagRule(0x0005, TlvType.Container, Children: ChunkListSchema),
+        new TlvTagRule(0x8006, TlvType.String, MaxLength: FormatLimits.MaxStringLength),
+        new TlvTagRule(0x0007, TlvType.Timestamp, MinCount: 1));
+
+    private static readonly TlvSchema ChunkSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Int64, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.Bytes, MaxLength: FormatLimits.ChunkSize, MinCount: 1));
+
     /// <summary>Returns the schema that validates the body of the Kind.</summary>
     /// <param name="kind">The Kind.</param>
     /// <returns>The schema; the Kinds without a strict schema here, and unknown Kinds, use the open schema.</returns>
@@ -69,6 +90,8 @@ internal static class ObjectSchemas
         ObjectKind.Folder => FolderSchema,
         ObjectKind.Record => RecordSchema,
         ObjectKind.Tombstone => TombstoneSchema,
+        ObjectKind.Attachment => AttachmentSchema,
+        ObjectKind.AttachmentChunk => ChunkSchema,
         _ => TlvSchema.Open,
     };
 }
