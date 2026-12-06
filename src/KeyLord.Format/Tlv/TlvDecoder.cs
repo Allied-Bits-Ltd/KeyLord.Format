@@ -24,7 +24,7 @@ public static class TlvDecoder
     public static IReadOnlyList<TlvElement> Decode(ReadOnlyMemory<byte> sequence, TlvSchema schema, out long unknownBytes, byte formatMinor = 0)
     {
         ArgumentNullException.ThrowIfNull(schema);
-        var parsed = ParseSequence(sequence, 0);
+        var parsed = ParseSequence(sequence, 0, schema, deferStrings: false);
         long unknown = 0;
         var outcome = Validate(parsed, schema, ref unknown, out var validated);
         switch (outcome)
@@ -45,23 +45,59 @@ public static class TlvDecoder
     /// <param name="elements">The elements.</param>
     /// <param name="schema">The schema.</param>
     /// <param name="validated">The elements with known ones marked, when the schema holds.</param>
-    /// <returns>True if the elements satisfy the schema; false for any breach, including an unknown critical tag.</returns>
-    public static bool TryApply(IReadOnlyList<TlvElement> elements, TlvSchema schema, out IReadOnlyList<TlvElement> validated)
+    /// <param name="unknownBytes">The total encoded length of the outermost unknown elements, counted as <see cref="Decode"/> does; zero on failure.</param>
+    /// <returns>True if the elements satisfy the schema; false for any breach, including an unknown critical tag or an invalid string.</returns>
+    public static bool TryApply(IReadOnlyList<TlvElement> elements, TlvSchema schema, out IReadOnlyList<TlvElement> validated, out long unknownBytes)
     {
         ArgumentNullException.ThrowIfNull(elements);
         ArgumentNullException.ThrowIfNull(schema);
-        long unknown = 0;
-        if (Validate(elements, schema, ref unknown, out var result) == Outcome.Ok)
+        validated = Array.Empty<TlvElement>();
+        unknownBytes = 0;
+        foreach (var element in elements)
         {
-            validated = result;
-            return true;
+            if (!StringsValid(element))
+            {
+                return false;
+            }
         }
 
-        validated = Array.Empty<TlvElement>();
-        return false;
+        long unknown = 0;
+        if (Validate(elements, schema, ref unknown, out var result) != Outcome.Ok)
+        {
+            return false;
+        }
+
+        validated = result;
+        unknownBytes = unknown;
+        return true;
     }
 
-    private static List<TlvElement> ParseSequence(ReadOnlyMemory<byte> sequence, int depth)
+    private static bool StringsValid(TlvElement element)
+    {
+        if (element.Type == TlvType.String)
+        {
+            try
+            {
+                TlvValues.ReadString(element.Value.Span);
+            }
+            catch (VaultFormatException)
+            {
+                return false;
+            }
+        }
+
+        foreach (var child in element.Children)
+        {
+            if (!StringsValid(child))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static List<TlvElement> ParseSequence(ReadOnlyMemory<byte> sequence, int depth, TlvSchema schema, bool deferStrings)
     {
         var result = new List<TlvElement>();
         var reader = new TlvReader(sequence.Span);
@@ -69,6 +105,17 @@ public static class TlvDecoder
         {
             var raw = sequence.Slice(offset, TlvHeader.Size + value.Length);
             var valueMemory = raw.Slice(TlvHeader.Size);
+            TlvTagRule? rule = null;
+            if (!schema.IsOpen && schema.TryGetRule(header.Tag, out var found) && found.Type == header.Type)
+            {
+                rule = found;
+            }
+
+            if (header.Type == TlvType.String && !deferStrings)
+            {
+                TlvValues.ReadString(value);
+            }
+
             IReadOnlyList<TlvElement> children = Array.Empty<TlvElement>();
             if (header.Type == TlvType.Container)
             {
@@ -77,7 +124,9 @@ public static class TlvDecoder
                     throw new VaultFormatException(FormatError.Corrupt, "Containers are nested too deeply.");
                 }
 
-                children = ParseSequence(valueMemory, depth + 1);
+                var childSchema = rule?.Children ?? TlvSchema.Open;
+                var childDefer = deferStrings || (rule?.LenientChildren ?? false);
+                children = ParseSequence(valueMemory, depth + 1, childSchema, childDefer);
             }
 
             result.Add(TlvElement.Decoded(header.Tag, header.Type, valueMemory, children, raw));

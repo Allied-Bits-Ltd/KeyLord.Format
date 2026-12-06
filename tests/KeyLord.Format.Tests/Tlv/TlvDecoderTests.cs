@@ -169,7 +169,7 @@ public class TlvDecoderTests
         var elements = Decode(input, schema);
 
         Assert.Equal(2, elements[0].Children.Count);
-        Assert.False(TlvDecoder.TryApply(elements[0].Children, childSchema, out _));
+        Assert.False(TlvDecoder.TryApply(elements[0].Children, childSchema, out _, out _));
     }
 
     [Fact]
@@ -187,7 +187,7 @@ public class TlvDecoderTests
         var schema = TlvSchema.Of(new TlvTagRule(0x0010, TlvType.Container) { LenientChildren = true });
         var elements = Decode(Container(0x0010, Int(0x0001, 7), Bool(0x0002, true)), schema);
 
-        var ok = TlvDecoder.TryApply(elements[0].Children, childSchema, out var validated);
+        var ok = TlvDecoder.TryApply(elements[0].Children, childSchema, out var validated, out _);
 
         Assert.True(ok);
         Assert.Equal(2, validated.Count);
@@ -266,6 +266,74 @@ public class TlvDecoderTests
         Assert.Null(stripped.Children[0].Raw);
         Assert.Equal(decoded.EncodedLength, stripped.EncodedLength);
         Assert.Equal(3, stripped.Children[0].AsInt64());
+    }
+
+    private static readonly byte[] InvalidUtf8 = [0xC3, 0x28];
+    private static readonly byte[] BomText = [0xEF, 0xBB, 0xBF, 0x41];
+
+    private static byte[] Text(ushort tag, params byte[] body) => Element(tag, TlvType.String, body);
+
+    [Fact]
+    public void Decode_KnownStringInvalidUtf8OrBom_IsCorrupt()
+    {
+        var schema = TlvSchema.Of(new TlvTagRule(0x0001, TlvType.String));
+        AssertCategory(FormatError.Corrupt, () => Decode(Text(0x0001, InvalidUtf8), schema));
+        AssertCategory(FormatError.Corrupt, () => Decode(Text(0x0001, BomText), schema));
+        Assert.Single(Decode(Text(0x0001, 0x41), schema));
+    }
+
+    [Fact]
+    public void Decode_UnknownIgnorableStringInvalidUtf8OrBom_IsCorrupt()
+    {
+        var schema = TlvSchema.Of(new TlvTagRule(0x0001, TlvType.Int64));
+        AssertCategory(FormatError.Corrupt, () => Decode(Text(0x8002, InvalidUtf8), schema));
+        AssertCategory(FormatError.Corrupt, () => Decode(Text(0x8002, BomText), schema));
+        AssertCategory(FormatError.Corrupt, () => Decode(Text(0x8002, BomText), TlvSchema.Open));
+        AssertCategory(FormatError.Corrupt, () => Decode(Container(0x8003, Text(0x0005, InvalidUtf8)), schema));
+    }
+
+    [Fact]
+    public void Decode_LenientSlotWithInvalidString_DecodesAndTryApplyReturnsFalse()
+    {
+        var childSchema = TlvSchema.Of(new TlvTagRule(0x0001, TlvType.String));
+        var schema = TlvSchema.Of(new TlvTagRule(0x0010, TlvType.Container) { LenientChildren = true });
+
+        foreach (var bad in new[] { InvalidUtf8, BomText })
+        {
+            var elements = Decode(Container(0x0010, Text(0x0001, bad)), schema);
+            Assert.False(TlvDecoder.TryApply(elements[0].Children, childSchema, out _, out _));
+        }
+
+        var unknownBad = Decode(Container(0x0010, Text(0x8009, InvalidUtf8)), schema);
+        Assert.False(TlvDecoder.TryApply(unknownBad[0].Children, childSchema, out _, out _));
+    }
+
+    [Fact]
+    public void TryApply_ReportsUnknownBytesInsideLenientContainer()
+    {
+        var childSchema = TlvSchema.Of(new TlvTagRule(0x0001, TlvType.Int64));
+        var schema = TlvSchema.Of(new TlvTagRule(0x0010, TlvType.Container) { LenientChildren = true });
+        var elements = Decode(Container(0x0010, Int(0x0001, 1), Bytes(0x8042, 10), Bool(0x8001, true)), schema);
+
+        var ok = TlvDecoder.TryApply(elements[0].Children, childSchema, out _, out var unknownBytes);
+
+        Assert.True(ok);
+        Assert.Equal(17 + 8, unknownBytes);
+    }
+
+    [Fact]
+    public void OfString_LeadingByteOrderMark_IsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => TlvElement.OfString(0x0001, "\uFEFFabc"));
+        Assert.Equal("a\uFEFF", TlvElement.OfString(0x0001, "a\uFEFF").AsString());
+    }
+
+    [Fact]
+    public void OfContainer_SizeOverflow_ThrowsArgumentException()
+    {
+        var big = TlvElement.OfBytes(0x0001, new byte[64 * 1024 * 1024]);
+        var children = Enumerable.Repeat(big, 33);
+        Assert.Throws<ArgumentException>(() => TlvElement.OfContainer(0x0010, children));
     }
 
     [Fact]

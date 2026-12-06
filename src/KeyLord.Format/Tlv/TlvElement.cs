@@ -100,6 +100,11 @@ public sealed class TlvElement
     public static TlvElement OfString(ushort tag, string value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        if (value.StartsWith('\uFEFF'))
+        {
+            throw new ArgumentException("A string must not start with a byte order mark.", nameof(value));
+        }
+
         return Leaf(tag, TlvType.String, StrictUtf8.GetBytes(value));
     }
 
@@ -136,7 +141,14 @@ public sealed class TlvElement
     public static TlvElement OfContainer(ushort tag, IEnumerable<TlvElement> children)
     {
         ArgumentNullException.ThrowIfNull(children);
-        return new TlvElement(tag, TlvType.Container, ReadOnlyMemory<byte>.Empty, children.ToArray(), true, null);
+        try
+        {
+            return new TlvElement(tag, TlvType.Container, ReadOnlyMemory<byte>.Empty, children.ToArray(), true, null);
+        }
+        catch (OverflowException)
+        {
+            throw new ArgumentException("The container is too large.", nameof(children));
+        }
     }
 
     /// <summary>Reads the value of an integer element.</summary>
