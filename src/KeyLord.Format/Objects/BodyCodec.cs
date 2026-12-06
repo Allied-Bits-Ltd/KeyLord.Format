@@ -1,0 +1,499 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Objects;
+
+using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.Tlv;
+
+/// <summary>Decodes and encodes the body of an object.</summary>
+public static class BodyCodec
+{
+    private const ushort BodyTag = 0x0002;
+    private const ushort TitleTag = 0x0003;
+    private const ushort CreatedTag = 0x0004;
+    private const ushort ModifiedTag = 0x0005;
+    private const ushort LabelTag = 0x0006;
+    private const ushort CardTypeTag = 0x0020;
+    private const ushort CatalogVersionTag = 0x8021;
+    private const ushort FieldTag = 0x0022;
+    private const ushort CustomFieldTag = 0x0023;
+    private const ushort NotesTag = 0x0025;
+    private const ushort ExpiryTag = 0x0026;
+    private const ushort HistoryTag = 0x0028;
+    private const ushort HistoryItemTag = 0x0001;
+    private const ushort HistoryFieldTag = 0x0002;
+    private const ushort FieldIdTag = 0x0001;
+    private const ushort CaptionTag = 0x0001;
+    private const ushort SecretTag = 0x0002;
+    private const ushort ChangedAtTag = 0x0001;
+    private const ushort ExpiresAtTag = 0x0001;
+    private const ushort WarnDaysTag = 0x0002;
+    private const ushort DeletedAtTag = 0x0001;
+    private const ushort PreviousKindTag = 0x0002;
+    private const ushort TextTag = 0x0010;
+    private const ushort IntegerTag = 0x0011;
+    private const ushort FlagTag = 0x0012;
+    private const ushort DateTag = 0x0013;
+    private const ushort BinaryTag = 0x0014;
+    private const int MaxCaptionRunes = 128;
+    private const int MaxFieldIdLength = 64;
+    private const long MaxWarnDays = 3_650;
+
+    private static readonly ushort[] FolderTags = [TitleTag, CreatedTag, ModifiedTag, LabelTag];
+
+    private static readonly ushort[] RecordTags =
+        [TitleTag, CreatedTag, ModifiedTag, LabelTag, CardTypeTag, CatalogVersionTag, FieldTag, CustomFieldTag, NotesTag, ExpiryTag, HistoryTag];
+
+    private static readonly ushort[] FieldElementTags = [FieldIdTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag];
+    private static readonly ushort[] CustomFieldElementTags = [CaptionTag, SecretTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag];
+    private static readonly ushort[] ExpiryElementTags = [ExpiresAtTag, WarnDaysTag];
+    private static readonly ushort[] HistoryElementTags = [HistoryItemTag];
+    private static readonly ushort[] HistoryItemElementTags = [ChangedAtTag, HistoryFieldTag];
+    private static readonly ushort[] TombstoneTags = [DeletedAtTag, PreviousKindTag];
+
+    /// <summary>Decodes the body element of an object of the given Kind.</summary>
+    /// <param name="kind">The Kind of the object.</param>
+    /// <param name="body">The body element, a container with tag 0x0002.</param>
+    /// <returns>The decoded body; folders, records and tombstones get their own types, any other Kind an <see cref="UnknownBody"/>.</returns>
+    /// <exception cref="VaultFormatException">The body breaks the rules of its Kind (<see cref="FormatError.Corrupt"/>).</exception>
+    public static IObjectBody Decode(ObjectKind kind, TlvElement body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (body.Tag != BodyTag || body.Type != TlvType.Container)
+        {
+            throw Corrupt();
+        }
+
+        switch (kind)
+        {
+            case ObjectKind.Folder:
+                return DecodeFolder(Validate(kind, body));
+            case ObjectKind.Record:
+                return DecodeRecord(Validate(kind, body));
+            case ObjectKind.Tombstone:
+                return DecodeTombstone(Validate(kind, body));
+            default:
+                return new UnknownBody(kind, body);
+        }
+    }
+
+    /// <summary>Encodes a body into the body element of an object.</summary>
+    /// <param name="body">The body.</param>
+    /// <returns>A container with tag 0x0002.</returns>
+    /// <exception cref="ArgumentException">The body breaks a format rule, for example a limit or the field identifier pattern.</exception>
+    public static TlvElement Encode(IObjectBody body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return body switch
+        {
+            FolderBody folder => EncodeFolder(folder),
+            RecordBody record => EncodeRecord(record),
+            TombstoneBody tombstone => EncodeTombstone(tombstone),
+            UnknownBody unknown => unknown.Raw,
+            _ => throw new ArgumentException("The body type is not supported.", nameof(body)),
+        };
+    }
+
+    private static VaultFormatException Corrupt() => new(FormatError.Corrupt, "The object body is malformed.");
+
+    private static IReadOnlyList<TlvElement> Validate(ObjectKind kind, TlvElement body)
+    {
+        if (!TlvDecoder.TryApply(body.Children, ObjectSchemas.For(kind), out var validated, out _))
+        {
+            throw Corrupt();
+        }
+
+        return validated;
+    }
+
+    private static IReadOnlyList<TlvElement> UnknownOf(IReadOnlyList<TlvElement> children, ushort[] knownTags) =>
+        children.Where(c => Array.IndexOf(knownTags, c.Tag) < 0).ToArray();
+
+    private static TlvElement? First(IReadOnlyList<TlvElement> children, ushort tag)
+    {
+        foreach (var child in children)
+        {
+            if (child.Tag == tag)
+            {
+                return child;
+            }
+        }
+
+        return null;
+    }
+
+    private static FolderBody DecodeFolder(IReadOnlyList<TlvElement> children) =>
+        new(
+            First(children, TitleTag)!.AsString(),
+            First(children, CreatedTag)!.AsTimestamp(),
+            First(children, ModifiedTag)!.AsTimestamp(),
+            First(children, LabelTag)?.AsString())
+        {
+            UnknownElements = UnknownOf(children, FolderTags),
+        };
+
+    private static TombstoneBody DecodeTombstone(IReadOnlyList<TlvElement> children)
+    {
+        var previous = First(children, PreviousKindTag)!.AsInt64();
+        if (previous <= 0)
+        {
+            throw Corrupt();
+        }
+
+        return new TombstoneBody(First(children, DeletedAtTag)!.AsTimestamp(), (ObjectKind)previous)
+        {
+            UnknownElements = UnknownOf(children, TombstoneTags),
+        };
+    }
+
+    private static RecordBody DecodeRecord(IReadOnlyList<TlvElement> children)
+    {
+        var expiryElement = First(children, ExpiryTag);
+        var historyElement = First(children, HistoryTag);
+        return new RecordBody(
+            First(children, TitleTag)!.AsString(),
+            First(children, CreatedTag)!.AsTimestamp(),
+            First(children, ModifiedTag)!.AsTimestamp(),
+            First(children, LabelTag)?.AsString(),
+            First(children, CardTypeTag)!.AsString(),
+            First(children, CatalogVersionTag)?.AsInt64(),
+            children.Where(static c => c.Tag == FieldTag).Select(static c => DecodeField(c)).ToArray(),
+            children.Where(static c => c.Tag == CustomFieldTag).Select(static c => DecodeCustomField(c)).ToArray(),
+            First(children, NotesTag)?.AsString(),
+            expiryElement is null ? null : DecodeExpiry(expiryElement),
+            historyElement is null ? [] : DecodeHistory(historyElement))
+        {
+            UnknownElements = UnknownOf(children, RecordTags),
+            HistoryUnknownElements = historyElement is null ? [] : UnknownOf(historyElement.Children, HistoryElementTags),
+        };
+    }
+
+    private static RecordField DecodeField(TlvElement element)
+    {
+        var id = First(element.Children, FieldIdTag)!.AsString();
+        if (!IsValidFieldId(id))
+        {
+            throw Corrupt();
+        }
+
+        return new RecordField(id, DecodeValue(element.Children))
+        {
+            UnknownElements = UnknownOf(element.Children, FieldElementTags),
+        };
+    }
+
+    private static CustomField DecodeCustomField(TlvElement element)
+    {
+        var caption = First(element.Children, CaptionTag)?.AsString() ?? string.Empty;
+        if (caption.EnumerateRunes().Count() > MaxCaptionRunes)
+        {
+            throw Corrupt();
+        }
+
+        return new CustomField(caption, First(element.Children, SecretTag)!.AsBool(), DecodeValue(element.Children))
+        {
+            UnknownElements = UnknownOf(element.Children, CustomFieldElementTags),
+        };
+    }
+
+    private static FieldValue DecodeValue(IReadOnlyList<TlvElement> children)
+    {
+        FieldValue? value = null;
+        foreach (var child in children)
+        {
+            FieldValue? candidate = child.Tag switch
+            {
+                TextTag => new TextValue(child.AsString()),
+                IntegerTag => new IntegerValue(child.AsInt64()),
+                FlagTag => new FlagValue(child.AsBool()),
+                DateTag => new DateValue(child.AsTimestamp()),
+                BinaryTag => new BinaryValue(child.AsBytes().ToArray()),
+                _ => null,
+            };
+            if (candidate is null)
+            {
+                continue;
+            }
+
+            if (value is not null)
+            {
+                throw Corrupt();
+            }
+
+            value = candidate;
+        }
+
+        return value ?? throw Corrupt();
+    }
+
+    private static RecordExpiry DecodeExpiry(TlvElement element)
+    {
+        var warn = First(element.Children, WarnDaysTag)?.AsInt64();
+        if (warn is < 0 or > MaxWarnDays)
+        {
+            throw Corrupt();
+        }
+
+        return new RecordExpiry(First(element.Children, ExpiresAtTag)!.AsTimestamp(), warn)
+        {
+            UnknownElements = UnknownOf(element.Children, ExpiryElementTags),
+        };
+    }
+
+    private static HistoryItem[] DecodeHistory(TlvElement element) =>
+        element.Children
+            .Where(static c => c.Tag == HistoryItemTag)
+            .Select(static item => new HistoryItem(
+                First(item.Children, ChangedAtTag)?.AsTimestamp(),
+                item.Children.Where(static c => c.Tag == HistoryFieldTag).Select(static c => DecodeField(c)).ToArray())
+            {
+                UnknownElements = UnknownOf(item.Children, HistoryItemElementTags),
+            })
+            .ToArray();
+
+    private static bool IsValidFieldId(string id)
+    {
+        if (id.Length is 0 or > MaxFieldIdLength || id[0] is < 'a' or > 'z')
+        {
+            return false;
+        }
+
+        foreach (var c in id)
+        {
+            if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static TlvElement EncodeFolder(FolderBody folder)
+    {
+        var children = new List<TlvElement>
+        {
+            Limited(TitleTag, folder.Title, FormatLimits.MaxStringLength),
+            TlvElement.OfTimestamp(CreatedTag, folder.Created),
+            TlvElement.OfTimestamp(ModifiedTag, folder.Modified),
+        };
+        AddOptionalString(children, LabelTag, folder.Label, FormatLimits.MaxStringLength);
+        children.AddRange(folder.UnknownElements);
+        return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    private static TlvElement EncodeTombstone(TombstoneBody tombstone)
+    {
+        var children = new List<TlvElement>
+        {
+            TlvElement.OfTimestamp(DeletedAtTag, tombstone.DeletedAt),
+            TlvElement.OfInt64(PreviousKindTag, (long)tombstone.PreviousKind),
+        };
+        children.AddRange(tombstone.UnknownElements);
+        return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    private static TlvElement EncodeRecord(RecordBody record)
+    {
+        ArgumentNullException.ThrowIfNull(record.Fields);
+        ArgumentNullException.ThrowIfNull(record.CustomFields);
+        ArgumentNullException.ThrowIfNull(record.History);
+        if (record.Fields.Count > FormatLimits.MaxFieldsPerRecord)
+        {
+            throw new ArgumentException("A record has too many fields.", nameof(record));
+        }
+
+        if (record.History.Count > FormatLimits.MaxHistoryItems)
+        {
+            throw new ArgumentException("A record has too many history items.", nameof(record));
+        }
+
+        var children = new List<TlvElement>
+        {
+            Limited(TitleTag, record.Title, FormatLimits.MaxStringLength),
+            TlvElement.OfTimestamp(CreatedTag, record.Created),
+            TlvElement.OfTimestamp(ModifiedTag, record.Modified),
+            Limited(CardTypeTag, record.CardType, FormatLimits.MaxStringLength),
+        };
+        AddOptionalString(children, LabelTag, record.Label, FormatLimits.MaxStringLength);
+        if (record.CatalogVersion is { } catalogVersion)
+        {
+            children.Add(TlvElement.OfInt64(CatalogVersionTag, catalogVersion));
+        }
+
+        foreach (var field in record.Fields)
+        {
+            if (EncodeField(FieldTag, field) is { } element)
+            {
+                children.Add(element);
+            }
+        }
+
+        foreach (var custom in record.CustomFields)
+        {
+            if (EncodeCustomField(custom) is { } element)
+            {
+                children.Add(element);
+            }
+        }
+
+        AddOptionalString(children, NotesTag, record.Notes, FormatLimits.MaxNotesLength);
+        if (record.Expiry is { } expiry)
+        {
+            children.Add(EncodeExpiry(expiry));
+        }
+
+        var items = new List<TlvElement>();
+        foreach (var item in record.History)
+        {
+            if (EncodeHistoryItem(item) is { } element)
+            {
+                items.Add(element);
+            }
+        }
+
+        items.AddRange(record.HistoryUnknownElements);
+        if (items.Count > 0)
+        {
+            children.Add(TlvElement.OfContainer(HistoryTag, items));
+        }
+
+        children.AddRange(record.UnknownElements);
+        return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    private static TlvElement? EncodeField(ushort tag, RecordField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (field.FieldId is null || !IsValidFieldId(field.FieldId))
+        {
+            throw new ArgumentException("A field identifier does not match the required pattern.", nameof(field));
+        }
+
+        var value = EncodeValue(field.Value);
+        if (value is null)
+        {
+            return null;
+        }
+
+        var children = new List<TlvElement> { TlvElement.OfString(FieldIdTag, field.FieldId), value };
+        children.AddRange(field.UnknownElements);
+        return TlvElement.OfContainer(tag, children);
+    }
+
+    private static TlvElement? EncodeCustomField(CustomField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        var caption = field.Caption ?? string.Empty;
+        if (caption.EnumerateRunes().Count() > MaxCaptionRunes)
+        {
+            throw new ArgumentException("A custom field caption is too long.", nameof(field));
+        }
+
+        var value = EncodeValue(field.Value);
+        if (value is null)
+        {
+            return null;
+        }
+
+        var children = new List<TlvElement> { TlvElement.OfBool(SecretTag, field.Secret), value };
+        AddOptionalString(children, CaptionTag, caption, FormatLimits.MaxStringLength);
+        children.AddRange(field.UnknownElements);
+        return TlvElement.OfContainer(CustomFieldTag, children);
+    }
+
+    private static TlvElement? EncodeValue(FieldValue value)
+    {
+        switch (value)
+        {
+            case TextValue text:
+                return text.Value.Length == 0 ? null : Limited(TextTag, text.Value, FormatLimits.MaxStringLength);
+            case IntegerValue integer:
+                return TlvElement.OfInt64(IntegerTag, integer.Value);
+            case FlagValue flag:
+                return TlvElement.OfBool(FlagTag, flag.Value);
+            case DateValue date:
+                return TlvElement.OfTimestamp(DateTag, date.Value);
+            case BinaryValue binary:
+                if (binary.Bytes.Length > FormatLimits.MaxBinaryLength)
+                {
+                    throw new ArgumentException("A binary value is too long.", nameof(value));
+                }
+
+                return TlvElement.OfBytes(BinaryTag, binary.Bytes);
+            default:
+                throw new ArgumentException("The value type is not supported.", nameof(value));
+        }
+    }
+
+    private static TlvElement EncodeExpiry(RecordExpiry expiry)
+    {
+        var children = new List<TlvElement> { TlvElement.OfTimestamp(ExpiresAtTag, expiry.ExpiresAt) };
+        if (expiry.WarnDays is { } days)
+        {
+            if (days is < 0 or > MaxWarnDays)
+            {
+                throw new ArgumentException("The warning period is out of range.", nameof(expiry));
+            }
+
+            children.Add(TlvElement.OfInt64(WarnDaysTag, days));
+        }
+
+        children.AddRange(expiry.UnknownElements);
+        return TlvElement.OfContainer(ExpiryTag, children);
+    }
+
+    private static TlvElement? EncodeHistoryItem(HistoryItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(item.Fields);
+        var children = new List<TlvElement>();
+        var count = 0;
+        foreach (var field in item.Fields)
+        {
+            if (EncodeField(HistoryFieldTag, field) is { } element)
+            {
+                children.Add(element);
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        if (count > FormatLimits.MaxFieldsPerHistoryItem)
+        {
+            throw new ArgumentException("A history item has too many fields.", nameof(item));
+        }
+
+        if (item.ChangedAt is { } changedAt)
+        {
+            children.Add(TlvElement.OfTimestamp(ChangedAtTag, changedAt));
+        }
+
+        children.AddRange(item.UnknownElements);
+        return TlvElement.OfContainer(HistoryItemTag, children);
+    }
+
+    private static TlvElement Limited(ushort tag, string value, int maxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var element = TlvElement.OfString(tag, value);
+        if (element.Value.Length > maxBytes)
+        {
+            throw new ArgumentException("A string value is too long.", nameof(value));
+        }
+
+        return element;
+    }
+
+    private static void AddOptionalString(List<TlvElement> children, ushort tag, string? value, int maxBytes)
+    {
+        if (!string.IsNullOrEmpty(value))
+        {
+            children.Add(Limited(tag, value, maxBytes));
+        }
+    }
+}

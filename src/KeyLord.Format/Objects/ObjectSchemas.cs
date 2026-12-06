@@ -7,8 +7,68 @@ using KeyLord.Format.Tlv;
 /// <summary>The schema of the body of each Kind.</summary>
 internal static class ObjectSchemas
 {
+    // The longest caption: 128 scalar values of at most four bytes each.
+    private const int MaxCaptionBytes = 512;
+
+    private static readonly TlvSchema FieldSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.String, MaxLength: 64, MinCount: 1),
+        new TlvTagRule(0x0010, TlvType.String, MaxLength: FormatLimits.MaxStringLength),
+        new TlvTagRule(0x0011, TlvType.Int64),
+        new TlvTagRule(0x0012, TlvType.Bool),
+        new TlvTagRule(0x0013, TlvType.Timestamp),
+        new TlvTagRule(0x0014, TlvType.Bytes, MaxLength: FormatLimits.MaxBinaryLength));
+
+    private static readonly TlvSchema CustomFieldSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.String, MaxLength: MaxCaptionBytes),
+        new TlvTagRule(0x0002, TlvType.Bool, MinCount: 1),
+        new TlvTagRule(0x0010, TlvType.String, MaxLength: FormatLimits.MaxStringLength),
+        new TlvTagRule(0x0011, TlvType.Int64),
+        new TlvTagRule(0x0012, TlvType.Bool),
+        new TlvTagRule(0x0013, TlvType.Timestamp),
+        new TlvTagRule(0x0014, TlvType.Bytes, MaxLength: FormatLimits.MaxBinaryLength));
+
+    private static readonly TlvSchema ExpirySchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.Int64));
+
+    private static readonly TlvSchema HistoryItemSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Timestamp),
+        new TlvTagRule(0x0002, TlvType.Container, Repeatable: true, Children: FieldSchema, MinCount: 1, MaxCount: FormatLimits.MaxFieldsPerHistoryItem));
+
+    private static readonly TlvSchema HistorySchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: HistoryItemSchema, MaxCount: FormatLimits.MaxHistoryItems));
+
+    private static readonly TlvSchema FolderSchema = TlvSchema.Of(
+        new TlvTagRule(0x0003, TlvType.String, MaxLength: FormatLimits.MaxStringLength, MinCount: 1),
+        new TlvTagRule(0x0004, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0005, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0006, TlvType.String, MaxLength: FormatLimits.MaxStringLength));
+
+    private static readonly TlvSchema RecordSchema = TlvSchema.Of(
+        new TlvTagRule(0x0003, TlvType.String, MaxLength: FormatLimits.MaxStringLength, MinCount: 1),
+        new TlvTagRule(0x0004, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0005, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0006, TlvType.String, MaxLength: FormatLimits.MaxStringLength),
+        new TlvTagRule(0x0020, TlvType.String, MaxLength: FormatLimits.MaxStringLength, MinCount: 1),
+        new TlvTagRule(0x8021, TlvType.Int64),
+        new TlvTagRule(0x0022, TlvType.Container, Repeatable: true, Children: FieldSchema, MaxCount: FormatLimits.MaxFieldsPerRecord),
+        new TlvTagRule(0x0023, TlvType.Container, Repeatable: true, Children: CustomFieldSchema),
+        new TlvTagRule(0x0025, TlvType.String, MaxLength: FormatLimits.MaxNotesLength),
+        new TlvTagRule(0x0026, TlvType.Container, Children: ExpirySchema),
+        new TlvTagRule(0x0028, TlvType.Container, Children: HistorySchema));
+
+    private static readonly TlvSchema TombstoneSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.Int64, MinCount: 1));
+
     /// <summary>Returns the schema that validates the body of the Kind.</summary>
     /// <param name="kind">The Kind.</param>
-    /// <returns>The schema; unknown Kinds use the open schema.</returns>
-    public static TlvSchema For(ObjectKind kind) => TlvSchema.Open;
+    /// <returns>The schema; the Kinds without a strict schema here, and unknown Kinds, use the open schema.</returns>
+    public static TlvSchema For(ObjectKind kind) => kind switch
+    {
+        ObjectKind.Folder => FolderSchema,
+        ObjectKind.Record => RecordSchema,
+        ObjectKind.Tombstone => TombstoneSchema,
+        _ => TlvSchema.Open,
+    };
 }

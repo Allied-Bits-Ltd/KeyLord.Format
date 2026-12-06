@@ -1,0 +1,128 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Objects.Bodies;
+
+using KeyLord.Format.Tlv;
+
+/// <summary>The body of a record.</summary>
+/// <param name="Title">The title.</param>
+/// <param name="Created">When the record was created.</param>
+/// <param name="Modified">When the record was last modified.</param>
+/// <param name="Label">The optional label.</param>
+/// <param name="CardType">The identifier of the catalog card.</param>
+/// <param name="CatalogVersion">The catalog version of the writer, informational.</param>
+/// <param name="Fields">The fields, in display order.</param>
+/// <param name="CustomFields">The user-defined fields, in display order.</param>
+/// <param name="Notes">The notes, kept verbatim.</param>
+/// <param name="Expiry">The expiry, if any.</param>
+/// <param name="History">The earlier values, oldest first.</param>
+public sealed record RecordBody(
+    string Title,
+    VaultTimestamp Created,
+    VaultTimestamp Modified,
+    string? Label,
+    string CardType,
+    long? CatalogVersion,
+    IReadOnlyList<RecordField> Fields,
+    IReadOnlyList<CustomField> CustomFields,
+    string? Notes,
+    RecordExpiry? Expiry,
+    IReadOnlyList<HistoryItem> History) : IObjectBody
+{
+    /// <summary>Gets the kind of the object, which is always <see cref="ObjectKind.Record"/>.</summary>
+    public ObjectKind Kind => ObjectKind.Record;
+
+    /// <summary>Gets the body elements that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+
+    /// <summary>Gets the elements of the history container that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> HistoryUnknownElements { get; init; } = [];
+}
+
+/// <summary>The value of a field, in one of the five storage kinds.</summary>
+public abstract record FieldValue
+{
+    private protected FieldValue()
+    {
+    }
+
+    /// <summary>Gets the storage kind of the value.</summary>
+    public abstract StorageKind Kind { get; }
+}
+
+/// <summary>A text value.</summary>
+/// <param name="Value">The text.</param>
+public sealed record TextValue(string Value) : FieldValue
+{
+    /// <inheritdoc/>
+    public override StorageKind Kind => StorageKind.Text;
+}
+
+/// <summary>An integer value.</summary>
+/// <param name="Value">The integer.</param>
+public sealed record IntegerValue(long Value) : FieldValue
+{
+    /// <inheritdoc/>
+    public override StorageKind Kind => StorageKind.Integer;
+}
+
+/// <summary>A flag value.</summary>
+/// <param name="Value">The flag.</param>
+public sealed record FlagValue(bool Value) : FieldValue
+{
+    /// <inheritdoc/>
+    public override StorageKind Kind => StorageKind.Flag;
+}
+
+/// <summary>A date value; any millisecond count is valid, including dates before 1970.</summary>
+/// <param name="Value">The point in time.</param>
+public sealed record DateValue(VaultTimestamp Value) : FieldValue
+{
+    /// <inheritdoc/>
+    public override StorageKind Kind => StorageKind.Date;
+}
+
+/// <summary>A binary value of at most 64 KiB.</summary>
+/// <param name="Bytes">The bytes.</param>
+public sealed record BinaryValue(ReadOnlyMemory<byte> Bytes) : FieldValue
+{
+    /// <inheritdoc/>
+    public override StorageKind Kind => StorageKind.Binary;
+}
+
+/// <summary>A field of a record or of a history item.</summary>
+/// <param name="FieldId">The identifier of the field in the card catalog: a lowercase letter followed by up to 63 lowercase letters, digits or underscores.</param>
+/// <param name="Value">The value.</param>
+public sealed record RecordField(string FieldId, FieldValue Value)
+{
+    /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+}
+
+/// <summary>A field the user defined.</summary>
+/// <param name="Caption">The caption, at most 128 Unicode scalar values.</param>
+/// <param name="Secret">Whether the value is masked.</param>
+/// <param name="Value">The value.</param>
+public sealed record CustomField(string Caption, bool Secret, FieldValue Value)
+{
+    /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+}
+
+/// <summary>When a record expires.</summary>
+/// <param name="ExpiresAt">The expiry time.</param>
+/// <param name="WarnDays">How many days before the expiry to warn, 0 to 3,650.</param>
+public sealed record RecordExpiry(VaultTimestamp ExpiresAt, long? WarnDays)
+{
+    /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+}
+
+/// <summary>The values a record had before one change.</summary>
+/// <param name="ChangedAt">When the change was made, if known.</param>
+/// <param name="Fields">The earlier values, 1 to 32 of them.</param>
+public sealed record HistoryItem(VaultTimestamp? ChangedAt, IReadOnlyList<RecordField> Fields)
+{
+    /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+}
