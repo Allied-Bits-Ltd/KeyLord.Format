@@ -75,7 +75,7 @@ File extension: `.klv`.
 | 4 | 1 | `format_major` | `4`; reject others |
 | 5 | 1 | `format_minor` | `0`; any value accepted (§12) |
 | 6 | 2 | `header_length` | `32`; reject others |
-| 8 | 2 | `flags` | Bits 0–7 informational (unknown ones ignored); bits 8–15 critical (an unknown set bit means reject). Bit 0 = the key block has an attribution signature (§6.7). Others 0. |
+| 8 | 2 | `flags` | Bits 0–7 informational (unknown ones ignored); bits 8–15 critical (an unknown set bit means reject). Bit 0 = the key block has an attribution signature (§6.7); if bit 0 disagrees with whether `Attribution` is present, the file is `Corrupt`. Others 0. |
 | 10 | 2 | `reserved` | `0`; reject others |
 | 12 | 16 | `vault_id` | Random UUID v4 (§11.4 RNG rules) |
 | 28 | 4 | `keyblock_length` | 1 … 2,097,152 |
@@ -111,7 +111,24 @@ Rules:
   2. repeated elements with the same tag in their semantic order (as defined for that tag), or in their original order if the tag is unknown;
   3. elements whose value equals their default (such as `ReId` = false) are **omitted**, and so are empty repeatable containers.
 
-  Readers accept any order, but writers always produce this one, so the same logical object always encodes to the same bytes in every app version. Deterministic copies, unions and merges depend on it (§10.3).
+  Readers accept any order, but writers always produce this one, so the same logical object always encodes to the same bytes in every app version. Deterministic copies, unions and merges depend on it (§10.3). Where this spec lists the elements of a container "in this order" (the key block root, the object root), it describes the order writers produce. Readers accept those containers in any order too.
+
+  **Semantic order of repeated elements:**
+
+  | Repeated element | Order |
+  |---|---|
+  | `Slot` in `Core` | by raw `SlotId` bytes |
+  | `Link` in `Lineage` | ascending `Epoch` |
+  | `Ancestor` | newest first |
+  | `Chunk` in `Chunks` | by index |
+  | `Field` | display order |
+  | `HistoryItem` | oldest first |
+  | Deleted-set `Entry` | by raw `ObjectId` bytes; shards are rebuilt after re-ID (§9.4a) |
+  | `Merged/Entry` in a device state | by raw `DeviceId` bytes |
+  | `Introduced/Pair` | the writer's order; it is written by one device and never merged |
+  | `Recipient` in Kind 8 | by raw `SlotId` bytes |
+  | Kind 9 `Entry` | ascending `Epoch` |
+  | Manifest `ObjectRef` entries | by raw `ObjectId` bytes |
 - **Bounds.** Before reading a value, the reader checks its length against the bytes left in the enclosing container and against the per-tag limit (§11.1). Reads are exact, and trailing bytes are an error. Containers nest at most 8 levels deep.
 - **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container, subject to all three of these:
   - **(a)** Ignorable elements MUST NOT carry secrets or security-relevant state. Anything a future version wants to make secret or security-relevant must use a construct that 4.0 already understands, such as `CustomField` (§8.1).
@@ -120,6 +137,8 @@ Rules:
 - **Padding.** Every sealed plaintext ends with `0xFFFF Padding`: type Bytes, ignorable, all zeros, which readers check. Its size is exempt from the per-tag Bytes limit. The writer picks it so that the total plaintext length `L` lands on a bucket:
   - if unpadded + 7 ≤ 4,096: the next multiple of 256;
   - otherwise: the next power of two, up to the object limit.
+
+  Precisely: the buckets are 256, 512, …, 4,096, then 8,192, 16,384 and every larger power of two. `L` is the **smallest bucket ≥ unpadded + 7**; a size that already sits on a bucket edge uses that bucket. The `Padding` value is `L` − unpadded − 7 zero bytes, possibly none. The manifest is padded by the same rule, up to its 64 MiB plaintext limit.
 
 ## 5. Key derivation
 
@@ -184,6 +203,8 @@ Common `Slot` elements:
 | `0x0003` | Bytes | `WrapNonce` | 12 bytes |
 | `0x0004` | Bytes | `WrappedVdk` | 48 bytes = AES-256-GCM(KEK, WrapNonce, VDK, AAD = SlotContext), 16-byte tag |
 
+**Slots a reader can't use.** The common elements above are checked for every slot. In a slot whose `SlotType` the reader doesn't know (5 and above for 4.0), the type-specific elements are kept opaquely: their TLV encoding and types are checked as in §4, but the critical-tag rule doesn't apply inside them. Such a slot is unusable, and the file stays readable. In a slot of a known type (1–4), the type-specific elements are checked against §6.2; an unknown critical tag, a missing element or a wrong length makes **that slot** unusable, not the file. §9.4 step 1 still applies: ChangeProtection is refused while unusable slots of unknown types exist.
+
 ### 6.2 Slot types
 
 | SlotType | Type-specific elements | Slot secret S |
@@ -192,6 +213,11 @@ Common `Slot` elements:
 | **2 X.509** | `0x0020 CertSha256` Bytes 32 (SHA-256 of the certificate DER); `0x0021 WrapAlg` Int64; plus `0x0022 EncryptedSecret` (only when WrapAlg = 1) *or* `0x0023 EphemeralPublicKey` (only when WrapAlg = 2) | as below |
 | **3 Device key** | `0x0030 SpkiSha256` Bytes 32 (SHA-256 of the DER `SubjectPublicKeyInfo`); `0x0021 WrapAlg`; `0x0022` *or* `0x0023`, as for type 2 | as below |
 | **4 OpenPGP key** | `0x0040 PgpFingerprint` Bytes 20 (v4 primary-key fingerprint); `0x0041 PgpMessage` Bytes | the 32-byte Literal Data content (§6.4) |
+
+**Writer rules for passphrase slots.**
+- Writers stay within the reader bounds (§9.1 step 4: m ≤ 2,097,152 KiB, t ≤ 10, p ≤ 4) and at or above the O9 minimums (§14).
+- Writers use 32-byte `KdfSalt` values; readers accept 16–32 bytes.
+- **Writers reject an empty passphrase** (zero characters). This is the format library's only rule on passphrase content beyond §11.4; a passphrase made only of whitespace is accepted. Strength guidance belongs to the app's UI.
 
 **WrapAlg** (types 2 and 3). The element that does not match the WrapAlg MUST be absent.
 
@@ -239,6 +265,12 @@ Rules:
 - **What the writer rejects:**
   - control (Cc), format (Cf) and bidi characters;
   - any hint that, after NFKC and invariant case-folding of both strings, shares a substring of 4 or more characters with the passphrase, or is within an edit distance of 2 of it, or of it reversed.
+
+  In .NET terms:
+  - "NFKC and invariant case-folding" is `s.Normalize(NormalizationForm.FormKC).ToLowerInvariant()`;
+  - "characters", lengths and edit distances count **Unicode scalar values** (`Rune`s);
+  - "edit distance" is the Levenshtein distance;
+  - "bidi characters" are U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069.
 - **What the writer warns before saving:** the hint is readable by anyone with the file, including every co-recipient and the storage provider.
 - **How readers show it:**
   - always as plain text, after stripping Cc, Cf and bidi characters;
@@ -379,11 +411,13 @@ Readers MUST:
 - check `sealed_length` against the bytes remaining in the file or sync message, and against the §11.1 limits, **before** allocating;
 - verify the tag before parsing.
 
+**Invalid object IDs.** An object other than the manifest whose header `object_id` lacks the version-4 and variant bits is quarantined (§11.2). So is an object of Kind 5, 6, 8 or 9 whose `object_id` is not the derived ID its Kind requires for the current epoch. A file whose only Kind 8 object is quarantined for this reason has no valid Kind 8, so it is `Corrupt` (§8.7 rule 4a).
+
 In a file, every object's `keyblock_id` and `epoch` MUST equal the current key block's. Sync handles other values as described in §10.5.
 
 ### 7.2 Object plaintext (non-manifest)
 
-A TLV root sequence, in this order: `ObjectInfo`, `Body`, `Padding`.
+A TLV root sequence, in this order: `0x0001 ObjectInfo` (Container), `0x0002 Body` (Container), `0xFFFF Padding`. The Body's elements depend on the Kind (§8).
 
 `0x0001 ObjectInfo`:
 
@@ -399,7 +433,7 @@ A TLV root sequence, in this order: `ObjectInfo`, `Body`, `Padding`.
 | `0x8008` | ObjectRef | `ConflictOf` | on conflict copies only: the winner's ID (§10.3). It lives in `ObjectInfo` so that unknown Kinds can carry it too. |
 
 **Kind is fixed per object.**
-- An `object_id` keeps the Kind of its first version. The one exception is a tombstone (Kind 4) that replaces a Kind 1, 2, 3, 7 or unknown object.
+- An `object_id` keeps the Kind of its first version. The one exception is a tombstone (Kind 4) that replaces a Kind 1, 2, 3 or unknown object. Chunks (Kind 7) are never tombstoned: they are immutable, and a removed chunk goes straight into the deleted set (§8.2, §8.3).
 - A version with any other Kind change raises an integrity alert and is quarantined (§11.2).
 - Derived IDs (Kinds 5, 6, 8 and 9) accept only their own Kind, and **can never be tombstoned or copied**.
 
@@ -492,7 +526,7 @@ Chunking keeps memory use bounded with one-shot AES-GCM, and lets sync move atta
 
 A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 DeletedAt` Timestamp, `0x0002 PreviousKind` Int64.
 
-Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
+Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
 
 **Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
 
@@ -519,10 +553,10 @@ Each device that writes keeps one state object, with the keyed derived ID `Deriv
 | `0x0001` | Int64 | `Counter`: +1 on every save by this device. Accepted jumps are ≤ 2²⁰ per received version, with checked arithmetic. |
 | `0x0002` | Int64 | `Epoch`: the epoch at save time |
 | `0x0003` | Bytes | `HeadsDigest` = SHA-256 over the sorted pairs (`object_id` ‖ head `change_id`) of all objects except device states, as seen by this device at save time |
-| `0x0004` | Int64 | `ObjectCount` |
+| `0x0004` | Int64 | `ObjectCount`: the number of objects this device held at save time, excluding the manifest and device states (Kind 6), like `HeadsDigest` |
 | `0x0005` | Timestamp | `SavedAt` (unverified) |
 | `0x0006` | Container | `Merged`: repeatable `0x0001 Entry` (`0x0001 DeviceId` Uuid, `0x0002 Counter` Int64). For every other device, the highest `Counter` of that device's state that this device had merged when it saved. This is a version vector. |
-| `0x0008` | Container | `Introduced`: repeated `0x0001 Pair` (`0x0001 Object` ObjectRef, `0x0002 Change` ChangeRef), the changes this save introduced, at most 2,048 pairs |
+| `0x0008` | Container | `Introduced`: repeated `0x0001 Pair` (`0x0001 Object` ObjectRef, `0x0002 Change` ChangeRef), the changes this save introduced, excluding device states (Kind 6), at most 2,048 pairs |
 | `0x0009` | Bool | `IntroducedTruncated`: true if the save introduced more pairs than `Introduced` lists |
 | `0x800A` | String | `DeviceLabel` (unverified free text) |
 
@@ -538,9 +572,11 @@ Manifest:
 
 | Tag | Type | Name | Rule |
 |---|---|---|---|
-| `0x0001` | Container | `VaultInfo` | `0x0001 Revision` Int64 (informational; a merged save writes max + 1), `0x0002 SavedAt`, `0x0003 Writer` String, `0x0004 WriterDeviceId` Uuid, `0x8005 VaultName` String |
-| `0x0002` | Bytes | `KeyBlockDigest` | SHA-256(header ‖ key block) |
-| `0x0003` | Container | `Objects` | repeatable `0x0001 ObjectRef`: `ObjectId` Uuid, `ChangeId` Bytes 16, `SealedDigest` Bytes 32. Sorted by raw ObjectId bytes. No duplicates. ObjectId 0 is forbidden. |
+| `0x0001` | Container | `VaultInfo` | required: `0x0001 Revision` Int64 (required; informational; a merged save writes max + 1), `0x0002 SavedAt` Timestamp (required), `0x0003 Writer` String (required), `0x0004 WriterDeviceId` Uuid (required), `0x8005 VaultName` String (optional) |
+| `0x0002` | Bytes | `KeyBlockDigest` | required. SHA-256(header ‖ key block) |
+| `0x0003` | Container | `Objects` | required. Repeatable `0x0001 ObjectRef` entry (a Container): `0x0001 ObjectId` Uuid, `0x0002 ChangeId` Bytes 16, `0x0003 SealedDigest` Bytes 32, all required. Sorted by raw ObjectId bytes. No duplicates. ObjectId 0 is forbidden. |
+
+The manifest uses plain `Uuid` and `Bytes` here, not the `ObjectRef` and `ChangeRef` types. It is rebuilt on every save, it is never re-IDed in place, and it also lists derived-ID objects, which an `ObjectRef` may never point at (§4).
 
 **`SealedDigest`** = SHA-256 of the complete sealed object, from offset 0 to the end of the tag (§7.1).
 
@@ -584,6 +620,8 @@ Minimizing happens before every write, and before the union in a Kind 8 merge. I
 
 Any mismatch makes the file `Tampered`.
 
+**Readers without OpenPGP support.** A reader that doesn't implement OpenPGP still checks the count, `SlotId` and type of every Recipient, and the hashes for types 2 and 3. It treats type-4 slots like slots of an unknown type: unusable, with identities marked unverified and never shown as verified or used. The file is not rejected for this reason. Such a reader refuses ChangeProtection while type-4 slots exist (§9.4 step 1).
+
 **Identities are shown from verified material**, never from the label alone:
 - X.509: the subject plus the SHA-256 of the SPKI;
 - OpenPGP: the primary user ID plus the fingerprint;
@@ -598,7 +636,7 @@ Any mismatch makes the file `Tampered`.
 4a. There is exactly one epoch-recipients object (Kind 8), and its `CoreDigest` matches. If any lineage link has `ReId` = true, there is exactly one re-ID key history (Kind 9), and its entries match those links (§8.6).
 5. Tree rules:
    - `Parent` must refer to a live object of a suitable Kind. Otherwise the object is an orphan: folders and records are shown at the root without being changed, and attachments and chunks are hidden but kept.
-   - Cycles and folder depth above 64 are repaired as described in §10.4.
+   - Cycles and folder depth above 64 are repaired as described in §10.4. On open, a reader applies these repairs to its view. A writer that implements §10.4 writes them as new changes at its next save. A writer that doesn't yet implement merging MAY keep them in the view only, without writing them.
 
 Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 
@@ -734,7 +772,8 @@ Any change to the slot set is a ChangeProtection: adding or removing a recipient
    - **Quarantined objects.**
      - Those that passed AEAD are resealed with their plaintext unchanged. Under re-ID, only their header IDs are mapped, because their contents may not parse; they stay quarantined.
      - Those that failed AEAD (§8.7 rule 4) cannot be resealed. ChangeProtection asks the user to delete them, and refuses to proceed otherwise.
-   - **When the change removes any recipient,** the new core sets `ReId` = true, and every object is renamed as described in §9.4a.
+   - **When the change removes any recipient,** the new core sets `ReId` = true, and every object is renamed as described in §9.4a. A recipient counts as removed when a `SlotId` of the old core is missing from the new core.
+   - **Changing a passphrase** under the same `SlotId` is not a removal by default, so it doesn't re-ID. The change dialog offers the option "someone else may know the old passphrase". If the user ticks it, the change counts as a removal and sets `ReId` = true.
    - The UI then lists the secret fields the removed recipients could read that have not been changed since. It recommends rotating them.
 4. **Write and clean up.**
    - Optionally add an attribution signature (§6.7).
@@ -852,7 +891,7 @@ A sealed object (§7.1) plus its `vault_id`.
 
 ### 10.2 Clocks
 
-- Lamport on edit = max(Lamport of the version being edited, highest Lamport seen for that object) + 1, using checked arithmetic.
+- Lamport on edit = max(Lamport of the version being edited, highest Lamport seen for that object) + 1, using checked arithmetic. "Highest seen" is the highest Lamport of any version of that object that this device has seen, including versions it rejected as replays. It is device-local state. A device with no record beyond the stored version uses the stored version's Lamport.
 - A received version whose Lamport exceeds the highest seen for that object by more than 2³², or exceeds 2⁶², is quarantined.
 - Total order of versions: (Lamport, DeviceId, change_id), compared numerically, then by raw bytes.
 - `DeviceId` is shown as unverified.
@@ -977,7 +1016,7 @@ Exceeding a structural limit makes the file `Corrupt`. Exceeding a per-object li
 | `UnsupportedVersion` | Unknown major version or critical header flag |
 | `WrongCredentials` | **Every** failure before a VDK is obtained |
 | `Tampered` | An invalid lineage, epoch-key mismatch, manifest tag, digest or recipient-binding failure |
-| `Corrupt` | A structural failure of the header, key block or manifest |
+| `Corrupt` | A structural failure of the header, key block or manifest. An **unknown critical tag** in the key block or the manifest is `UnsupportedVersion` instead when the header's `format_minor` is higher than the highest minor version the reader knows, because a newer app wrote it; otherwise it is `Corrupt`. |
 | `PolicyRefused` | A trust rule (§9.3) |
 
 **Quarantine** applies to objects that authenticate but then fail TLV, limit, type, Kind or Lamport checks, and, in files only, to an object whose digest matches but whose tag fails (§8.7 rule 4). A quarantined version:
@@ -1171,4 +1210,29 @@ These remain by design. User documentation and the UI must not suggest otherwise
 
 ## Changes after freeze
 
-None.
+### 2026-12-06: clarifications found while preparing the reference implementation
+
+These answer questions the text left open. None of them changes the format's security model.
+
+| Topic | Clarification | Section |
+|---|---|---|
+| Object root | The Body element is `0x0002 Body` (Container). | §7.2 |
+| Manifest | Sub-tags of an `Objects/ObjectRef` entry (`0x0001 ObjectId` Uuid, `0x0002 ChangeId` Bytes 16, `0x0003 SealedDigest` Bytes 32); `SavedAt` is a Timestamp; which `VaultInfo` elements are required; why the manifest uses `Uuid` and `Bytes` rather than the reference types. | §8.6 |
+| Padding | The exact bucket rule at bucket edges, and that the manifest is padded by the same rule up to 64 MiB. | §4 |
+| Unusable slots | Slots of unknown types are kept opaquely and are unusable; in known types, an unknown critical tag makes only that slot unusable. | §6.1 |
+| Reader order | Readers accept any element order everywhere; "in this order" describes writer output. | §4 |
+| Semantic order | The order of every repeated element. | §4 |
+| Device-state counts | `ObjectCount` and `Introduced` exclude device states and the manifest. | §8.5 |
+| Attribution flag | Header flag bit 0 disagreeing with the presence of `Attribution` is `Corrupt`. | §3.1 |
+| Unknown critical tags | In the key block or the manifest: `UnsupportedVersion` when the header's `format_minor` is newer than the reader knows, otherwise `Corrupt`. | §11.2 |
+| Chunks | Chunks are never tombstoned. Deleting an attachment moves its chunks directly into the deleted set, as changing its content already did. | §7.2, §8.3 |
+| Passphrase change | Doesn't re-ID by default. The user can mark it as a removal ("someone else may know the old passphrase"), which re-IDs. A recipient counts as removed when its `SlotId` is missing from the new core. | §9.4 |
+| Invalid object IDs | Missing version-4 bits, or a derived-ID Kind with the wrong ID, means quarantine. | §7.1 |
+| Hint rules | The exact .NET reading of NFKC and case-folding, character counting, edit distance and the bidi character set. | §6.3 |
+| OpenPGP-less readers | They treat type-4 slots as unusable, with unverified identities, and refuse ChangeProtection while such slots exist. | §8.6 |
+| Tree repair on open | Applied in the view; written at the next save by writers that implement merging. | §8.7 |
+| Writer limits | Writers stay within the reader bounds and write 32-byte salts. | §6.2 |
+| Empty passphrase | Writers reject an empty passphrase (zero characters). A whitespace-only passphrase is accepted. | §6.2 |
+| Highest Lamport seen | Defined as device-local state, defaulting to the stored version's Lamport. | §10.2 |
+| Catalog registry | The JSON carries a top-level `registry` array. | Catalog §4 |
+| Catalog tests | Which component runs which catalog test. | Catalog §7 |

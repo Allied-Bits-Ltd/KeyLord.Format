@@ -50,6 +50,16 @@ These rules are what keep vaults from different app versions compatible. A unit 
 ```jsonc
 {
   "catalogVersion": 1,
+  "registry": [                            // the field registry (§5.2), one entry per global field ID
+    {
+      "id": "password",
+      "storage": "Text",                   // Text | Integer | Flag | Date | Binary
+      "captionKey": "field.password",      // registry caption key: always "field.<id>"
+      "secret": true,
+      "history": true,
+      "deprecated": false
+    }
+  ],
   "cards": [
     {
       "id": "kl.login",
@@ -235,6 +245,8 @@ These rules are restated from format spec §8.1 so that this document stands on 
 3. Every `captionKey`, `nameKey`, `hintKey` and option `labelKey` exists in the default (English) resources.
 4. The `.ek6` converter's mapping to `kl.classic` (format spec §13) round-trips one fixture of each legacy record shape.
 
+**Who runs which test.** Tests 1 and 2 belong to the format library, which embeds the catalog. Test 3 belongs to the app, which owns the English resources. Test 4 belongs to the converter.
+
 ## 8. Open decisions
 
 | # | Question | Status |
@@ -243,3 +255,12 @@ These rules are restated from format spec §8.1 so that this document stands on 
 | C2 | Mapping `.ek6` records | **Decided:** always `kl.classic`, so nothing is guessed. The app may later offer a bulk "convert to Login". |
 | C3 | Card icons and categories | **Decided:** five categories with every card assigned (§5.3). The category icons are placeholders until final artwork is supplied. |
 | C4 | Additional cards | **Decided:** Crypto wallet, API key or token, Membership or loyalty, and Database are part of catalogVersion 1 (§5.1). |
+
+## Changes after freeze
+
+### 2026-12-06: clarifications found while preparing the reference implementation
+
+| Topic | Clarification | Section |
+|---|---|---|
+| Registry in the JSON | A top-level `registry` array of `{id, storage, captionKey, secret, history, deprecated}`, with the caption key `field.<id>`. | §4 |
+| Test ownership | Tests 1 and 2 run in the format library, test 3 in the app, test 4 in the converter. | §7 |
