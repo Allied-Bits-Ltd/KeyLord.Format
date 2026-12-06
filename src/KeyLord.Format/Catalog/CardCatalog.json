@@ -1,0 +1,1711 @@
+{
+  "catalogVersion": 1,
+  "registry": [
+    {
+      "id": "location",
+      "storage": "Text",
+      "captionKey": "field.location",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "location2",
+      "storage": "Text",
+      "captionKey": "field.location2",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "account",
+      "storage": "Text",
+      "captionKey": "field.account",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "url",
+      "storage": "Text",
+      "captionKey": "field.url",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "username",
+      "storage": "Text",
+      "captionKey": "field.username",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "email",
+      "storage": "Text",
+      "captionKey": "field.email",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "password",
+      "storage": "Text",
+      "captionKey": "field.password",
+      "secret": true,
+      "history": true,
+      "deprecated": false
+    },
+    {
+      "id": "totp",
+      "storage": "Text",
+      "captionKey": "field.totp",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "holder_name",
+      "storage": "Text",
+      "captionKey": "field.holder_name",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "card_number",
+      "storage": "Text",
+      "captionKey": "field.card_number",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "card_expiry",
+      "storage": "Date",
+      "captionKey": "field.card_expiry",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "cvv",
+      "storage": "Text",
+      "captionKey": "field.cvv",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "pin",
+      "storage": "Text",
+      "captionKey": "field.pin",
+      "secret": true,
+      "history": true,
+      "deprecated": false
+    },
+    {
+      "id": "issuer",
+      "storage": "Text",
+      "captionKey": "field.issuer",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "bank_name",
+      "storage": "Text",
+      "captionKey": "field.bank_name",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "support_phone",
+      "storage": "Text",
+      "captionKey": "field.support_phone",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "iban",
+      "storage": "Text",
+      "captionKey": "field.iban",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "bic",
+      "storage": "Text",
+      "captionKey": "field.bic",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "account_number",
+      "storage": "Text",
+      "captionKey": "field.account_number",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "routing_number",
+      "storage": "Text",
+      "captionKey": "field.routing_number",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "document_type",
+      "storage": "Text",
+      "captionKey": "field.document_type",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "full_name",
+      "storage": "Text",
+      "captionKey": "field.full_name",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "document_number",
+      "storage": "Text",
+      "captionKey": "field.document_number",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "issuing_authority",
+      "storage": "Text",
+      "captionKey": "field.issuing_authority",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "nationality",
+      "storage": "Text",
+      "captionKey": "field.nationality",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "issue_date",
+      "storage": "Date",
+      "captionKey": "field.issue_date",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "expiry_date",
+      "storage": "Date",
+      "captionKey": "field.expiry_date",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "birth_date",
+      "storage": "Date",
+      "captionKey": "field.birth_date",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "ssid",
+      "storage": "Text",
+      "captionKey": "field.ssid",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "security",
+      "storage": "Text",
+      "captionKey": "field.security",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "hostname",
+      "storage": "Text",
+      "captionKey": "field.hostname",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "port",
+      "storage": "Integer",
+      "captionKey": "field.port",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "incoming_port",
+      "storage": "Integer",
+      "captionKey": "field.incoming_port",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "outgoing_port",
+      "storage": "Integer",
+      "captionKey": "field.outgoing_port",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "protocol",
+      "storage": "Text",
+      "captionKey": "field.protocol",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "private_key",
+      "storage": "Text",
+      "captionKey": "field.private_key",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "incoming_server",
+      "storage": "Text",
+      "captionKey": "field.incoming_server",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "outgoing_server",
+      "storage": "Text",
+      "captionKey": "field.outgoing_server",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "product",
+      "storage": "Text",
+      "captionKey": "field.product",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "licensed_to",
+      "storage": "Text",
+      "captionKey": "field.licensed_to",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "order_number",
+      "storage": "Text",
+      "captionKey": "field.order_number",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "license_key",
+      "storage": "Text",
+      "captionKey": "field.license_key",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "purchase_date",
+      "storage": "Date",
+      "captionKey": "field.purchase_date",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "wallet_type",
+      "storage": "Text",
+      "captionKey": "field.wallet_type",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "address",
+      "storage": "Text",
+      "captionKey": "field.address",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "seed_phrase",
+      "storage": "Text",
+      "captionKey": "field.seed_phrase",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "derivation_path",
+      "storage": "Text",
+      "captionKey": "field.derivation_path",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "service",
+      "storage": "Text",
+      "captionKey": "field.service",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "key_id",
+      "storage": "Text",
+      "captionKey": "field.key_id",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "api_secret",
+      "storage": "Text",
+      "captionKey": "field.api_secret",
+      "secret": true,
+      "history": true,
+      "deprecated": false
+    },
+    {
+      "id": "scopes",
+      "storage": "Text",
+      "captionKey": "field.scopes",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "program",
+      "storage": "Text",
+      "captionKey": "field.program",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "member_number",
+      "storage": "Text",
+      "captionKey": "field.member_number",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "db_type",
+      "storage": "Text",
+      "captionKey": "field.db_type",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "database_name",
+      "storage": "Text",
+      "captionKey": "field.database_name",
+      "secret": false,
+      "history": false,
+      "deprecated": false
+    },
+    {
+      "id": "connection_string",
+      "storage": "Text",
+      "captionKey": "field.connection_string",
+      "secret": true,
+      "history": false,
+      "deprecated": false
+    }
+  ],
+  "cards": [
+    {
+      "id": "kl.classic",
+      "nameKey": "card.classic.name",
+      "iconKey": null,
+      "category": "accounts",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "location",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "location2",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "account",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.login",
+      "nameKey": "card.login.name",
+      "iconKey": null,
+      "category": "accounts",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "url",
+          "captionKey": null,
+          "format": "url",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": "url",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "email",
+          "captionKey": null,
+          "format": "email",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "email",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "totp",
+          "captionKey": null,
+          "format": "totp",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": "totp",
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.payment_card",
+      "nameKey": "card.payment_card.name",
+      "iconKey": null,
+      "category": "finance",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "holder_name",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "card_number",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "validator": "luhn",
+            "pattern": "^[0-9 ]+$"
+          }
+        },
+        {
+          "id": "card_expiry",
+          "captionKey": null,
+          "format": "month_year",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "cvv",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "pattern": "^[0-9]{3,4}$"
+          }
+        },
+        {
+          "id": "pin",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "validator": "digits"
+          }
+        },
+        {
+          "id": "issuer",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "support_phone",
+          "captionKey": null,
+          "format": "phone",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.bank_account",
+      "nameKey": "card.bank_account.name",
+      "iconKey": null,
+      "category": "finance",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "bank_name",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "holder_name",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "iban",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "validator": "iban"
+          }
+        },
+        {
+          "id": "bic",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "validator": "bic"
+          }
+        },
+        {
+          "id": "account_number",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "routing_number",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "url",
+          "captionKey": null,
+          "format": "url",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": "url",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.identity",
+      "nameKey": "card.identity.name",
+      "iconKey": null,
+      "category": "identity",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "document_type",
+          "captionKey": null,
+          "format": "choice",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "options": [
+              {
+                "id": "passport",
+                "labelKey": "opt.identity.passport"
+              },
+              {
+                "id": "national_id",
+                "labelKey": "opt.identity.national_id"
+              },
+              {
+                "id": "driving_licence",
+                "labelKey": "opt.identity.driving_licence"
+              },
+              {
+                "id": "residence_permit",
+                "labelKey": "opt.identity.residence_permit"
+              },
+              {
+                "id": "other",
+                "labelKey": "opt.identity.other"
+              }
+            ]
+          }
+        },
+        {
+          "id": "full_name",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "document_number",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "issuing_authority",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "issue_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "expiry_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "birth_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "nationality",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.wifi",
+      "nameKey": "card.wifi.name",
+      "iconKey": null,
+      "category": "infrastructure",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "ssid",
+          "captionKey": null,
+          "format": "text",
+          "required": true,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "security",
+          "captionKey": null,
+          "format": "choice",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "options": [
+              {
+                "id": "open",
+                "labelKey": "opt.wifi.open"
+              },
+              {
+                "id": "wep",
+                "labelKey": "opt.wifi.wep"
+              },
+              {
+                "id": "wpa",
+                "labelKey": "opt.wifi.wpa"
+              },
+              {
+                "id": "wpa2",
+                "labelKey": "opt.wifi.wpa2"
+              },
+              {
+                "id": "wpa3",
+                "labelKey": "opt.wifi.wpa3"
+              },
+              {
+                "id": "enterprise",
+                "labelKey": "opt.wifi.enterprise"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kl.server",
+      "nameKey": "card.server.name",
+      "iconKey": null,
+      "category": "infrastructure",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "hostname",
+          "captionKey": null,
+          "format": "hostname",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "port",
+          "captionKey": null,
+          "format": "integer",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "min": "1",
+            "max": "65535"
+          }
+        },
+        {
+          "id": "protocol",
+          "captionKey": null,
+          "format": "choice",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "options": [
+              {
+                "id": "ssh",
+                "labelKey": "opt.server.ssh"
+              },
+              {
+                "id": "sftp",
+                "labelKey": "opt.server.sftp"
+              },
+              {
+                "id": "ftp",
+                "labelKey": "opt.server.ftp"
+              },
+              {
+                "id": "rdp",
+                "labelKey": "opt.server.rdp"
+              },
+              {
+                "id": "vnc",
+                "labelKey": "opt.server.vnc"
+              },
+              {
+                "id": "http",
+                "labelKey": "opt.server.http"
+              },
+              {
+                "id": "other",
+                "labelKey": "opt.server.other"
+              }
+            ]
+          }
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "private_key",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.email_account",
+      "nameKey": "card.email_account.name",
+      "iconKey": null,
+      "category": "accounts",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "email",
+          "captionKey": null,
+          "format": "email",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "email",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "incoming_server",
+          "captionKey": null,
+          "format": "hostname",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "incoming_port",
+          "captionKey": null,
+          "format": "integer",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "min": "1",
+            "max": "65535"
+          }
+        },
+        {
+          "id": "outgoing_server",
+          "captionKey": null,
+          "format": "hostname",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "outgoing_port",
+          "captionKey": null,
+          "format": "integer",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "min": "1",
+            "max": "65535"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kl.license",
+      "nameKey": "card.license.name",
+      "iconKey": null,
+      "category": "other",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "product",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "license_key",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "licensed_to",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "email",
+          "captionKey": null,
+          "format": "email",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "email",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "purchase_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "order_number",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.note",
+      "nameKey": "card.note.name",
+      "iconKey": null,
+      "category": "other",
+      "deprecated": false,
+      "fields": []
+    },
+    {
+      "id": "kl.crypto_wallet",
+      "nameKey": "card.crypto_wallet.name",
+      "iconKey": null,
+      "category": "finance",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "wallet_type",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "address",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "seed_phrase",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "pin",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "validator": "digits"
+          }
+        },
+        {
+          "id": "derivation_path",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.api_key",
+      "nameKey": "card.api_key.name",
+      "iconKey": null,
+      "category": "accounts",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "service",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "url",
+          "captionKey": null,
+          "format": "url",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": "url",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "key_id",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "api_secret",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "expiry_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "scopes",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.membership",
+      "nameKey": "card.membership.name",
+      "iconKey": null,
+      "category": "identity",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "program",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "member_number",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "holder_name",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "pin",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "validator": "digits"
+          }
+        },
+        {
+          "id": "expiry_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "support_phone",
+          "captionKey": null,
+          "format": "phone",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "url",
+          "captionKey": null,
+          "format": "url",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": "url",
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.database",
+      "nameKey": "card.database.name",
+      "iconKey": null,
+      "category": "infrastructure",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "db_type",
+          "captionKey": null,
+          "format": "choice",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "options": [
+              {
+                "id": "postgresql",
+                "labelKey": "opt.database.postgresql"
+              },
+              {
+                "id": "mysql",
+                "labelKey": "opt.database.mysql"
+              },
+              {
+                "id": "mariadb",
+                "labelKey": "opt.database.mariadb"
+              },
+              {
+                "id": "sqlserver",
+                "labelKey": "opt.database.sqlserver"
+              },
+              {
+                "id": "oracle",
+                "labelKey": "opt.database.oracle"
+              },
+              {
+                "id": "sqlite",
+                "labelKey": "opt.database.sqlite"
+              },
+              {
+                "id": "mongodb",
+                "labelKey": "opt.database.mongodb"
+              },
+              {
+                "id": "redis",
+                "labelKey": "opt.database.redis"
+              },
+              {
+                "id": "other",
+                "labelKey": "opt.database.other"
+              }
+            ]
+          }
+        },
+        {
+          "id": "hostname",
+          "captionKey": null,
+          "format": "hostname",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "port",
+          "captionKey": null,
+          "format": "integer",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "min": "1",
+            "max": "65535"
+          }
+        },
+        {
+          "id": "database_name",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "password",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": true,
+          "searchable": false,
+          "role": "password",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "connection_string",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    }
+  ]
+}
