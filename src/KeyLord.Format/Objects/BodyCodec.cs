@@ -7,7 +7,7 @@ using KeyLord.Format.Objects.Bodies;
 using KeyLord.Format.Tlv;
 
 /// <summary>Decodes and encodes the body of an object.</summary>
-public static class BodyCodec
+public static partial class BodyCodec
 {
     private const ushort BodyTag = 0x0002;
     private const ushort TitleTag = 0x0003;
@@ -72,7 +72,7 @@ public static class BodyCodec
     /// <summary>Decodes the body element of an object of the given Kind.</summary>
     /// <param name="kind">The Kind of the object.</param>
     /// <param name="body">The body element, a container with tag 0x0002.</param>
-    /// <returns>The decoded body; folders, records, attachments, chunks and tombstones get their own types, any other Kind an <see cref="UnknownBody"/>.</returns>
+    /// <returns>The decoded body; folders, records, attachments, chunks, tombstones and the derived-identifier Kinds get their own types, any other Kind an <see cref="UnknownBody"/>.</returns>
     /// <exception cref="VaultFormatException">The body breaks the rules of its Kind (<see cref="FormatError.Corrupt"/>).</exception>
     public static IObjectBody Decode(ObjectKind kind, TlvElement body)
     {
@@ -94,6 +94,14 @@ public static class BodyCodec
                 return DecodeAttachment(Validate(kind, body));
             case ObjectKind.AttachmentChunk:
                 return DecodeChunk(Validate(kind, body));
+            case ObjectKind.DeletedSetShard:
+                return DecodeShard(Validate(kind, body));
+            case ObjectKind.DeviceState:
+                return DecodeDeviceState(Validate(kind, body));
+            case ObjectKind.EpochRecipients:
+                return DecodeRecipients(Validate(kind, body));
+            case ObjectKind.ReIdKeyHistory:
+                return DecodeReIdHistory(Validate(kind, body));
             default:
                 return new UnknownBody(kind, body.Detach());
         }
@@ -117,6 +125,10 @@ public static class BodyCodec
             TombstoneBody tombstone => EncodeTombstone(tombstone),
             AttachmentBody attachment => EncodeAttachment(attachment),
             ChunkBody chunk => EncodeChunk(chunk),
+            DeletedSetShardBody shard => EncodeShard(shard),
+            DeviceStateBody state => EncodeDeviceState(state),
+            EpochRecipientsBody recipients => EncodeRecipients(recipients),
+            ReIdKeyHistoryBody history => EncodeReIdHistory(history),
             UnknownBody unknown => unknown.Raw,
             _ => throw new ArgumentException("The body type is not supported.", nameof(body)),
         };

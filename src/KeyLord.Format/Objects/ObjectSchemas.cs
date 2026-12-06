@@ -82,6 +82,58 @@ internal static class ObjectSchemas
         new TlvTagRule(0x0001, TlvType.Int64, MinCount: 1),
         new TlvTagRule(0x0002, TlvType.Bytes, MaxLength: FormatLimits.ChunkSize, MinCount: 1));
 
+    private static readonly TlvSchema ShardEntrySchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.ObjectRef, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.ChangeRef, MinCount: 1),
+        new TlvTagRule(0x0003, TlvType.Timestamp, MinCount: 1));
+
+    private static readonly TlvSchema DeletedShardSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: ShardEntrySchema));
+
+    private static readonly TlvSchema MergedEntrySchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Uuid, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.Int64, MinCount: 1));
+
+    private static readonly TlvSchema MergedSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: MergedEntrySchema));
+
+    private static readonly TlvSchema IntroducedPairSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.ObjectRef, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.ChangeRef, MinCount: 1));
+
+    private static readonly TlvSchema IntroducedSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: IntroducedPairSchema, MaxCount: FormatLimits.MaxIntroducedPairs));
+
+    private static readonly TlvSchema DeviceStateSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Int64, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.Int64, MinCount: 1),
+        new TlvTagRule(0x0003, TlvType.Bytes, MinCount: 1) { ExactLength = 32 },
+        new TlvTagRule(0x0004, TlvType.Int64, MinCount: 1),
+        new TlvTagRule(0x0005, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0006, TlvType.Container, Children: MergedSchema),
+        new TlvTagRule(0x0008, TlvType.Container, Children: IntroducedSchema),
+        new TlvTagRule(0x0009, TlvType.Bool),
+        new TlvTagRule(0x800A, TlvType.String, MaxLength: FormatLimits.MaxStringLength));
+
+    private static readonly TlvSchema RecipientSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Uuid, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.String, MaxLength: FormatLimits.MaxStringLength),
+        new TlvTagRule(0x0003, TlvType.Bytes, MaxLength: FormatLimits.MaxCertificateLength),
+        new TlvTagRule(0x0004, TlvType.Bytes, MaxLength: FormatLimits.MaxCertificateLength),
+        new TlvTagRule(0x0005, TlvType.Bytes, MaxLength: FormatLimits.MaxPgpPublicKeyLength),
+        new TlvTagRule(0x8006, TlvType.Timestamp));
+
+    private static readonly TlvSchema EpochRecipientsSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Bytes, MinCount: 1) { ExactLength = 32 },
+        new TlvTagRule(0x0002, TlvType.Container, Repeatable: true, Children: RecipientSchema));
+
+    private static readonly TlvSchema ReIdEntrySchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Int64, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.Bytes, MinCount: 1) { ExactLength = 32 });
+
+    private static readonly TlvSchema ReIdKeyHistorySchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: ReIdEntrySchema));
+
     /// <summary>Returns the schema that validates the body of the Kind.</summary>
     /// <param name="kind">The Kind.</param>
     /// <returns>The schema; the Kinds without a strict schema here, and unknown Kinds, use the open schema.</returns>
@@ -92,6 +144,10 @@ internal static class ObjectSchemas
         ObjectKind.Tombstone => TombstoneSchema,
         ObjectKind.Attachment => AttachmentSchema,
         ObjectKind.AttachmentChunk => ChunkSchema,
+        ObjectKind.DeletedSetShard => DeletedShardSchema,
+        ObjectKind.DeviceState => DeviceStateSchema,
+        ObjectKind.EpochRecipients => EpochRecipientsSchema,
+        ObjectKind.ReIdKeyHistory => ReIdKeyHistorySchema,
         _ => TlvSchema.Open,
     };
 }
