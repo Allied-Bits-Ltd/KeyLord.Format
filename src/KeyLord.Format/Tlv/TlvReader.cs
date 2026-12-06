@@ -8,6 +8,7 @@ using System.Buffers.Binary;
 public ref struct TlvReader
 {
     private readonly ReadOnlySpan<byte> _sequence;
+    private readonly bool _deferValueChecks;
     private int _position;
 
     /// <summary>Initializes a new instance of the <see cref="TlvReader"/> struct.</summary>
@@ -16,6 +17,18 @@ public ref struct TlvReader
     {
         _sequence = sequence;
         _position = 0;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="TlvReader"/> struct that may defer the value rules.</summary>
+    /// <param name="sequence">The encoded elements.</param>
+    /// <param name="deferValueChecks">
+    /// When true, the fixed lengths of fixed-size types and the Bool values are not checked here; the caller checks them later
+    /// (see <see cref="TlvValues.IsValid"/>). The structure (header, length within the container) is always checked.
+    /// </param>
+    internal TlvReader(ReadOnlySpan<byte> sequence, bool deferValueChecks)
+        : this(sequence)
+    {
+        _deferValueChecks = deferValueChecks;
     }
 
     /// <summary>Gets a value indicating whether every element has been read.</summary>
@@ -65,13 +78,13 @@ public ref struct TlvReader
             TlvType.Uuid or TlvType.ObjectRef or TlvType.ChangeRef => 16,
             _ => -1,
         };
-        if (fixedLength >= 0 && length != (uint)fixedLength)
+        if (!_deferValueChecks && fixedLength >= 0 && length != (uint)fixedLength)
         {
             throw Corrupt("Wrong length for a fixed-size type.");
         }
 
         var body = _sequence.Slice(_position + TlvHeader.Size, (int)length);
-        if (type == TlvType.Bool && body[0] > 1)
+        if (!_deferValueChecks && type == TlvType.Bool && body[0] > 1)
         {
             throw Corrupt("Boolean value is neither 0 nor 1.");
         }

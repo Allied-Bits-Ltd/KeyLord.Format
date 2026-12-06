@@ -24,7 +24,7 @@ public static class TlvDecoder
     public static IReadOnlyList<TlvElement> Decode(ReadOnlyMemory<byte> sequence, TlvSchema schema, out long unknownBytes, byte formatMinor = 0)
     {
         ArgumentNullException.ThrowIfNull(schema);
-        var parsed = ParseSequence(sequence, 0, schema, deferStrings: false);
+        var parsed = ParseSequence(sequence, 0, schema, deferValues: false);
         long unknown = 0;
         var outcome = Validate(parsed, schema, ref unknown, out var validated);
         switch (outcome)
@@ -46,7 +46,7 @@ public static class TlvDecoder
     /// <param name="schema">The schema.</param>
     /// <param name="validated">The elements with known ones marked, when the schema holds.</param>
     /// <param name="unknownBytes">The total encoded length of the outermost unknown elements, counted as <see cref="Decode"/> does; zero on failure.</param>
-    /// <returns>True if the elements satisfy the schema; false for any breach, including an unknown critical tag or an invalid string.</returns>
+    /// <returns>True if the elements satisfy the schema; false for any breach, including an unknown critical tag, an invalid string, a wrong fixed length or a Bool value other than 0 or 1.</returns>
     public static bool TryApply(IReadOnlyList<TlvElement> elements, TlvSchema schema, out IReadOnlyList<TlvElement> validated, out long unknownBytes)
     {
         ArgumentNullException.ThrowIfNull(elements);
@@ -55,7 +55,7 @@ public static class TlvDecoder
         unknownBytes = 0;
         foreach (var element in elements)
         {
-            if (!StringsValid(element))
+            if (!ValuesValid(element))
             {
                 return false;
             }
@@ -72,23 +72,16 @@ public static class TlvDecoder
         return true;
     }
 
-    private static bool StringsValid(TlvElement element)
+    private static bool ValuesValid(TlvElement element)
     {
-        if (element.Type == TlvType.String)
+        if (!TlvValues.IsValid(element.Type, element.Value.Span))
         {
-            try
-            {
-                TlvValues.ReadString(element.Value.Span);
-            }
-            catch (VaultFormatException)
-            {
-                return false;
-            }
+            return false;
         }
 
         foreach (var child in element.Children)
         {
-            if (!StringsValid(child))
+            if (!ValuesValid(child))
             {
                 return false;
             }
@@ -97,10 +90,10 @@ public static class TlvDecoder
         return true;
     }
 
-    private static List<TlvElement> ParseSequence(ReadOnlyMemory<byte> sequence, int depth, TlvSchema schema, bool deferStrings)
+    private static List<TlvElement> ParseSequence(ReadOnlyMemory<byte> sequence, int depth, TlvSchema schema, bool deferValues)
     {
         var result = new List<TlvElement>();
-        var reader = new TlvReader(sequence.Span);
+        var reader = new TlvReader(sequence.Span, deferValues);
         while (reader.TryRead(out var header, out var value, out var offset))
         {
             var raw = sequence.Slice(offset, TlvHeader.Size + value.Length);
@@ -111,7 +104,7 @@ public static class TlvDecoder
                 rule = found;
             }
 
-            if (header.Type == TlvType.String && !deferStrings)
+            if (header.Type == TlvType.String && !deferValues)
             {
                 TlvValues.ReadString(value);
             }
@@ -125,7 +118,7 @@ public static class TlvDecoder
                 }
 
                 var childSchema = rule?.Children ?? TlvSchema.Open;
-                var childDefer = deferStrings || (rule?.LenientChildren ?? false);
+                var childDefer = deferValues || (rule?.LenientChildren ?? false);
                 children = ParseSequence(valueMemory, depth + 1, childSchema, childDefer);
             }
 

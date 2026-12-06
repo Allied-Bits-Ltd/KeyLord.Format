@@ -64,10 +64,37 @@ public class HeaderTests
     public void Header_FlagBit1_IsIgnored()
     {
         var bytes = Valid();
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(8), 0x0003);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(8), 0x0002);
         var header = VaultHeader.Parse(bytes);
-        Assert.Equal(3, header.Flags);
-        Assert.True(header.HasAttribution);
+        Assert.Equal(2, header.Flags);
+        Assert.False(header.HasAttribution);
+    }
+
+    [Fact]
+    public void Header_FlagBit0_MeansAttribution()
+    {
+        var bytes = Valid();
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(8), 0x0001);
+        Assert.True(VaultHeader.Parse(bytes).HasAttribution);
+    }
+
+    [Fact]
+    public void Header_FlagBit15_IsUnsupportedVersion()
+    {
+        var bytes = Valid();
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(8), 0x8000);
+        AssertCategory(FormatError.UnsupportedVersion, bytes);
+    }
+
+    [Theory]
+    [InlineData((ushort)0x0100, 1u)]
+    [InlineData((ushort)0x8000, 1u)]
+    [InlineData((ushort)0, 0u)]
+    [InlineData((ushort)0, 2_097_153u)]
+    public void Header_WriteTo_InvalidValues_Throw(ushort flags, uint keyBlockLength)
+    {
+        var header = new VaultHeader(0, flags, VaultId, keyBlockLength);
+        Assert.Throws<ArgumentException>(() => header.WriteTo(new byte[VaultHeader.Length]));
     }
 
     [Fact]

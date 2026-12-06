@@ -73,11 +73,22 @@ public sealed record VaultHeader(byte FormatMinor, ushort Flags, Id16 VaultId, u
 
     /// <summary>Writes the header. The major version, header length and reserved field are always 4, 32 and 0.</summary>
     /// <param name="destination">A span of at least 32 bytes.</param>
+    /// <exception cref="ArgumentException">The destination is too short, a critical flag bit is set, or the key block length is out of range.</exception>
     public void WriteTo(Span<byte> destination)
     {
         if (destination.Length < Length)
         {
             throw new ArgumentException("The destination is shorter than 32 bytes.", nameof(destination));
+        }
+
+        if ((Flags & CriticalFlags) != 0)
+        {
+            throw new ArgumentException("Critical flag bits 8 to 15 are not defined.", nameof(destination));
+        }
+
+        if (KeyBlockLength is 0 or > FormatLimits.MaxKeyBlockLength)
+        {
+            throw new ArgumentException("The key block length must be 1 to 2,097,152 bytes.", nameof(destination));
         }
 
         destination[0] = (byte)'K';

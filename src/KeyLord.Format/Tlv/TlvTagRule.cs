@@ -23,8 +23,8 @@ public sealed record TlvTagRule(
     public int? ExactLength { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the container's children are decoded with the structural checks only;
-    /// the owner then validates them with <see cref="TlvDecoder.TryApply"/>.
+    /// Gets a value indicating whether the container's children are decoded with the structural checks only
+    /// (the fixed lengths, Bool values and strings are not checked yet); the owner then validates them with <see cref="TlvDecoder.TryApply"/>.
     /// </summary>
     public bool LenientChildren { get; init; }
 }

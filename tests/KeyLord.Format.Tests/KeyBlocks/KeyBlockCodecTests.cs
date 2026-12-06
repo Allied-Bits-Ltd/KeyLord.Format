@@ -335,10 +335,101 @@ public class KeyBlockCodecTests
     }
 
     [Fact]
-    public void KeyBlock_UnknownSlotTypeInvalidString_IsCorrupt()
+    public void KeyBlock_UnknownSlotTypeInvalidString_SlotUnusable_FileReadable()
     {
         var slot = SlotBytes(CommonSlot(SlotId(1), 7), Element(0x0070, TlvType.String, new byte[] { 0xFF }));
+        AssertUnusableSlotKeptExactly(slot, 7);
+    }
+
+    [Fact]
+    public void KeyBlock_KdfIdAs4ByteInt64_SlotUnusable_FileReadable()
+    {
+        var slot = SlotBytes(
+            CommonSlot(SlotId(1), 1),
+            Element(0x0010, TlvType.Int64, new byte[] { 2, 0, 0, 0 }),
+            Bytes(0x0011, 32),
+            Int(0x0012, 262_144),
+            Int(0x0013, 3),
+            Int(0x0014, 1));
+        AssertUnusableSlotKeptExactly(slot, 1);
+    }
+
+    [Fact]
+    public void KeyBlock_BoolValue2InKnownTypeSlot_SlotUnusable_FileReadable()
+    {
+        var slot = SlotBytes(
+            CommonSlot(SlotId(1), 4),
+            Bytes(0x0040, 20),
+            Bytes(0x0041, 10),
+            Element(0x8042, TlvType.Bool, new byte[] { 0x02 }));
+        AssertUnusableSlotKeptExactly(slot, 4);
+    }
+
+    [Fact]
+    public void KeyBlock_BoolValue2InUnknownTypeSlot_SlotUnusable_FileReadable()
+    {
+        var slot = SlotBytes(CommonSlot(SlotId(1), 7), Element(0x0070, TlvType.Bool, new byte[] { 0x02 }));
+        AssertUnusableSlotKeptExactly(slot, 7);
+    }
+
+    [Fact]
+    public void KeyBlock_CommonSlotId15Bytes_IsCorrupt()
+    {
+        var slot = SlotBytes(
+            Element(0x0001, TlvType.Uuid, new byte[15]),
+            Int(0x0002, 1),
+            Bytes(0x0003, 12),
+            Bytes(0x0004, 48));
+        AssertCorrupt(Concat(Core(1, slot, PassphraseSlotBytes(SlotId(2))), Lineage(Link(1))));
+    }
+
+    [Fact]
+    public void KeyBlock_CommonSlotTypeBadLength_IsCorrupt()
+    {
+        var slot = SlotBytes(
+            Uuid(0x0001, SlotId(1)),
+            Element(0x0002, TlvType.Int64, new byte[] { 7 }),
+            Bytes(0x0003, 12),
+            Bytes(0x0004, 48));
         AssertCorrupt(Concat(Core(1, slot), Lineage(Link(1))));
+    }
+
+    [Fact]
+    public void KeyBlock_UnknownCriticalTagInLinkLineageOrAttribution_DependsOnMinor()
+    {
+        var inLink = Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(Link(1, Int(0x0042, 1))));
+        var inLineage = Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(Link(1), Int(0x0042, 1)));
+        var inAttribution = Concat(
+            SimpleKeyBlock(),
+            Container(0x0003, Uuid(0x0001, SlotId(9)), Int(0x0002, 2), Bytes(0x0003, 64), Int(0x0042, 1)));
+        foreach (var bytes in new[] { inLink, inLineage, inAttribution })
+        {
+            AssertCategory(FormatError.Corrupt, () => Parse(bytes, formatMinor: 0, flags: bytes == inAttribution ? (ushort)1 : (ushort)0));
+            AssertCategory(FormatError.UnsupportedVersion, () => Parse(bytes, formatMinor: 3, flags: bytes == inAttribution ? (ushort)1 : (ushort)0));
+        }
+    }
+
+    [Fact]
+    public void KeyBlock_AttributionMissingChild_IsCorrupt()
+    {
+        AssertCorrupt(Concat(SimpleKeyBlock(), Container(0x0003, Uuid(0x0001, SlotId(9)), Int(0x0002, 2))), flags: 1);
+        AssertCorrupt(Concat(SimpleKeyBlock(), Container(0x0003, Uuid(0x0001, SlotId(9)), Bytes(0x0003, 64))), flags: 1);
+        AssertCorrupt(Concat(SimpleKeyBlock(), Container(0x0003, Int(0x0002, 2), Bytes(0x0003, 64))), flags: 1);
+    }
+
+    private static void AssertUnusableSlotKeptExactly(byte[] badSlot, long slotType)
+    {
+        var block = Parse(Concat(Core(1, badSlot, PassphraseSlotBytes(SlotId(2))), Lineage(Link(1))));
+        var opaque = Assert.IsType<OpaqueSlot>(SlotById(block, SlotId(1)));
+        Assert.Equal(slotType, opaque.SlotType);
+        Assert.True(opaque.IsMalformed);
+        Assert.False(opaque.CanUnlock);
+        Assert.Null(opaque.PublicSlotData());
+        Assert.IsType<PassphraseSlot>(SlotById(block, SlotId(2)));
+
+        var reencoded = KeyBlockCodec.EncodeCoreElement(
+            block.Core.Epoch, block.Core.Created, block.Core.EpochVerifyKey.Span, block.Core.Slots, false, default);
+        Assert.Equal(block.Core.EncodedElement.ToArray(), reencoded);
     }
 
     [Fact]

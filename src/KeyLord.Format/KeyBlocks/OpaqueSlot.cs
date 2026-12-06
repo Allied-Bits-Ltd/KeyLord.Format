@@ -20,7 +20,7 @@ public sealed class OpaqueSlot : Slot
     /// <param name="wrappedVdk">The wrapped data key.</param>
     /// <param name="typeSpecific">Every type-specific element, as given.</param>
     /// <param name="unknownElements">The type-specific elements this reader does not understand.</param>
-    /// <param name="isMalformed">Whether a known type failed its schema.</param>
+    /// <param name="isMalformed">Whether the type-specific elements failed the schema or the value rules.</param>
     /// <param name="publicSlotData">The public slot data of a well-formed known type.</param>
     /// <param name="certSha256">The certificate hash of a well-formed X.509 slot.</param>
     /// <param name="spkiSha256">The public key hash of a well-formed device key slot.</param>
@@ -44,7 +44,7 @@ public sealed class OpaqueSlot : Slot
         SpkiSha256 = spkiSha256;
     }
 
-    /// <summary>Gets a value indicating whether the slot has a known type (1 to 4) whose type-specific elements break the schema.</summary>
+    /// <summary>Gets a value indicating whether the type-specific elements break the schema of a known type (1 to 4), or break the value rules of their element types (a wrong fixed length, a Bool other than 0 or 1, an invalid string) in a slot of any type.</summary>
     public bool IsMalformed { get; }
 
     /// <summary>Gets a value indicating whether the slot type is one that format version 4.0 defines (1 to 4).</summary>

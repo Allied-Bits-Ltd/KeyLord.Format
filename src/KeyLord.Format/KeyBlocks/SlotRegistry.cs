@@ -7,7 +7,8 @@ using KeyLord.Format.Tlv;
 /// <summary>
 /// Classifies decoded slots. The common elements must be valid or the file is corrupt; the type-specific
 /// elements of a known type that break its schema make only that slot unusable; the type-specific elements
-/// of an unknown type are kept opaquely.
+/// of an unknown type are kept opaquely. In both cases, a value that breaks the rules of its element type (a wrong
+/// fixed length, a Bool other than 0 or 1, an invalid string) makes only that slot unusable.
 /// </summary>
 internal static class SlotRegistry
 {
@@ -93,7 +94,6 @@ internal static class SlotRegistry
     /// <param name="wrappedVdk">The wrapped data key.</param>
     /// <param name="typeSpecific">The type-specific elements.</param>
     /// <returns>A <see cref="PassphraseSlot"/> for a well-formed type 1, otherwise an <see cref="OpaqueSlot"/>.</returns>
-    /// <exception cref="VaultFormatException">An element of an unknown slot type holds an invalid string (<see cref="FormatError.Corrupt"/>).</exception>
     public static Slot Classify(
         Id16 slotId,
         long slotType,
@@ -112,13 +112,10 @@ internal static class SlotRegistry
 
         if (schema is null)
         {
-            // Unknown slot type: the elements keep the structural and type checks; the critical-tag rule does not apply.
-            if (!TlvDecoder.TryApply(typeSpecific, TlvSchema.Open, out _, out _))
-            {
-                throw new VaultFormatException(FormatError.Corrupt, "A slot element holds an invalid string.");
-            }
-
-            return Opaque(slotId, slotType, wrapNonce, wrappedVdk, typeSpecific, typeSpecific, false, null, null, null);
+            // Unknown slot type: the value rules of each type still apply, the critical-tag rule does not.
+            // A value that breaks them makes the slot malformed; the file stays readable.
+            var valuesValid = TlvDecoder.TryApply(typeSpecific, TlvSchema.Open, out _, out _);
+            return Opaque(slotId, slotType, wrapNonce, wrappedVdk, typeSpecific, typeSpecific, !valuesValid, null, null, null);
         }
 
         if (!TlvDecoder.TryApply(typeSpecific, schema, out var validated, out _))

@@ -309,6 +309,37 @@ public class TlvDecoderTests
     }
 
     [Fact]
+    public void Decode_LenientSlotWithBadFixedValues_DecodesAndTryApplyReturnsFalse()
+    {
+        var childSchema = TlvSchema.Of(new TlvTagRule(0x0001, TlvType.Int64), new TlvTagRule(0x0002, TlvType.Bool));
+        var schema = TlvSchema.Of(new TlvTagRule(0x0010, TlvType.Container) { LenientChildren = true });
+        var cases = new[]
+        {
+            Element(0x0001, TlvType.Int64, new byte[4]),
+            Element(0x0002, TlvType.Bool, new byte[] { 0x02 }),
+            Element(0x0002, TlvType.Bool, new byte[2]),
+            Element(0x8003, TlvType.Uuid, new byte[15]),
+            Element(0x8004, TlvType.Timestamp, new byte[9]),
+            Container(0x8005, Element(0x0001, TlvType.ObjectRef, new byte[17])),
+        };
+
+        foreach (var bad in cases)
+        {
+            var elements = Decode(Container(0x0010, bad), schema);
+            Assert.False(TlvDecoder.TryApply(elements[0].Children, childSchema, out _, out _));
+            Assert.False(TlvDecoder.TryApply(elements[0].Children, TlvSchema.Open, out _, out _));
+        }
+    }
+
+    [Fact]
+    public void Decode_BadFixedValueOutsideLenientContainer_IsCorrupt()
+    {
+        var schema = TlvSchema.Of(new TlvTagRule(0x0010, TlvType.Container));
+        AssertCategory(FormatError.Corrupt, () => Decode(Container(0x0010, Element(0x8001, TlvType.Int64, new byte[4])), schema));
+        AssertCategory(FormatError.Corrupt, () => Decode(Container(0x0010, Element(0x8001, TlvType.Bool, new byte[] { 2 })), schema));
+    }
+
+    [Fact]
     public void TryApply_ReportsUnknownBytesInsideLenientContainer()
     {
         var childSchema = TlvSchema.Of(new TlvTagRule(0x0001, TlvType.Int64));

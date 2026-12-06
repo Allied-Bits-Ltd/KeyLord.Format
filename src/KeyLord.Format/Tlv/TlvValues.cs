@@ -71,6 +71,39 @@ public static class TlvValues
         }
     }
 
+    /// <summary>Checks the value rules of a type: the fixed length, the Bool value and strict UTF-8 text.</summary>
+    /// <param name="type">The value type.</param>
+    /// <param name="value">The encoded value.</param>
+    /// <returns>True if the value satisfies the rules of its type.</returns>
+    internal static bool IsValid(TlvType type, ReadOnlySpan<byte> value)
+    {
+        switch (type)
+        {
+            case TlvType.Int64:
+            case TlvType.Timestamp:
+                return value.Length == 8;
+            case TlvType.Bool:
+                return value.Length == 1 && value[0] <= 1;
+            case TlvType.Uuid:
+            case TlvType.ObjectRef:
+            case TlvType.ChangeRef:
+                return value.Length == 16;
+            case TlvType.String:
+                try
+                {
+                    ReadString(value);
+                    return true;
+                }
+                catch (VaultFormatException)
+                {
+                    return false;
+                }
+
+            default:
+                return true;
+        }
+    }
+
     private static void RequireLength(ReadOnlySpan<byte> value, int expected)
     {
         if (value.Length != expected)
