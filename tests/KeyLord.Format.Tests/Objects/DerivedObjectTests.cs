@@ -318,6 +318,16 @@ public class DerivedObjectTests
     }
 
     [Fact]
+    public void HeadsDigest_DuplicateObjectId_Throws()
+    {
+        Assert.Throws<ArgumentException>(() => HeadsDigest.Compute(
+        [
+            (Id(0x10), Id(0x01), ObjectKind.Record),
+            (Id(0x10), Id(0x02), ObjectKind.Record),
+        ]));
+    }
+
+    [Fact]
     public void HeadsDigest_Empty_IsHashOfNothing()
     {
         Assert.Equal(SHA256.HashData([]), HeadsDigest.Compute([]));

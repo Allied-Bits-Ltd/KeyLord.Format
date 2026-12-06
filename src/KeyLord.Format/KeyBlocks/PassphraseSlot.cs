@@ -114,6 +114,7 @@ public sealed class PassphraseSlot : Slot
     /// <param name="random">The random source.</param>
     /// <param name="keepSalt">An existing salt to keep (re-wrapping the same passphrase), or null to draw 32 new bytes.</param>
     /// <param name="bypass">Checks to skip; only test vaults and published vectors use anything but <see cref="WriterCheckBypass.None"/>.</param>
+    /// <param name="deriveKey">The key derivation function; null means Argon2id. Tests pass a fast stand-in.</param>
     /// <returns>The wrapped slot.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The parameters are not allowed for writers.</exception>
     /// <exception cref="ArgumentException">The passphrase is not valid, the hint breaks the hint rules, or a key has the wrong length.</exception>
@@ -128,7 +129,8 @@ public sealed class PassphraseSlot : Slot
         ReadOnlySpan<byte> evk,
         IRandomSource random,
         ReadOnlyMemory<byte>? keepSalt = null,
-        WriterCheckBypass bypass = WriterCheckBypass.None)
+        WriterCheckBypass bypass = WriterCheckBypass.None,
+        KdfFunction? deriveKey = null)
     {
         ArgumentNullException.ThrowIfNull(kdf);
         ArgumentNullException.ThrowIfNull(vdk);
@@ -175,7 +177,7 @@ public sealed class PassphraseSlot : Slot
         var context = SlotContext.Compute(vaultId, epoch, evk, draft);
         var nonce = new byte[WrapNonceLength];
         random.Fill(nonce);
-        using var s = Argon2id.Derive(material.Span, salt.Span, kdf, 32);
+        using var s = (deriveKey ?? Argon2id.Derive)(material.Span, salt.Span, kdf, 32);
         using var kek = KeyDerivation.Kek(s.Span, vaultId, context);
         var wrapped = new byte[WrappedVdkLength];
         Aead.Seal(kek.Span, nonce, vdk.Span, context, wrapped);
