@@ -93,7 +93,7 @@ public static class KeyBlockCodec
         }
 
         var core = ParseCore(coreElement);
-        var lineage = lineageElement.All(LinkTag).Select(ParseLink).ToArray();
+        var lineage = lineageElement.All(LinkTag).Select(ParseLink).OrderBy(static l => l.Epoch).ToArray();
         var coreDigest = CoreDigest.Compute(header.VaultId, core.EncodedElement.Span);
         return new KeyBlock(
             core,

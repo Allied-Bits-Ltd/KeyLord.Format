@@ -37,11 +37,48 @@ public class LineageTests
     [Fact]
     public void Validate_GapInEpochs_Tampered()
     {
-        var core1 = CoreFor(1);
+        var (_, links) = ValidChain(2);
         var core3 = CoreFor(3);
-        var link1 = MakeLink(1, Digest(core1), ZeroDigest, signerOf: 1);
-        var link3 = MakeLink(3, Digest(core3), Digest(core1), signerOf: 1);
-        AssertTampered(() => LineageValidator.Validate(VaultId, Assemble(core3, new[] { link1, link3 })));
+        var core4 = CoreFor(4);
+        var link4 = MakeLink(4, Digest(core4), links[1].CoreDigest, signerOf: 2);
+        var block = Assemble(core3, new[] { links[0], links[1], link4 });
+        AssertTampered(() => LineageValidator.Validate(VaultId, block), "The lineage epochs are not consecutive from 1.");
+    }
+
+    [Fact]
+    public void Parse_LinksOutOfFileOrder_SortedByEpochAndValid()
+    {
+        var (core, links) = ValidChain(3);
+        var bytes = Concat(core, Lineage(RawLink(links[1]), RawLink(links[0]), RawLink(links[2])));
+        var block = KeyBlockFixture.Parse(bytes);
+        Assert.Equal(new uint[] { 1, 2, 3 }, block.Lineage.Select(static l => l.Epoch).ToArray());
+        Assert.Equal(bytes, block.Encoded.ToArray());
+        LineageValidator.Validate(VaultId, block);
+    }
+
+    [Fact]
+    public void Validate_DuplicateEpoch_Tampered()
+    {
+        var (core, links) = ValidChain(3);
+        var otherCore2 = CoreFor(2, created: 42);
+        var duplicate = MakeLink(2, Digest(otherCore2), links[0].CoreDigest, signerOf: 1);
+        var bytes = Concat(core, Lineage(RawLink(links[1]), RawLink(links[0]), RawLink(duplicate)));
+        var block = KeyBlockFixture.Parse(bytes);
+        Assert.Equal(new uint[] { 1, 2, 2 }, block.Lineage.Select(static l => l.Epoch).ToArray());
+        AssertTampered(() => LineageValidator.Validate(VaultId, block), "The lineage epochs are not consecutive from 1.");
+    }
+
+    [Fact]
+    public void Validate_CoreDigestUnderOtherVaultId_Tampered()
+    {
+        var otherVault = SlotId(7);
+        var core1 = CoreFor(1);
+        var core2 = CoreFor(2);
+        var digest1 = CoreDigest.Compute(otherVault, core1);
+        var link1 = MakeLink(1, digest1, ZeroDigest, signerOf: 1);
+        var link2 = MakeLink(2, CoreDigest.Compute(otherVault, core2), digest1, signerOf: 1);
+        var block = Assemble(core2, new[] { link1, link2 });
+        AssertTampered(() => LineageValidator.Validate(VaultId, block), "The last link does not match the core.");
     }
 
     [Fact]
@@ -194,8 +231,23 @@ public class LineageTests
         Assert.True(EpochKeyPair.Verify(Evk(1), message, link.LinkSignature));
     }
 
-    private static void AssertTampered(Action action)
-        => Assert.Equal(FormatError.Tampered, Assert.Throws<VaultFormatException>(action).Category);
+    private static void AssertTampered(Action action, string? detail = null)
+    {
+        var ex = Assert.Throws<VaultFormatException>(action);
+        Assert.Equal(FormatError.Tampered, ex.Category);
+        if (detail is not null)
+        {
+            Assert.Equal(detail, ex.Detail);
+        }
+    }
+
+    private static byte[] RawLink(LineageLink link) => Container(
+        0x0001,
+        Int(0x0001, link.Epoch),
+        Bytes(0x0002, link.CoreDigest),
+        Bytes(0x0003, link.EpochVerifyKey),
+        Bytes(0x0004, link.PrevCoreDigest),
+        Bytes(0x0005, link.LinkSignature));
 
     private static EpochKeyPair Key(uint epoch) => EpochKeyPair.FromSeed(TestBytes.Seq((int)epoch * 32, 32));
 

@@ -11,7 +11,7 @@ public sealed class KeyBlock
 
     /// <summary>Initializes a new instance of the <see cref="KeyBlock"/> class.</summary>
     /// <param name="core">The core.</param>
-    /// <param name="lineage">The links, in file order.</param>
+    /// <param name="lineage">The links, in ascending epoch order.</param>
     /// <param name="attribution">The attribution element as read, or null.</param>
     /// <param name="coreDigest">The core digest over the raw Core element.</param>
     /// <param name="keyBlockId">The key block identifier.</param>
@@ -38,7 +38,10 @@ public sealed class KeyBlock
     /// <summary>Gets the core.</summary>
     public KeyBlockCore Core { get; }
 
-    /// <summary>Gets the lineage links, in file order.</summary>
+    /// <summary>
+    /// Gets the lineage links in ascending epoch order, whatever their order in the file (a stable sort, so links that
+    /// share an epoch keep their file order). <see cref="Encoded"/> still holds the bytes exactly as read.
+    /// </summary>
     public IReadOnlyList<LineageLink> Lineage { get; }
 
     /// <summary>Gets the attribution element, kept as read; null when absent.</summary>
