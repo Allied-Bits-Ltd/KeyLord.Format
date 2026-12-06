@@ -1,0 +1,245 @@
+# KeyLord card catalog (draft)
+
+Status: draft 0.2. Card set, field registry and categories are fixed for format 4.0; the category icon artwork (C3) is still a placeholder.
+Companion to: [KeyLord vault file format v4](keylord-v4-file-format.md), §8.1
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+## 1. Purpose
+
+A **card** describes one kind of record: website login, payment card, Wi-Fi network and so on. It lists the record's fields with their captions, formats and restrictions. The **catalog** is the set of all cards.
+
+- The catalog is **built into the app**. It is never stored in a vault.
+- A record stores only its card ID and its field values keyed by field ID (format spec §8.1).
+- So every rule here is a contract *between app versions*. Vaults written by any app version have to stay readable by every other version, older and newer.
+
+Notes, expiry, title, label, attachments and history are part of every record (format spec §8.1). Cards don't declare them.
+
+## 2. Where the catalog lives
+
+- An embedded resource, `CardCatalog.json`, in the shared format library (`KeyLord.Format`). The app and the `.ek6` converter both use it.
+- It is loaded once at startup and checked against the schema in §4. If the check fails, that's a build or test failure, never something the user sees at runtime.
+- Captions, hints and option labels are **resource keys**, translated through the app's normal localization. The catalog holds no display text.
+- In 1.0 users cannot edit the catalog or add their own cards (open decision C1).
+
+## 3. Identifiers and compatibility rules
+
+These rules are what keep vaults from different app versions compatible. A unit test enforces them (§7).
+
+**Identifiers**
+- **R1.** A card ID matches `^[a-z][a-z0-9_.]{0,63}$`. Built-in cards use the `kl.` prefix.
+- **R2.** A field ID matches `^[a-z][a-z0-9_]{0,63}$`. **Field IDs are global.** The same ID means the same thing with the same storage kind on every card that uses it (registry in §5.2). That is why values carry over when a record changes card type.
+
+**Never reuse or retype**
+- **R3.** A card ID or field ID, once released, is never removed and never reused with a different meaning. A card or field that is no longer wanted is marked `deprecated`. A deprecated card is hidden from "new record" but fully supported for existing records. A deprecated field is hidden in editors unless it has a value.
+- **R4.** A field's **storage kind never changes**. A field's **format** may change only to another format with the same storage kind *and* a canonical form that accepts every value the old one allowed (for example `text` → `multiline`).
+
+**Safe to change**
+- **R5.** These may be added at any time: new fields on a card (shown empty on existing records), new cards, new choice options, and new validators.
+- **R6.** Restrictions may be loosened at any time. Tightening one only affects later edits, because stored values are never validated on load (format spec §8.1).
+- **R7.** Captions, hints, field order, icons and grouping may change freely.
+
+**Secrecy**
+- **R9.** `secret` and `history` belong to the **field ID** in the registry (§5.2), not to a card, so a field is equally protected on every card. They may change only from `false` to `true`, never back. A secret field is never `searchable`.
+
+**Versioning**
+- **R8.** `catalogVersion` is an integer that goes up by 1 with every released change. Records store the version that last edited them (`CatalogVersion`), for diagnostics only.
+
+## 4. Catalog schema
+
+```jsonc
+{
+  "catalogVersion": 1,
+  "cards": [
+    {
+      "id": "kl.login",
+      "nameKey": "card.login.name",        // resource key
+      "iconKey": null,                     // optional card icon; null = use the category icon (§5.3)
+      "category": "accounts",              // accounts | finance | identity | infrastructure | other (§5.3)
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "url",                     // global field ID (§5.2)
+          "captionKey": "field.url",       // optional per-card override of the registry caption
+          "format": "url",                 // §4.1; must match the registry's storage kind
+          "required": false,
+          "repeatable": true,
+          // "secret" and "history" are NOT set per card: they are properties of the field ID
+          // in the field registry (§5.2, rule R9)
+          "generator": false,              // offer the password generator
+          "searchable": true,
+          "role": "url",                   // optional autofill role, for future integrations
+          "hintKey": null,
+          "restrictions": { }              // §4.2
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 4.1 Formats
+
+A format fixes a field's storage kind, the canonical form of its stored value, and how the editor behaves.
+
+| Format | Storage kind | Canonical stored value | Editor |
+|---|---|---|---|
+| `text` | Text | single line, no CR/LF | text box |
+| `multiline` | Text | line breaks stored as `\n` | multi-line box |
+| `url` | Text | absolute URI (scheme required; `https://` is added on entry if missing) | open in browser |
+| `email` | Text | `local@domain` | `mailto:` |
+| `phone` | Text | free form; E.164 recommended, not enforced | dial or copy |
+| `hostname` | Text | DNS name, IPv4 address, or IPv6 address without brackets | copy |
+| `integer` | Integer | — | numeric box |
+| `decimal` | Text | `^-?[0-9]+(\.[0-9]+)?$`, with `.` as the separator | locale-aware numeric box |
+| `date` | Date | 00:00:00.000 **UTC** on that date, so the date never shifts with the time zone | date picker |
+| `month_year` | Date | 00:00:00.000 UTC on day 1 of that month | month/year picker |
+| `datetime` | Date | the instant, in UTC | date and time picker, shown in local time |
+| `boolean` | Flag | — | check box |
+| `choice` | Text | the option ID (`restrictions.options`). An unknown option ID is shown as stored. | drop-down |
+| `totp` | Text | `otpauth://totp/...` key URI (Google Authenticator key URI format); a bare Base32 secret entered by the user is converted on save | shows the current code |
+| `blob` | Binary | ≤ 64 KiB | import/export file, hex view |
+
+### 4.2 Restrictions
+
+Restrictions are checked **only when the user edits**. They are never checked when a vault is loaded.
+
+| Key | Applies to | Meaning |
+|---|---|---|
+| `minLength`, `maxLength` | Text formats | length in Unicode scalar values |
+| `pattern` | Text formats | a .NET regular expression, anchored, `RegexOptions.CultureInvariant`, with a 100 ms timeout |
+| `min`, `max` | `integer`, `decimal`, `date`, `month_year`, `datetime` | inclusive bounds. Dates are given as ISO 8601. |
+| `options` | `choice` | `[{ "id": "wpa2", "labelKey": "opt.wifi.wpa2" }, ...]` |
+| `validator` | Text formats | a named check: `luhn`, `iban`, `bic`, `email`, `url`, `hostname`, `base32`, `digits` |
+| `maxCount` | repeatable fields | the maximum number of values (default 16) |
+
+A value that fails a restriction is still kept. The editor shows a warning and asks for confirmation before saving, except for `required`, which blocks saving a *new* record.
+
+## 5. Initial catalog (catalogVersion 1)
+
+### 5.1 Cards
+
+Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, **Q** = required.
+
+| Card ID | Name | Fields (field ID: format, flags) |
+|---|---|---|
+| `kl.classic` | Classic record (for records converted from `.ek6`) | `location`: text · `location2`: text · `username`: text · `account`: text · `password`: text S H G |
+| `kl.login` | Website or app login | `url`: url R · `username`: text · `email`: email · `password`: text S H G · `totp`: totp S |
+| `kl.payment_card` | Payment card | `holder_name`: text · `card_number`: text S (validator `luhn`, pattern digits and spaces) · `card_expiry`: month_year · `cvv`: text S (pattern `^[0-9]{3,4}$`) · `pin`: text S H (validator `digits`) · `issuer`: text · `support_phone`: phone |
+| `kl.bank_account` | Bank account | `bank_name`: text · `holder_name`: text · `iban`: text (validator `iban`) · `bic`: text (validator `bic`) · `account_number`: text · `routing_number`: text · `url`: url R · `username`: text · `password`: text S H G |
+| `kl.identity` | Identity document | `document_type`: choice (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text · `document_number`: text · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date · `birth_date`: date · `nationality`: text |
+| `kl.wifi` | Wi-Fi network | `ssid`: text Q · `password`: text S H G · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
+| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S |
+| `kl.email_account` | Email account | `email`: email · `username`: text · `password`: text S H G · `incoming_server`: hostname · `incoming_port`: integer (1–65535) · `outgoing_server`: hostname · `outgoing_port`: integer (1–65535) |
+| `kl.license` | Software license | `product`: text · `license_key`: multiline S · `licensed_to`: text · `email`: email · `purchase_date`: date · `order_number`: text |
+| `kl.note` | Secure note | none (the record's Notes is the content) |
+| `kl.crypto_wallet` | Crypto wallet | `wallet_type`: text · `address`: text R · `seed_phrase`: multiline S · `password`: text S H G · `pin`: text S H (validator `digits`) · `derivation_path`: text |
+| `kl.api_key` | API key or token | `service`: text · `url`: url R · `key_id`: text · `api_secret`: multiline S H · `expiry_date`: date · `scopes`: multiline |
+| `kl.membership` | Membership or loyalty | `program`: text · `member_number`: text · `holder_name`: text · `pin`: text S H (validator `digits`) · `expiry_date`: date · `support_phone`: phone · `url`: url R |
+| `kl.database` | Database | `db_type`: choice (`postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `mongodb`, `redis`, `other`) · `hostname`: hostname · `port`: integer (1–65535) · `database_name`: text · `username`: text · `password`: text S H G · `connection_string`: multiline S |
+
+### 5.2 Field registry
+
+Every field ID used by any card, with its single meaning and storage kind (rule R2).
+
+**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`.
+**History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`.
+
+The S and H flags in §5.1 just repeat these lists (rule R9).
+
+| Field ID | Storage | Meaning |
+|---|---|---|
+| `location`, `location2` | Text | legacy free-form location |
+| `account` | Text | legacy account number or ID |
+| `url` | Text | web or app address |
+| `username` | Text | login name |
+| `email` | Text | email address |
+| `password` | Text | password or passphrase |
+| `totp` | Text | TOTP key URI |
+| `holder_name` | Text | name of the card or account holder |
+| `card_number` | Text | payment card number |
+| `card_expiry` | Date | card expiry month |
+| `cvv` | Text | card security code |
+| `pin` | Text | PIN |
+| `issuer`, `bank_name` | Text | issuing institution |
+| `support_phone` | Text | support phone number |
+| `iban`, `bic`, `account_number`, `routing_number` | Text | bank identifiers |
+| `document_type` | Text | identity document kind (choice) |
+| `full_name`, `document_number`, `issuing_authority`, `nationality` | Text | identity data |
+| `issue_date`, `expiry_date`, `birth_date` | Date | dates |
+| `ssid` | Text | Wi-Fi network name |
+| `security` | Text | Wi-Fi security (choice) |
+| `hostname` | Text | server address |
+| `port`, `incoming_port`, `outgoing_port` | Integer | TCP port |
+| `protocol` | Text | access protocol (choice) |
+| `private_key` | Text | private key in PEM or OpenSSH text form |
+| `incoming_server`, `outgoing_server` | Text | mail server addresses |
+| `product`, `licensed_to`, `order_number` | Text | license data |
+| `license_key` | Text | license key |
+| `purchase_date` | Date | purchase date |
+| `wallet_type` | Text | wallet app or device |
+| `address` | Text | public wallet address |
+| `seed_phrase` | Text | recovery (seed) phrase |
+| `derivation_path` | Text | key derivation path |
+| `service` | Text | name of the service an API key belongs to |
+| `key_id` | Text | public key ID or client ID |
+| `api_secret` | Text | API secret or token |
+| `scopes` | Text | granted permissions |
+| `program`, `member_number` | Text | membership program data |
+| `db_type` | Text | database engine (choice) |
+| `database_name` | Text | database or schema name |
+| `connection_string` | Text | full connection string |
+
+### 5.3 Categories and icons
+
+Categories group cards in the "new record" picker and supply the default icon. A category's ID is stable under rules R3 and R5: categories can be added but never removed or renamed. Captions come from the resource keys `category.<id>.name`.
+
+| Category ID | Caption (en) | Cards |
+|---|---|---|
+| `accounts` | Accounts | `kl.classic`, `kl.login`, `kl.email_account`, `kl.api_key` |
+| `finance` | Finance | `kl.payment_card`, `kl.bank_account`, `kl.crypto_wallet` |
+| `identity` | Identity & memberships | `kl.identity`, `kl.membership` |
+| `infrastructure` | Networks & servers | `kl.wifi`, `kl.server`, `kl.database` |
+| `other` | Other | `kl.license`, `kl.note` |
+
+The application supplies the icon artwork for each category, keyed by its category ID. The current icons are **placeholders**. The current placeholder icons use:
+- 24 × 24 viewBox;
+- 1.75 stroke on `currentColor`, so they follow the theme's text colour in light and dark modes;
+- no fill.
+
+A card shows its own icon if `iconKey` is set, and the category icon otherwise. In 1.0 no card sets `iconKey`.
+
+Card-level dates such as `expiry_date` and `card_expiry` are separate from the record's `Expiry` reminder. When such a field is set, the editor MAY offer to create the reminder.
+
+## 6. Behaviour that depends on the catalog
+
+These rules are restated from format spec §8.1 so that this document stands on its own.
+
+- **Unknown card** (from a newer app): fields are shown by ID, with **every value masked, whatever its storage kind**. They are excluded from search, logs and crash reports, read-only, and preserved.
+- **Unknown field, or a storage-kind mismatch:** listed under "Other fields", masked whatever its kind, excluded from search, read-only, and preserved until the user deletes it.
+- **Custom fields** (format spec §8.1 `CustomField`): 1.0 shows them read-only, masked when `Secret` is true or the value is Binary, and lets the user delete them.
+- **Card change:** values move to fields with the same ID and storage kind. The rest become "Other fields".
+- **Search** covers the title, label, notes and fields that are `searchable` and not `secret`.
+- **Secret fields** are masked by default and copied with clipboard auto-clear. They are never written to logs or crash reports.
+
+## 7. Tests the catalog must pass
+
+1. Schema validity. Every format and validator name is known. Every field's format matches the storage kind in the field registry.
+2. **Compatibility against the previous release.** A golden copy of every released catalog is checked in. The test fails if:
+   - any released card or field ID is missing;
+   - a field's storage kind changed;
+   - a format changed in a way R4 disallows;
+   - an option ID was removed;
+   - a registry `secret` or `history` flag changed from `true` to `false`, or a secret field became `searchable`;
+   - `catalogVersion` did not increase while the content changed.
+3. Every `captionKey`, `nameKey`, `hintKey` and option `labelKey` exists in the default (English) resources.
+4. The `.ek6` converter's mapping to `kl.classic` (format spec §13) round-trips one fixture of each legacy record shape.
+
+## 8. Open decisions
+
+| # | Question | Status |
+|---|---|---|
+| C1 | User-defined fields or cards | **Decided:** not in 1.0. A later format minor version adds **custom fields** stored in the record itself, each carrying its own caption and format, so the built-in catalog stays unchanged. User-defined card types are not planned. |
+| C2 | Mapping `.ek6` records | **Decided:** always `kl.classic`, so nothing is guessed. The app may later offer a bulk "convert to Login". |
+| C3 | Card icons and categories | **Decided:** five categories with every card assigned (§5.3). The category icons are placeholders until final artwork is supplied. |
+| C4 | Additional cards | **Decided:** Crypto wallet, API key or token, Membership or loyalty, and Database are part of catalogVersion 1 (§5.1). |

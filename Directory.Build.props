@@ -1,0 +1,73 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Authors>Allied Bits Ltd.</Authors>
+    <Company>Allied Bits Ltd.</Company>
+    <Copyright>Copyright (c) Allied Bits Ltd.</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/Allied-Bits-Ltd/KeyLord.Format</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Allied-Bits-Ltd/KeyLord.Format</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- The "human" version parts. The major version follows the vault format major version. -->
+    <Major>4</Major>
+    <Minor>0</Minor>
+    <Patch>0</Patch>
+
+    <!-- Days since 2000-01-01 UTC. Pin it in a scripted build (/p:BuildNumber=...) so that every
+         project of one release carries the same build number. When empty, it is computed below. -->
+    <BuildNumber></BuildNumber>
+  </PropertyGroup>
+
+  <!-- Fallback used when the build number has not been pinned by a scripted build -->
+  <PropertyGroup Condition="'$(BuildNumber)' == ''">
+    <!-- Ticks at build time (UTC) -->
+    <NowTicks>$([System.DateTime]::UtcNow.Ticks)</NowTicks>
+
+    <!-- Ticks at 2000-01-01T00:00:00Z -->
+    <Epoch2000Ticks>$([System.DateTime]::Parse('2000-01-01T00:00:00Z').ToUniversalTime().Ticks)</Epoch2000Ticks>
+
+    <!-- Difference in ticks -->
+    <DeltaTicks>$([MSBuild]::Subtract($(NowTicks), $(Epoch2000Ticks)))</DeltaTicks>
+
+    <!-- Convert ticks to whole days -->
+    <BuildNumber>$([System.Math]::Floor($([MSBuild]::Divide($(DeltaTicks), 864000000000))))</BuildNumber>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Version>$(Major).$(Minor).$(Patch).$(BuildNumber)</Version>
+    <AssemblyVersion>$(Major).0.0.0</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- Development-time analyzers (never shipped). Versions are owned by Directory.Packages.props. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" PrivateAssets="all" />
+    <PackageReference Include="Roslynator.Analyzers" PrivateAssets="all" />
+    <PackageReference Include="StyleCop.Analyzers.Unstable">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)StyleCopRules.ruleset" Link="Properties\StyleCopRules.ruleset" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)stylecop.json" Link="Properties\stylecop.json" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="stylecop.json" />
+    <File Path="StyleCopRules.ruleset" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/KeyLord.Format/KeyLord.Format.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KeyLord.Format.Tests/KeyLord.Format.Tests.csproj" />
+  </Folder>
+</Solution>

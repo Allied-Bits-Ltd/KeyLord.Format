@@ -1,0 +1,1174 @@
+# KeyLord vault file format, version 4
+
+Status: frozen for format 4.0 (text revision 0.7.4). Changes after freeze are listed in the "Changes after freeze" section at the end of this document.
+
+From now on, this text changes only for problems found by the reference implementation or the §16 test vectors. Each such change is recorded in a dated "Changes after freeze" entry.
+
+Companion: [card catalog spec](keylord-card-catalog.md).
+
+**This document is normative.** Where design notes or other documents disagree with it, this document wins.
+
+The only legacy format to be converted is `.ek6`/`.ek3` (Windows), which a separate converter does (§13). The Android format was never released and is out of scope.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
+
+---
+
+## 1. Goals and non-goals
+
+Goals:
+- **G1.** The file stores no secret that protects it: no passphrases, no private keys, no sync secret.
+- **G2.** Saving needs no credentials. Changing protection revokes removed credentials for all later versions, for both reading and writing.
+- **G3.** Passphrases are stretched with Argon2id.
+- **G4.** All vault content (manifest and objects) is authenticated before it is parsed. The header and key block are parsed before authentication; their parsers are strictly bounded and must be fuzzed. The key block's lineage is verified *before* any private-key operation (§9.1).
+- **G5.** A key block that was not produced by a holder of the pinned vault key is detected.
+- **G6.** Records can be synchronized one at a time.
+- **G7.** Parsing is strict, size-bounded and versioned. One bad object does not make the whole vault unreadable.
+- **G8.** Everything can be implemented with the .NET 10 base library plus `BouncyCastle.Cryptography` ≥ 2.7.0 (Appendix A), on Windows, macOS and Linux.
+
+Non-goals:
+- Interoperability with other OpenPGP tools at the file level.
+- A sync protocol or server. This spec defines the units, the merge rules and the trust rules such a protocol must follow (§10).
+- Hiding object counts, size buckets, change patterns or recipient identifiers (§11.3).
+- Authenticating *which* recipient wrote a given piece of content. Every VDK holder can write anything (§15, R1).
+
+## 2. Terminology
+
+| Term | Meaning |
+|---|---|
+| **Vault** | One KeyLord vault, identified by `vault_id`. Copies of the file share the identity; a "new vault" never does (§9.7). |
+| **VDK** | Vault Data Key: 32 random bytes. It exists in plaintext only in memory. |
+| **Epoch** | u32, 1…2³²−1. It goes up by exactly 1 each time the key block changes. Each epoch has its own VDK. |
+| **Epoch key** | An Ed25519 key pair derived from the VDK (§5). Its public half is `EpochVerifyKey`. |
+| **Core** | The part of the key block that defines an epoch: epoch, created time, `EpochVerifyKey` and slots (§6.1). |
+| **Core digest** | SHA-256 over the core (§6.1). |
+| **Lineage** | The chain of links from epoch 1 to the current epoch. Each link is signed with the previous epoch's key (§6.5). |
+| **KeyBlockId** | 16 bytes that identify an epoch's core: SHA-256(`"KLKBID4"` ‖ `CoreDigest`)[0..16]. |
+| **Vault fingerprint** | A short value that users can compare between devices (§6.6). |
+| **Slot secret (S)** | 32 bytes that a slot mechanism yields. |
+| **Object** | One sealed unit (§7, §8). |
+| **Change ID** | 16 random bytes, new whenever an object's content changes. |
+| **Device** | One installation of the app, with a random `device_id`. |
+| **Trust store** | Per-device, integrity-protected local state for each vault (§9.3). |
+
+Conventions:
+- Integers are little-endian.
+- Hashes are SHA-256 unless stated otherwise.
+- `‖` means concatenation.
+- `u8(x)`, `u32(x)` and `u64(x)` are fixed-width little-endian encodings, and `lp(x)` = `u32(len(x)) ‖ x`.
+- String constants are ASCII.
+- **UUIDs** are 16 bytes in RFC 9562 (big-endian) byte order. In .NET, use `new Guid(bytes, bigEndian: true)` and `TryWriteBytes(span, bigEndian: true, out _)`. Every "sorted by ID" rule means sorted by raw bytes, compared lexicographically, not by `Guid.CompareTo`.
+
+## 3. File layout
+
+```
+Header (32 B) ‖ Key block (TLV, keyblock_length B) ‖ Manifest object ‖ Object 1 ‖ … ‖ Object N
+```
+
+File extension: `.klv`.
+
+### 3.1 Header
+
+| Offset | Size | Field | Value / rule |
+|---|---|---|---|
+| 0 | 4 | `magic` | ASCII `KLRD` |
+| 4 | 1 | `format_major` | `4`; reject others |
+| 5 | 1 | `format_minor` | `0`; any value accepted (§12) |
+| 6 | 2 | `header_length` | `32`; reject others |
+| 8 | 2 | `flags` | Bits 0–7 informational (unknown ones ignored); bits 8–15 critical (an unknown set bit means reject). Bit 0 = the key block has an attribution signature (§6.7). Others 0. |
+| 10 | 2 | `reserved` | `0`; reject others |
+| 12 | 16 | `vault_id` | Random UUID v4 (§11.4 RNG rules) |
+| 28 | 4 | `keyblock_length` | 1 … 2,097,152 |
+
+The header is bound to the content through the manifest's `KeyBlockDigest` (§8.6). `vault_id` and `format_major` are also covered by the core digest.
+
+## 4. TLV element encoding
+
+Used for the key block, the manifest and every object's plaintext.
+
+```
+element = tag:u16 | type:u8 | length:u32 | value[length]
+```
+
+| Type | Name | Value rule |
+|---|---|---|
+| `0x01` | Container | A sequence of elements. Its length equals their encoded size exactly. |
+| `0x02` | Bytes | Opaque bytes |
+| `0x03` | String | Strict UTF-8 (decode with `throwOnInvalidBytes: true`): no BOM, no overlongs, no surrogates |
+| `0x04` | Int64 | `length = 8` |
+| `0x05` | Bool | `length = 1`, value `0x00` or `0x01` |
+| `0x06` | Uuid | `length = 16`, RFC 9562 byte order |
+| `0x07` | Timestamp | `length = 8`, Int64 milliseconds since the Unix epoch, UTC |
+| `0x08` | ObjectRef | `length = 16`: a reference to an `object_id`. **Every** value of this type, in any element, known or unknown, ignorable or not, is rewritten by re-ID (§9.4a). Every reference to an object that any 4.x version defines MUST use this type. An `ObjectRef` never points at a derived-ID object (Kinds 5, 6, 8 and 9), and object IDs are never embedded inside `Bytes`. |
+| `0x09` | ChangeRef | `length = 16`: a reference to a `change_id`. Every value of this type is rewritten by re-ID through `MapChange`. Every reference to a change in any 4.x version MUST use this type. |
+
+Rules:
+- **Fixed types.** Each tag has a fixed type in its container; a mismatch is an error.
+- **Ignorable and critical tags.** Bit 15 (`0x8000`) marks a tag as ignorable; unknown ignorable tags are skipped, and unknown critical tags are an error. **Within format major 4, every element added to an object body or to `ObjectInfo` MUST be ignorable**. New critical elements are allowed only in the key block and the manifest, and a reader meets them only after a minor-version bump that its writer requires.
+- **Repeats.** A tag appears at most once per container unless it is defined as repeatable.
+- **Canonical encoding.** Writers MUST encode every container as follows:
+  1. **All** elements, known or unknown, in ascending tag order, with `Padding` last, so the order does not depend on which tags a writer knows;
+  2. repeated elements with the same tag in their semantic order (as defined for that tag), or in their original order if the tag is unknown;
+  3. elements whose value equals their default (such as `ReId` = false) are **omitted**, and so are empty repeatable containers.
+
+  Readers accept any order, but writers always produce this one, so the same logical object always encodes to the same bytes in every app version. Deterministic copies, unions and merges depend on it (§10.3).
+- **Bounds.** Before reading a value, the reader checks its length against the bytes left in the enclosing container and against the per-tag limit (§11.1). Reads are exact, and trailing bytes are an error. Containers nest at most 8 levels deep.
+- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container, subject to all three of these:
+  - **(a)** Ignorable elements MUST NOT carry secrets or security-relevant state. Anything a future version wants to make secret or security-relevant must use a construct that 4.0 already understands, such as `CustomField` (§8.1).
+  - **(b)** A reader that finds more than 64 KiB of unknown bytes in an object keeps them, but **refuses to edit that object**. It tells the user to use a newer app, so a newer app's data is never destroyed. The limit stops a member from hiding bulk data in objects that older apps would carry forward unseen.
+  - **(c)** The app provides a "hidden data" view that lists unknown elements per object and lets the user purge them.
+- **Padding.** Every sealed plaintext ends with `0xFFFF Padding`: type Bytes, ignorable, all zeros, which readers check. Its size is exempt from the per-tag Bytes limit. The writer picks it so that the total plaintext length `L` lands on a bucket:
+  - if unpadded + 7 ≤ 4,096: the next multiple of 256;
+  - otherwise: the next power of two, up to the object limit.
+
+## 5. Key derivation
+
+```
+OK(epoch, object_id, change_id) = HKDF-SHA256(IKM = VDK, salt = vault_id,
+                                    info = "KeyLord v4 object" ‖ u32(epoch) ‖ object_id ‖ change_id, L = 32)
+EpochSeed(epoch)                = HKDF-SHA256(IKM = VDK, salt = vault_id,
+                                    info = "KeyLord v4 epoch key" ‖ u32(epoch), L = 32)
+EpochKey(epoch)                 = Ed25519 key pair from EpochSeed (RFC 8032 private key = the seed)
+ConflictKey(epoch)              = HKDF-SHA256(IKM = VDK, salt = vault_id, info = "KeyLord v4 conflict" ‖ u32(epoch), L = 32)
+IdKey(epoch)                    = HKDF-SHA256(IKM = VDK, salt = vault_id, info = "KeyLord v4 ids" ‖ u32(epoch), L = 32)
+DerivedId(epoch, label)         = UUIDv4bits( HMAC-SHA256(IdKey(epoch), label)[0..16] )
+KEK(slot)                       = HKDF-SHA256(IKM = S, salt = vault_id,
+                                    info = "KeyLord v4 slot" ‖ SlotContext(slot), L = 32)
+```
+
+`UUIDv4bits` sets the RFC 9562 version-4 and variant bits. Derived IDs are keyed, so anyone without the VDK cannot compute or recognise them. They change at every epoch (§9.4).
+
+**Every epoch MUST have a freshly generated VDK**. A writer MUST NOT reuse a VDK from any earlier epoch.
+
+Including `change_id` gives every content version its own key. That is defence in depth against a repeated nonce, for example after a VM snapshot restore.
+
+Ed25519 comes from BouncyCastle: `Ed25519PrivateKeyParameters(seed)` and `Ed25519Signer`; Appendix A.
+
+## 6. Key block
+
+### 6.1 Structure
+
+The key block is a TLV root sequence, in this order:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Container | `Core` | required, first |
+| `0x0002` | Container | `Lineage` | required (§6.5) |
+| `0x0003` | Container | `Attribution` | optional, last (§6.7) |
+
+`Core`:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Int64 | `Epoch` | 1…2³²−1 |
+| `0x0002` | Timestamp | `Created` | required |
+| `0x0003` | Bytes | `EpochVerifyKey` | 32 bytes, Ed25519 public key of `EpochKey(Epoch)` |
+| `0x0004` | Container | `Slot` | repeatable, 1…32 |
+| `0x0005` | Bool | `ReId` | optional, default false. True when this epoch re-IDs the vault (§9.4a). It is covered by the core digest, so every device knows before unlock that records were renamed. |
+| `0x0006` | Bytes | `IdKeyCommit` | 32 bytes, present if and only if `ReId` = true: SHA-256(`"KLIDC4"` ‖ `IdKey(Epoch)`) |
+
+**Core digest:**
+
+```
+CoreDigest = SHA-256( "KLCORE4" ‖ u8(format_major) ‖ vault_id ‖ <the complete encoded Core element, including its 7-byte TLV header> )
+```
+
+The core digest does not cover `keyblock_length`, `Lineage` or `Attribution`, which avoids a circular dependency.
+
+Common `Slot` elements:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Uuid | `SlotId` | random v4, unique in the core |
+| `0x0002` | Int64 | `SlotType` | `1` passphrase, `2` X.509, `3` device key, `4` OpenPGP key. `5` is reserved for a hybrid ML-KEM slot in a later minor version (§15, R13). |
+| `0x0003` | Bytes | `WrapNonce` | 12 bytes |
+| `0x0004` | Bytes | `WrappedVdk` | 48 bytes = AES-256-GCM(KEK, WrapNonce, VDK, AAD = SlotContext), 16-byte tag |
+
+### 6.2 Slot types
+
+| SlotType | Type-specific elements | Slot secret S |
+|---|---|---|
+| **1 Passphrase** | `0x0010 KdfId` Int64 = 2 (Argon2id v1.3; 1 is reserved for PBKDF2-HMAC-SHA256, not implemented); `0x0011 KdfSalt` Bytes 16–32; `0x0012 MemoryKiB` Int64; `0x0013 Iterations` Int64; `0x0014 Parallelism` Int64; `0x0015 Hint` String, optional (§6.3) | `S = Argon2id(P, KdfSalt, t, m, p, taglen = 32)`, where `P` = strict UTF-8 of the NFC-normalized passphrase (§11.4). No secret and no associated data. |
+| **2 X.509** | `0x0020 CertSha256` Bytes 32 (SHA-256 of the certificate DER); `0x0021 WrapAlg` Int64; plus `0x0022 EncryptedSecret` (only when WrapAlg = 1) *or* `0x0023 EphemeralPublicKey` (only when WrapAlg = 2) | as below |
+| **3 Device key** | `0x0030 SpkiSha256` Bytes 32 (SHA-256 of the DER `SubjectPublicKeyInfo`); `0x0021 WrapAlg`; `0x0022` *or* `0x0023`, as for type 2 | as below |
+| **4 OpenPGP key** | `0x0040 PgpFingerprint` Bytes 20 (v4 primary-key fingerprint); `0x0041 PgpMessage` Bytes | the 32-byte Literal Data content (§6.4) |
+
+**WrapAlg** (types 2 and 3). The element that does not match the WrapAlg MUST be absent.
+
+| Value | Algorithm | Rules |
+|---|---|---|
+| 1 | RSA-OAEP-SHA256, MGF1-SHA256, empty label | The writer picks a random 32-byte S. `EncryptedSecret` MUST be exactly the modulus length. The decrypted S MUST be exactly 32 bytes. New recipients MUST have a modulus ≥ 3,072 bits; readers accept ≥ 2,048 bits. |
+| 2 | ECDH-ES on P-256, P-384 or P-521 | `S = SHA-256("KeyLord v4 ecdh" ‖ lp(Z) ‖ lp(EphemeralPublicKey) ‖ lp(RecipientSpki))`. See the rules below. |
+
+ECDH rules (WrapAlg 2):
+- `Z` = the raw shared secret, which is the x-coordinate in field-size bytes. In .NET, `DeriveKeyFromHash` with prepend `"KeyLord v4 ecdh" ‖ u32(len Z)` computes this form and works with non-exportable keys (Appendix A).
+- `RecipientSpki` = **the exact DER bytes of the `subjectPublicKeyInfo` element as they appear in the certificate** (type 2), or the stored SPKI (type 3). Never a re-encoding.
+- **Point validation.** Before handing `EphemeralPublicKey` to any backend (BCL, CNG, Keychain, PKCS#11), KeyLord code MUST check all of these, and treat a failure as an unusable slot:
+  - the algorithm is `id-ecPublicKey`;
+  - the parameters are a **named curve** (no explicit parameters) equal to the recipient's curve;
+  - the point is uncompressed, with coordinates within the field;
+  - the point is on the curve and not at infinity;
+  - the DER is canonical.
+
+### 6.2a SlotContext
+
+```
+SlotContext = SHA-256( "KLS4" ‖ u8(format_major) ‖ vault_id ‖ u32(Epoch) ‖ EpochVerifyKey
+                       ‖ SlotId ‖ u64(SlotType) ‖ PublicSlotData )
+```
+
+`Epoch` and `EpochVerifyKey` are the values in the core that contains the slot. `PublicSlotData` depends on the slot type:
+
+| SlotType | PublicSlotData |
+|---|---|
+| 1 | `u64(KdfId) ‖ lp(KdfSalt) ‖ u64(m) ‖ u64(t) ‖ u64(p) ‖ lp(UTF-8(Hint))`. Without a hint, `lp` of the empty string = `u32(0)`. |
+| 2 | `lp(CertSha256) ‖ u64(WrapAlg) ‖ lp(EncryptedSecret or EphemeralPublicKey)` |
+| 3 | `lp(SpkiSha256) ‖ u64(WrapAlg) ‖ lp(EncryptedSecret or EphemeralPublicKey)` |
+| 4 | `lp(PgpFingerprint) ‖ lp(PgpMessage)` |
+
+`SlotContext` is used three times: in the KEK derivation (§5), as the AAD of `WrappedVdk` (§6.1), and as a hash pinned in the trust store (§9.3).
+
+**Why `EpochVerifyKey` is included.** A slot unwraps only inside the exact core it was built for. Copying an epoch-N slot into a forked core N+1′ changes `Epoch` and `EpochVerifyKey`, so the KEK is different and the slot fails to unwrap, even if the forger reused VDK_N.
+
+### 6.3 Passphrase hints
+
+The user decided to keep optional hints in the file (O4). Because the hint lives in the core, it is covered by the core digest. For a vault the device has pinned (§9.3), the lineage therefore authenticates the hint before unlock. For an unknown vault the hint is unauthenticated.
+
+Rules:
+- **Length:** ≤ 128 Unicode scalar values, on a single line.
+- **What the writer rejects:**
+  - control (Cc), format (Cf) and bidi characters;
+  - any hint that, after NFKC and invariant case-folding of both strings, shares a substring of 4 or more characters with the passphrase, or is within an edit distance of 2 of it, or of it reversed.
+- **What the writer warns before saving:** the hint is readable by anyone with the file, including every co-recipient and the storage provider.
+- **How readers show it:**
+  - always as plain text, after stripping Cc, Cf and bidi characters;
+  - with a "not verified" marker when the vault is not pinned on this device;
+  - never as instructions or UI chrome.
+- **Changing it.** Adding, changing or removing a hint is a ChangeProtection (§9.4), because old copies keep the old hint.
+
+### 6.4 OpenPGP slot message
+
+`PgpMessage` MUST have exactly this grammar, and anything else makes the slot unusable:
+- one or more PKESK v3 packets (tag 1), each to an encryption-capable subkey (or the primary key) of the key `PgpFingerprint`;
+- then one SEIPD v1 packet (tag 18) holding exactly one Literal Data packet (tag 11): format `b`, empty filename, date 0, exactly 32 bytes of content;
+- then the MDC.
+
+Readers MUST:
+- reject compressed (tag 8), SED (tag 9), SKESK, marker and any other packets **before** opening any data stream;
+- after PKESK decryption, require the session-key algorithm to be 9 (AES-256), checked with `GetSymmetricAlgorithm` **before** calling `GetDataStream` (Appendix A);
+- require `IsIntegrityProtected()`, read the stream to the end, then require `Verify()`;
+- map every failure in this section to "slot unusable", which surfaces as `WrongCredentials` (§11.2).
+
+**Verified signature.** In this spec, an OpenPGP signature is **verified** only if all of these hold:
+- it is a valid signature by the primary key, or, for the embedded primary-key binding signature (type 0x19) that a signing subkey makes over its own binding, a valid signature by that subkey. Minimization keeps that embedded signature with the binding it belongs to;
+- its hash is SHA-256, SHA-384 or SHA-512;
+- it is version 4. v3 signatures carry no subpackets and are not verified, so a recipient whose only self-signatures or bindings are v3 becomes ineligible and is listed for refresh;
+- its creation time is read from the **hashed** subpacket area. The unhashed area is never used for anything in this spec;
+- its creation time is no more than **24 hours in the future**. A signature dated later is treated as unverified until that time arrives.
+
+This one definition applies to eligibility, minimization, Kind 8 unions, monotonicity checks and `pgp_material`.
+
+**Subkey eligibility.** A subkey (or the primary key) is eligible to receive a PKESK only if all of these hold:
+1. **Binding.** For a subkey, its **newest** verified subkey-binding signature (type 0x18) from the primary key, by creation time and then by bytes, verified with `PgpSignature.VerifyCertification(masterKey, subkey)`. Older bindings are ignored, even if they verify. For the primary key, its newest verified direct-key or primary user-ID self-signature.
+   "Verified" is as defined above; in particular, SHA-1, MD5 and RIPEMD-160 signatures are ignored.
+2. **Key flags.** The key flags in **that verified signature** include encrypt-communications or encrypt-storage.
+3. **Expiry.** The **key's** creation time + the key-expiration time in that signature is later than now, or the signature has no key-expiration time (RFC 4880 §5.2.3.6). It is never counted from the signature's creation time.
+4. **Revocation.** There is no key-revocation (0x20) or subkey-revocation (0x28) signature from the primary key that **verifies**.
+5. **Algorithm and size.** As listed below.
+
+`GetValidSeconds` (both overloads) and `HasRevocation()` MUST NOT be used as eligibility tests. In 2.7.0 the first returns 0 both for "never expires" and for "no binding verifies", and the second does not verify anything (Appendix A).
+
+The same eligibility rules apply when readers verify the epoch recipients (§8.6).
+
+Writers MUST:
+- encrypt only to eligible keys, with one PKESK per eligible encryption key;
+- use RSA ≥ 3,072 bits, ECDH on P-256/384/521, or ECDH on Curve25519;
+- not use ElGamal.
+
+Readers accept existing ElGamal and RSA-2048 slots. OpenPGP slots are legacy-grade (PKCS#1 v1.5); prefer X.509 or device slots (§15, R12).
+
+### 6.5 Lineage (key-block chain)
+
+`Lineage` holds `0x0001 Link` (Container), repeatable, one per epoch, in ascending order, from epoch 1 to `Core.Epoch` inclusive with no gaps. At most 4,096 links.
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Int64 | `Epoch` | |
+| `0x0002` | Bytes | `CoreDigest` | 32 bytes, the core digest of that epoch's core |
+| `0x0003` | Bytes | `EpochVerifyKey` | 32 bytes |
+| `0x0004` | Bytes | `PrevCoreDigest` | 32 bytes; all zero for epoch 1 |
+| `0x0005` | Bytes | `LinkSignature` | 64 bytes, Ed25519 |
+| `0x0006` | Bool | `ReId` | equals that epoch's core `ReId` (default false). Signed, so every device knows from the lineage alone which epochs re-IDed the vault. |
+| `0x0007` | Bytes | `IdKeyCommit` | equals that epoch's core `IdKeyCommit`; present if and only if `ReId` = true |
+
+```
+LinkMessage(link) = "KLLINK4" ‖ u8(format_major) ‖ vault_id ‖ u32(Epoch) ‖ CoreDigest ‖ EpochVerifyKey ‖ PrevCoreDigest ‖ u8(ReId) ‖ (IdKeyCommit if ReId)
+```
+
+`LinkSignature` is made with `EpochKey(Epoch − 1)`, the **previous** epoch's key. For epoch 1, it is made with `EpochKey(1)` itself (self-signed genesis).
+
+**Link equality** compares the fields `Epoch`, `CoreDigest`, `EpochVerifyKey` and `PrevCoreDigest`. The signature bytes are not compared, because a signer can produce several valid signatures for the same link.
+
+A lineage is **valid** if all of these hold:
+1. The epochs run 1…N consecutively, and N = `Core.Epoch`.
+2. Every link's `PrevCoreDigest` equals the previous link's `CoreDigest`, and epoch 1's is all zero.
+3. Every `LinkSignature` verifies under the previous link's `EpochVerifyKey`, or under its own for epoch 1.
+4. The last link's `CoreDigest` and `EpochVerifyKey` equal the computed core digest and `Core.EpochVerifyKey`.
+5. The last link's `ReId` and `IdKeyCommit` equal the core's. **Every re-ID decision is made from the signed links**. After unlock, a device that holds the VDK of a re-ID epoch MUST check that `IdKeyCommit` = SHA-256(`"KLIDC4"` ‖ `IdKey(Epoch)`), deriving `IdKey` from that VDK; a mismatch is `Tampered`.
+
+Checking validity needs no secret, so it is done **before** any private-key operation (§9.1).
+
+After unwrapping the VDK, the reader MUST derive `EpochKey(Core.Epoch)` and check that its public key equals `Core.EpochVerifyKey`. Otherwise the result is `Tampered`. This ties the slots to the chain.
+
+**Why it works.** Only someone who holds the VDK of epoch N can sign the link for epoch N+1. An outsider who has only public keys cannot extend a pinned chain. A removed member who still has an old VDK can only fork from an epoch before their removal, and every pinned device recognises that as a fork.
+
+**Cost.** About 200 bytes per epoch; 4,096 epochs fit in the 2 MiB key-block limit.
+
+**At the cap.** A vault whose epoch has reached 4,096 cannot take another ChangeProtection; it must be re-founded (§9.8). Writers warn from epoch 3,900. An Extended change that skips several epochs is a blocking trust event (§9.3), so a member cannot quietly use up the remaining epochs to become unremovable.
+
+### 6.6 Vault fingerprint
+
+```
+FP = Argon2id( P = "KLFP4" ‖ vault_id ‖ EpochVerifyKey of epoch 1,
+               salt = "KeyLord-v4-fp-01" (16 ASCII bytes), m = 65,536 KiB, t = 3, p = 1, taglen = 30 )
+```
+
+**Display.** Six 5-byte groups. Each group is read as a big-endian integer mod 100,000 and shown as 5 digits, giving 30 digits in total (the scheme Signal uses for safety numbers). It is also shown as a QR code of the 30 raw bytes.
+
+**Comparison.**
+- Users compare the **whole** number, or scan the QR code with another device.
+- During device pairing, the new device asks the user to type 10 digits that the old device displays at random positions.
+
+The stretching and the whole-number comparison together make grinding for a partial match impractical. The fingerprint is computed once and stored in the trust store, it never changes for the vault's lifetime, and pairing transfers it.
+
+### 6.7 Attribution signature (optional, informational only)
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Uuid | `SignerSlotId` | a type 2 or type 4 slot in **this** core |
+| `0x0002` | Int64 | `SigAlg` | `1` RSA-PSS-SHA256 (salt 32), for RSA keys only; `2` ECDSA-P256-SHA256 or `3` ECDSA-P384-SHA384, for keys on that curve only; `4` OpenPGP v4 detached binary signature, type 0x00, hash SHA-256 or SHA-512, made by a signing-capable key or subkey with a verified binding |
+| `0x0003` | Bytes | `Value` | IEEE P1363 (r‖s) format for 2 and 3; the signature packet for 4 |
+
+The signed message is `"KLATTR4" ‖ u8(format_major) ‖ vault_id ‖ CoreDigest`.
+
+The verification key MUST be the key whose hash is the signer slot's `CertSha256` / `PgpFingerprint`, taken from the epoch's verified recipients object (§8.6). The signer's identity is SHA-256 of its SPKI, or the OpenPGP primary fingerprint.
+
+**The attribution grants no trust.** Acceptance of key blocks depends only on the lineage (§9.3). The UI shows the attribution as "protection set by ‹identity›", never as proof of who wrote the content.
+
+## 7. Sealed objects
+
+### 7.1 Form (in the file and as a sync unit)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 16 | `object_id`. All-zero = manifest. Otherwise a random UUID v4, or a derived ID (§8.4, §8.5, §10.3). It MUST have the RFC 9562 version-4 and variant bits set. |
+| 16 | 16 | `change_id` (random) |
+| 32 | 16 | `keyblock_id` (KeyBlockId of the epoch it was sealed under) |
+| 48 | 4 | `epoch` |
+| 52 | 4 | `sealed_length` = 12 + ciphertext length + 16 |
+| 56 | 12 | `nonce` (random) |
+| 68 | n | `ciphertext` |
+| 68+n | 16 | `tag` |
+
+```
+AAD       = "KLO4" ‖ u8(format_major) ‖ vault_id ‖ object_id ‖ change_id ‖ keyblock_id ‖ u32(epoch)
+ct ‖ tag  = AES-256-GCM( OK(epoch, object_id, change_id), nonce, plaintext, AAD )   ; new AesGcm(key, 16)
+```
+
+Readers MUST:
+- check `sealed_length` against the bytes remaining in the file or sync message, and against the §11.1 limits, **before** allocating;
+- verify the tag before parsing.
+
+In a file, every object's `keyblock_id` and `epoch` MUST equal the current key block's. Sync handles other values as described in §10.5.
+
+### 7.2 Object plaintext (non-manifest)
+
+A TLV root sequence, in this order: `ObjectInfo`, `Body`, `Padding`.
+
+`0x0001 ObjectInfo`:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Int64 | `Kind` | `1` folder, `2` record, `3` attachment, `4` tombstone, `5` deleted-set shard, `6` device state, `7` attachment chunk, `8` epoch recipients, `9` re-ID key history; `10` is reserved (it was the successor announcement, dropped for 4.0). **Fixed for each `object_id`** (see below). |
+| `0x0002` | Int64 | `Lamport` | 1 … 2⁶²; see §10.2 |
+| `0x0003` | Uuid | `DeviceId` | the writing device; unverified (§15, R1) |
+| `0x0004` | Timestamp | `ChangedAt` | informational |
+| `0x0005` | Container | `Ancestors` | 0…32 repeated `0x0001 Ancestor` ChangeRef, newest first (semantic order) |
+| `0x0006` | ObjectRef | `Parent` | optional. The generic owner link: a folder or record → its parent folder; an attachment → its record; a chunk → its attachment. Tombstones keep the last value. Cascades follow it even for unknown Kinds. |
+| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies and unions |
+| `0x8008` | ObjectRef | `ConflictOf` | on conflict copies only: the winner's ID (§10.3). It lives in `ObjectInfo` so that unknown Kinds can carry it too. |
+
+**Kind is fixed per object.**
+- An `object_id` keeps the Kind of its first version. The one exception is a tombstone (Kind 4) that replaces a Kind 1, 2, 3, 7 or unknown object.
+- A version with any other Kind change raises an integrity alert and is quarantined (§11.2).
+- Derived IDs (Kinds 5, 6, 8 and 9) accept only their own Kind, and **can never be tombstoned or copied**.
+
+## 8. Content model
+
+### 8.1 Folder (Kind 1) and Record (Kind 2)
+
+Common Body elements:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0003` | String | `Title` | required |
+| `0x0004` | Timestamp | `Created` | required |
+| `0x0005` | Timestamp | `Modified` | required |
+| `0x0006` | String | `Label` | optional |
+
+Folders have no other elements. The expanded or collapsed state is UI state kept in local settings, not in the vault.
+
+Record Body:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0020` | String | `CardType` | required; the ID of a catalog card |
+| `0x8021` | Int64 | `CatalogVersion` | informational |
+| `0x0022` | Container | `Field` | repeatable (see below) |
+| `0x0023` | Container | `CustomField` | repeatable, user-defined field (see below) |
+| `0x0025` | String | `Notes` | optional, verbatim |
+| `0x0026` | Container | `Expiry` | `0x0001 ExpiresAt` Timestamp (required), `0x0002 WarnDays` Int64 (0–3,650). Whether the user was already warned or notified is local state. |
+| `0x0028` | Container | `History` | repeatable `0x0001 HistoryItem`, oldest first: `0x0001 ChangedAt` Timestamp (optional), plus 1–32 `0x0002 Field` holding the values **before** the change |
+
+**`Field`:** `0x0001 FieldId` String (`^[a-z][a-z0-9_]{0,63}$`), plus exactly one of `0x0010 Text` String, `0x0011 Integer` Int64, `0x0012 Flag` Bool, `0x0013 Date` Timestamp or `0x0014 Binary` Bytes (≤ 64 KiB).
+
+**`CustomField`** (C1). The format is defined now so that 4.0 apps can display and delete such fields. Creating them comes in a later version.
+
+| Tag | Name | Rule |
+|---|---|---|
+| `0x0001 Caption` | String | ≤ 128 scalar values |
+| `0x0002 Secret` | Bool | required |
+| `0x0010`–`0x0014` | value | exactly one, as in `Field` |
+
+4.0 apps display custom fields read-only, **masked whenever `Secret` is true or the value is Binary**, exclude secret ones from search, and let the user delete them.
+
+**Field rules.**
+- **Values are not validated on load.** Catalog restrictions apply only when the user edits a field.
+- **Repeats.** A repeatable field is stored as several `Field` elements, in display order. A field the catalog doesn't mark repeatable may still appear more than once: all values are kept and shown, and only the first is editable.
+- **Empty values** are omitted.
+- **Unknown cards, unknown fields, and storage-kind mismatches:** **every value is masked, whatever its storage kind**, read-only, excluded from search, logs and crash reports, preserved, and deletable.
+- **Changing card type** carries values across when the field ID and storage kind both match. The rest become "Other fields".
+- **History.** Editing a field whose registry entry has `history: true` (card catalog §5.2) appends a `HistoryItem`.
+
+### 8.2 Attachment (Kind 3) and attachment chunk (Kind 7)
+
+Attachment Body:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0002` | String | `Name` | required; ≤ 255 scalar values; see §11.5 for sanitizing |
+| `0x0003` | Int64 | `Size` | 0 … 268,435,456 (256 MiB) |
+| `0x0004` | Bytes | `Sha256` | 32 bytes, over the complete content |
+| `0x0005` | Container | `Chunks` | repeatable `0x0001 Chunk` ObjectRef, in order; ⌈Size / 1,047,552⌉ entries |
+| `0x8006` | String | `MediaType` | informational, never used for launching |
+| `0x0007` | Timestamp | `Created` | required |
+
+Chunk Body: `0x0001 Index` Int64, `0x0002 Data` Bytes.
+
+**Chunk size.** Every chunk holds exactly **1,047,552 bytes** (1 MiB − 1 KiB), except the last, which holds 1–1,047,552 bytes. A full chunk plus its `ObjectInfo` and TLV overhead therefore fits the 1 MiB padding bucket instead of doubling to 2 MiB. Chunks have empty `Ancestors`; re-ID maps the (empty) list and never adds to it.
+
+**Reader checks.**
+- Each chunk's `Parent` must equal the attachment's `object_id`.
+- Its `Index` must equal its position in `Chunks`.
+- After reassembly, `Size` and `Sha256` must match.
+- Content goes to a temporary file and is moved into place only after the hash check. Unverified content is never handed to the user.
+
+**Immutability.** A chunk has exactly one version. A second version of a chunk `object_id` raises an integrity alert and is quarantined.
+
+**Changing an attachment.**
+- New content gets new chunk objects. The old chunks are **removed from the file and recorded directly in the deleted set**, without going through tombstones.
+- Removed chunks do not count toward the object cap.
+
+**Conflict copies.** A conflict copy of an attachment gets its own copy of every chunk:
+- `object_id` = `DerivedId(epoch, "KLCCH4" ‖ copy_id ‖ u32(index))`;
+- `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"chunk"` ‖ copy change_id ‖ u32(index));
+- `Parent` = the copy;
+- other `ObjectInfo` fields as on the copied chunk;
+- the `Body` verbatim.
+
+Chunking keeps memory use bounded with one-shot AES-GCM, and lets sync move attachments piece by piece.
+
+### 8.3 Tombstone (Kind 4)
+
+A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 DeletedAt` Timestamp, `0x0002 PreviousKind` Int64.
+
+Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
+
+**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
+
+### 8.4 Deleted-set shard (Kind 5)
+
+There are 256 possible shards. Shard `s` (0–255) holds the deleted objects whose `object_id`'s first byte is `s`. Its ID is keyed per epoch:
+
+```
+object_id = DerivedId(epoch, "KLDEL4" ‖ u8(s))
+```
+
+Body: repeatable `0x0001 Entry`, each with `0x0001 ObjectId` ObjectRef, `0x0002 FinalChangeId` ChangeRef, `0x0003 DeletedAt` Timestamp. Entries are sorted by ObjectId. After a re-ID, entries move to the shard of their new first byte.
+
+**Merging** is a union of the entries. A shard produces a new change only if the union actually adds entries. Entries are never removed; restoring re-creates the object instead (§8.3).
+
+**A live local object whose `object_id` appears in a merged shard** is not hidden silently. It gets the same prompt as "tombstone vs concurrent edit" (§10.3), because any member can add entries.
+
+### 8.5 Device state (Kind 6)
+
+Each device that writes keeps one state object, with the keyed derived ID `DerivedId(epoch, "KLDEV4" ‖ device_id)`. Only that device is supposed to write it. Body:
+
+| Tag | Type | Name |
+|---|---|---|
+| `0x0001` | Int64 | `Counter`: +1 on every save by this device. Accepted jumps are ≤ 2²⁰ per received version, with checked arithmetic. |
+| `0x0002` | Int64 | `Epoch`: the epoch at save time |
+| `0x0003` | Bytes | `HeadsDigest` = SHA-256 over the sorted pairs (`object_id` ‖ head `change_id`) of all objects except device states, as seen by this device at save time |
+| `0x0004` | Int64 | `ObjectCount` |
+| `0x0005` | Timestamp | `SavedAt` (unverified) |
+| `0x0006` | Container | `Merged`: repeatable `0x0001 Entry` (`0x0001 DeviceId` Uuid, `0x0002 Counter` Int64). For every other device, the highest `Counter` of that device's state that this device had merged when it saved. This is a version vector. |
+| `0x0008` | Container | `Introduced`: repeated `0x0001 Pair` (`0x0001 Object` ObjectRef, `0x0002 Change` ChangeRef), the changes this save introduced, at most 2,048 pairs |
+| `0x0009` | Bool | `IntroducedTruncated`: true if the save introduced more pairs than `Introduced` lists |
+| `0x800A` | String | `DeviceLabel` (unverified free text) |
+
+**After a re-ID,** `Introduced` is remapped like everything else. Each owner recomputes `HeadsDigest` at its next save, and `HeadsDigest`s from before the re-ID epoch are not compared.
+
+**Advancing `Merged`.** A device sets `Merged[Y] = k` only after it holds every pair in Y's state *k* `Introduced` list, or after a whole-file sync if `IntroducedTruncated` is set. Entries for devices whose states have been gone for 180 days are pruned.
+
+**What device states can and cannot detect.** They detect withheld updates, rollback, forks and freezing by the storage or sync provider, as described in §10.6. They do **not** protect against a current member, who can write any device's state (§15, R1). `SavedAt` and `DeviceLabel` are shown as unverified.
+
+### 8.6 Manifest (object_id = 0) and epoch recipients (Kind 8)
+
+Manifest:
+
+| Tag | Type | Name | Rule |
+|---|---|---|---|
+| `0x0001` | Container | `VaultInfo` | `0x0001 Revision` Int64 (informational; a merged save writes max + 1), `0x0002 SavedAt`, `0x0003 Writer` String, `0x0004 WriterDeviceId` Uuid, `0x8005 VaultName` String |
+| `0x0002` | Bytes | `KeyBlockDigest` | SHA-256(header ‖ key block) |
+| `0x0003` | Container | `Objects` | repeatable `0x0001 ObjectRef`: `ObjectId` Uuid, `ChangeId` Bytes 16, `SealedDigest` Bytes 32. Sorted by raw ObjectId bytes. No duplicates. ObjectId 0 is forbidden. |
+
+**`SealedDigest`** = SHA-256 of the complete sealed object, from offset 0 to the end of the tag (§7.1).
+
+**Epoch recipients (Kind 8).** A sealed object with ID `DerivedId(epoch, "KLRCP4")`. It is an ordinary sync unit, so devices that sync object by object also receive verified identities. Body:
+- `0x0001 CoreDigest` Bytes 32: MUST equal the current core digest. Otherwise the object is `Tampered`.
+- `0x0002 Recipient`: repeatable (see below).
+
+There is exactly one Kind 8 object per file, for the current epoch. A file without it is `Corrupt`.
+
+**Monotonic key material.** For each OpenPGP recipient, the device's trust store keeps the **full verified, minimized key** with its newest binding and every verified revocation it has seen (`pgp_material`). A Kind 8 version that drops a verified revocation, or replaces a newer verified binding with an older one, raises an integrity alert. The device then **repairs** it by merging in its known-good material, and carries on. A monotonicity violation **never blocks ChangeProtection**. Users can refresh a recipient's key from their own keyring, which can only add material.
+
+**Canonical minimized key.** A `PgpPublicKey` is serialized in a fixed order:
+1. the primary key;
+2. its revocations and direct-key signatures;
+3. user IDs, each followed by its certifications;
+4. subkeys, each followed by its binding and revocation signatures.
+
+User IDs and subkeys are sorted by their bytes. Within each group, signatures are sorted by creation time, then by bytes. A signature without a creation-time subpacket is unverifiable and is dropped. Duplicate packets are dropped. Two devices that merge the same verified material therefore produce the same bytes.
+
+**Minimization.**
+- Kept per user ID: the newest verified self-certification.
+- Kept per subkey: the newest verified binding.
+- Kept always: every verified revocation.
+- Always dropped: superseded self-signatures, and **all third-party certifications**, because nothing in the vault can verify them.
+
+Minimizing happens before every write, and before the union in a Kind 8 merge. If the result still exceeds 256 KiB, the writer keeps the previous material and raises an alert; it never writes an oversized `PgpPublicKey`.
+
+**Re-ID key history (Kind 9).** ID `DerivedId(epoch, "KLRIH4")`. Body: repeatable `0x0001 Entry` (`0x0001 Epoch` Int64, `0x0002 IdKey` Bytes 32), one for every epoch whose core had `ReId` = true, in ascending order. It is present in every file whose lineage contains a re-ID epoch, and is resealed at every epoch. Its entries MUST be exactly the epochs whose lineage links have `ReId` = true, and each `IdKey` MUST match its link's `IdKeyCommit`; any mismatch is `Tampered`. It lets a device that missed epochs compose the mappings (§9.4a). Revealing an old `IdKey` reveals nothing about any VDK.
+
+**Recipient:** `0x0001 SlotId`, `0x0002 Label` String (optional, untrusted), plus exactly one of:
+- `0x0003 Certificate` (DER), for type 2;
+- `0x0004 PublicKey` (DER SPKI), for type 3, with `0x8006 DeviceCreated` Timestamp;
+- `0x0005 PgpPublicKey`, for type 4: a **minimized** transferable public key (the primary key, the subkeys in use, their self-signatures and binding signatures; ≤ 256 KiB; no secret-key packets).
+
+**Recipient binding.** Readers MUST verify all of these before using or showing any recipient:
+- there is exactly one Recipient for each non-passphrase slot and one entry for each passphrase slot (SlotId only, plus the optional label), with no extras;
+- `SlotId` and type match;
+- SHA-256(Certificate) = `CertSha256`;
+- SHA-256(PublicKey) = `SpkiSha256`;
+- the OpenPGP primary fingerprint = `PgpFingerprint`, and every self-signature and binding signature that will be used verifies.
+
+Any mismatch makes the file `Tampered`.
+
+**Identities are shown from verified material**, never from the label alone:
+- X.509: the subject plus the SHA-256 of the SPKI;
+- OpenPGP: the primary user ID plus the fingerprint;
+- device: the device label plus the SPKI hash and its creation date.
+
+### 8.7 File consistency
+
+1. The first object is the manifest, and its `KeyBlockDigest` matches. If not: `Tampered`.
+2. The objects that follow are exactly those in `Objects`, in that order, with matching `change_id` and digest, and no extras or omissions. If not: `Tampered`.
+3. Every object's `keyblock_id` and `epoch` equal the key block's. If not: `Tampered`.
+4. Rule 2 is checked first. If an object's digest matches but its AEAD tag fails (only a buggy writer can produce that), **only that object** is quarantined. Objects that authenticate but fail later checks are also quarantined (§11.2).
+4a. There is exactly one epoch-recipients object (Kind 8), and its `CoreDigest` matches. If any lineage link has `ReId` = true, there is exactly one re-ID key history (Kind 9), and its entries match those links (§8.6).
+5. Tree rules:
+   - `Parent` must refer to a live object of a suitable Kind. Otherwise the object is an orphan: folders and records are shown at the root without being changed, and attachments and chunks are hidden but kept.
+   - Cycles and folder depth above 64 are repaired as described in §10.4.
+
+Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
+
+## 9. Procedures
+
+### 9.1 Open
+
+1. Validate the header (§3.1).
+2. Parse the key block within the limits of §11.1. Validate the lineage (§6.5). A malformed key block is `Corrupt`; an invalid lineage is `Tampered`. **No private-key operation happens before this step.**
+3. **Pre-unlock trust check** (§9.3). It gives one of:
+   - **Known** (same head);
+   - **Extended** (the file's lineage continues the pinned head);
+   - **Unknown vault** (TOFU);
+   - **Fork or rollback**.
+4. **Unlock.**
+   - **Automatic unlock** (a device key, a cached smart-card or PKCS#11 session, or a cached OpenPGP key) is allowed **only** in these cases:
+     - **Known**: any slot.
+     - **Extended with no blocking condition** (§9.3): only X.509 or device slots using RSA-OAEP or validated ECDH. OpenPGP slots (PKCS#1 v1.5 or ElGamal) and PKCS#11 sessions need a user action unless the head is Known.
+   - For Unknown vault, blocking Extended and Fork, unlocking happens only when the user starts it explicitly. Fork allows only "open as read-only archive".
+   - **Passphrase.** The user picks the passphrase slot (shown with its hint, if any); the last-used slot is preselected. Only the chosen slot runs Argon2. A slot whose parameters are outside the reader bounds (m 19,456–2,097,152 KiB, t 2–10, p 1–4) is **unusable**, but the file is not rejected. Before running parameters that exceed the available memory, the app asks.
+   - **Certificate, key or device.** Slots are matched by `CertSha256`, `SpkiSha256` or `PgpFingerprint`.
+   - **Failures.** Every failure before a VDK is obtained, of any kind, is reported as `WrongCredentials` with uniform handling. Repeated failures on a key block that is not Known are rate-limited.
+5. Derive `EpochKey(Core.Epoch)` and check its public key against `Core.EpochVerifyKey`. A mismatch is `Tampered`.
+6. Unseal the manifest and the epoch-recipients object. Check §8.7 rules 1–4a. Verify recipient binding (§8.6).
+7. Finish the trust decision (§9.3). Update the trust store.
+8. Unseal objects, eagerly or lazily. Quarantine objects that fail (§11.2). Apply the tree rules.
+9. Wipe the passphrase, S and the KEK (§11.4). Keep the VDK and the current epoch key only while the vault is open.
+
+### 9.2 Save (protection unchanged)
+
+1. For each object whose content changed:
+   - generate a new `change_id`;
+   - push the old one onto `Ancestors` (keep 32);
+   - set `Lamport` (§10.2), `DeviceId` and `ChangedAt`;
+   - derive a new OK;
+   - reseal with a fresh nonce.
+2. Update this device's state object (§8.5).
+3. Copy unchanged objects verbatim.
+4. Rebuild and reseal the manifest.
+5. Copy the header and key block unchanged.
+6. Write atomically (§9.6). Update the trust store, including the seen change IDs.
+
+### 9.3 Trust store and trust policy
+
+**Storage.**
+- The trust store lives in the per-user app-data directory of the host. It is **never** placed next to the vault, including in portable mode, where it stays on the host.
+- Its contents are integrity-protected with HMAC-SHA256, under a key held in the OS keystore (DPAPI, Keychain or libsecret).
+- If the HMAC fails, the store is treated as absent and the user is warned.
+- **Lost HMAC key** (the keystore exists, but the key is gone, for example after an OS reinstall). The app can't tell a lost key from a deleted one, so recovery re-adopts only each vault's `fingerprint` and genesis link, after the user re-confirms the fingerprint against another device. `revoked` and `pgp_material` are marked unverified, and `pgp_material` signatures are verified again on load.
+
+**Rebuilding the head.**
+- The **preferred** recovery is **pairing** with another device, which transfers `head`, `revoked` and `seen`.
+- Without pairing, the first open after recovery is treated like TOFU at the head. The app:
+  - recommends pairing outright, and explains why;
+  - shows the epoch, the identities, the most recent removal recorded in the lineage, the head's `Created` date and the date of the last re-ID, and asks the user to confirm;
+  - checks this device's own device-state `Counter` for staleness;
+  - pins only the highest epoch seen across all sync sources for this vault.
+- **No keystore available** (for example, Linux without a Secret Service): the trust store is kept **without** the HMAC, and `pgp_material` signatures are verified again whenever it is loaded. It is kept in the same per-user directory with owner-only permissions. The app warns once that local malware could alter it. **Pinning and every rule in this section still apply**. The app MUST NOT write the HMAC key to a file.
+- **Freshness.** HMAC protects integrity but not freshness, so a trust store restored from backup could pin an old head. When a vault contains this device's own device-state object (§8.5) with a `Counter` higher than the trust store records, the store is stale: the app warns and requires confirmation before accepting anything other than Known. The app MAY also keep a monotonic counter in the OS keystore.
+
+**Normative contents, per `vault_id`:**
+
+| Item | Purpose |
+|---|---|
+| `fingerprint` | The vault fingerprint (§6.6), and the genesis link it was computed from |
+| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned |
+| `last_current` | When this device last confirmed that its head was current: a Known open, or a sync that found no newer key block |
+| `epoch_log` | When each accepted epoch was accepted, for the rate rule |
+| `pgp_material` | Per OpenPGP identity: the newest verified binding and the verified revocations seen |
+| `retired` | Set when the user re-founded the vault, with the successor `vault_id` (§9.8) |
+| `reid_undo` | A **stack** of inverse mappings, one per re-ID epoch since the last *settled* epoch, at most **16 entries** (the oldest are dropped). An epoch is settled once 30 days pass without a fork **not seen before**; re-presenting a known fork doesn't reset the clock. Each entry holds only the IDs actually present locally. The **whole stack** is encrypted with AES-256-GCM under HKDF-SHA256(IKM = VDK of the current head, salt = `vault_id`, info = `"KeyLord v4 reid undo"`), with a fresh random 96-bit nonce for every encryption and AAD = `vault_id` ‖ `keyblock_id` of the head. It is **re-encrypted whenever a new head is adopted**, so every entry stays readable. |
+| `slots` | For each slot of the head: `SlotId`, type, SHA-256(SlotContext), the verified identity (§8.6), the label, and the device-key creation date |
+| `revoked` | Identities removed at some epoch, with that epoch |
+| `seen` | For each `object_id`: every `change_id` this device has seen, each with the `keyblock_id` under which it was first seen. MAY evict the oldest beyond 1,000 per object and beyond 4,000,000 in total. Eviction is safe: an evicted replay becomes at worst a deterministic copy flagged "probably an old version" (§10.3). Pairing transfers `seen` in a compact form: per object, the sorted 8-byte prefixes of its change IDs. |
+| `device_states` | The highest `Counter` seen from each device |
+| `device_id` | This device's ID for this vault |
+| `last_slot` | Every passphrase slot this device has unlocked with, and which was used last |
+| `max_revision` | Informational |
+
+**Pre-unlock decision** (§9.1 step 3), comparing the file's lineage with the pinned `head`:
+
+| Case | Condition | Action |
+|---|---|---|
+| **Known** | The last link equals `head`, and the file's genesis link equals the pinned one | Normal open |
+| **Extended** | The lineage contains a link equal to `head` at `head.Epoch`, the genesis link equals the pinned one, and the lineage is valid | See "Extended handling" below. |
+| **Unknown vault** | No entry for this `vault_id` | TOFU. After a user-initiated unlock, show the vault fingerprint, prompting the user to compare it on another device, and the verified identities. Passphrase slots are described as "anyone who knows this passphrase". Pin on confirmation. |
+| **Fork or rollback** | `Core.Epoch` < `head.Epoch`, or the link at `head.Epoch` differs from `head` | `PolicyRefused`. Offer only a user-initiated "open as read-only archive". **Never** save, merge, or reseal anything into it, and never accept objects from it into the pinned vault automatically. Alert that the vault has a fork, which can be caused by a concurrent protection change or by a removed member (§10.5). |
+
+**Extended handling.** Anyone who ever held the pinned head's VDK can produce an Extended key block: current members, members removed in epochs this device missed, and anyone who cracked an old slot. An Extended change is therefore **blocking** (it needs explicit user confirmation before automatic unlock, saving or merging) if any of these hold:
+- it **adds an identity**: an X.509, device or OpenPGP identity not in the pinned `slots`, or a passphrase slot with a `SlotId` not in the pinned `slots`. A known `SlotId` whose salt, parameters or hint changed counts as **changed**, not added: it is listed in the notice, and blocks only under the `last_slot` rule below;
+- it **re-adds an identity** listed in `revoked`;
+- it spans **more than 3 epochs** at once, or would bring the epochs accepted in the last 30 days (`epoch_log`) above 10;
+- `last_current` is **more than 30 days ago**;
+- it **changes a passphrase slot this device has unlocked with** (any slot in `last_slot`): a different salt, parameters or hint under the same `SlotId`. On devices shared by several people, this protects each person's slot;
+- the trust store is stale (above).
+
+**SlotId persistence.** Passphrase slots keep their `SlotId` across epochs when the same passphrase is kept (§9.4). A new `SlotId` is therefore a genuinely added slot.
+
+**What the confirmation shows.**
+- The identities added and removed, from verified material (§8.6).
+- The number of epochs spanned.
+- The attribution, if any (§6.7).
+- Advice: "If you did not expect this change, choose Cancel and check with the vault's owner."
+
+If the user cancels, the vault opens as a read-only archive.
+
+**Non-blocking Extended changes** (removals only, or the same `SlotId`s and identities, where passphrase slots other than this device's own have changed) are accepted, followed by a notice. The notice lists **every changed passphrase slot** by label. Removed identities go into `revoked`. The new head is pinned.
+
+**Fork choice.** When both branches are present, the UI shows the identity differences between them, with passphrase-slot identity taken as the **full** (`SlotId`, `KdfSalt`, parameters, hint) for this comparison. The default is the branch whose identity set is a **strict subset** of the other's, which is the more restrictive branch, typically the one that carried out a removal. If neither set is a subset of the other, there is no default.
+
+**Removing a person.** The UI reminds the user to also revoke that person's access to the sync location (folder share, WebDAV account), because the format cannot stop forks they deliver.
+
+**Device pairing**, when added, MUST transfer the trust-store entry (fingerprint, genesis link, head, `revoked` and `seen`) to the new device.
+
+### 9.4 ChangeProtection
+
+Any change to the slot set is a ChangeProtection: adding or removing a recipient, changing a passphrase, changing Argon2 parameters, or adding, changing or removing a hint. Each one creates a new epoch:
+
+1. **Check what can be rebuilt.**
+   - Refuse while the core contains slot types this app does not understand, unless the user explicitly removes those slots.
+   - Every passphrase slot that is to remain must have its passphrase entered now. A passphrase slot whose passphrase is not entered is **removed**, and the UI says so. S, KEKs and passphrases MUST NOT be persisted to make this easier.
+   - **Each re-entered passphrase is verified** by unwrapping its current slot, which costs one Argon2 run per kept slot. A typo is reported instead of silently changing the passphrase. A kept slot keeps its `SlotId`, and keeps its salt unless the passphrase or the parameters change.
+   - The operator does not need to know other people's passphrases. A slot whose owner is absent is removed, and the owner is re-added later by any member, with the owner typing the new passphrase themselves.
+   - Other recipients come from the verified epoch-recipients object (Kind 8). If any is missing, ChangeProtection is blocked. A recipient whose keys are all ineligible (expired or revoked) is listed for removal or refresh, and does not block.
+   - New X.509 recipients are checked when added: validity period, `keyEncipherment` or `keyAgreement` key usage, RSA ≥ 3,072 bits, and a warning near expiry. New OpenPGP recipients follow §6.4.
+2. **Build the new epoch.**
+   - Refuse if `epoch` is already 4,096; the vault must be re-founded (§9.8).
+   - Generate a **fresh** VDK (never a reused one); `epoch + 1`.
+   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`.
+   - Append a link signed with the **current** epoch key, which is held in memory from the unlock.
+3. **Reseal every object** under the new epoch and `keyblock_id`.
+   - **Derived IDs.** Objects of Kinds 5, 6 and 8 get their new epoch's derived IDs, and the old IDs are simply dropped from the file. The new epoch-recipients object is written.
+   - **Quarantined objects.**
+     - Those that passed AEAD are resealed with their plaintext unchanged. Under re-ID, only their header IDs are mapped, because their contents may not parse; they stay quarantined.
+     - Those that failed AEAD (§8.7 rule 4) cannot be resealed. ChangeProtection asks the user to delete them, and refuses to proceed otherwise.
+   - **When the change removes any recipient,** the new core sets `ReId` = true, and every object is renamed as described in §9.4a.
+   - The UI then lists the secret fields the removed recipients could read that have not been changed since. It recommends rotating them.
+4. **Write and clean up.**
+   - Optionally add an attribution signature (§6.7).
+   - Save (§9.6).
+   - **Replace the `.bak` with a copy of the new file**.
+   - Update the trust store.
+
+### 9.4a Re-ID
+
+Re-ID is a **deterministic, total renaming** under the key `IdKey(e)` of the re-ID epoch *e*. It is not a content change.
+
+```
+MapId(x)     = DerivedId(e, "KLREID4" ‖ x)       for the object_id x of every object of Kinds 1–4 and 7 and unknown Kinds,
+                                                   however that ID was made, conflict and chunk copies included
+MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for every change ID c
+```
+
+**Applied to every object, with every field mapped:**
+- the header `object_id`, through `MapId`;
+- the header `change_id`, through `MapChange`;
+- **every `ObjectRef` and every `ChangeRef` value anywhere in the plaintext** (a semantic order is never defined in terms of these values, because in-place substitution would scramble it; deleted-set shards are rebuilt, so they are the exception), including unknown elements (§4): `Parent`, `ConflictOf`, `Chunks`, `Ancestors`, deleted-set entries, `Introduced`, and future references.
+
+**How it is applied.** Re-ID is an **in-place substitution** of the 16-byte values. It never re-encodes or reorders the plaintext, so objects written non-canonically by another implementation still map identically on every device.
+
+**Deleted-set shards after re-ID.** Shards are rebuilt from the mapped entries. Each rebuilt shard *s* has:
+- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `Body`))[0..16];
+- Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs);
+- `Ancestors` = the mapped input change IDs, which are empty for a new shard.
+
+**Applied to the trust store and other device-local state:** `seen` (both IDs), pending local edits, review items, and any local state keyed by object ID, such as UI expansion, recently used records and search caches.
+
+**Not changed:** Lamport, DeviceId, ChangedAt, `WriterVersion` and every other value stay **unchanged**. Derived-ID objects (Kinds 5, 6, 8 and 9) simply get their new epoch's IDs, as in every epoch.
+
+**Consequences.**
+- Every device that applies re-ID to the same objects produces **identical plaintexts**, so independently re-IDed versions compare as Equal (§10.3 row 2).
+- Pending edits still descend from their renamed ancestors (rows 6 and 7).
+- Chunks keep exactly one version.
+
+**Plausibility.** The mapping itself is verified by `IdKeyCommit`, so it cannot be wrong. A plausibility check is used only as a **warning**, run against a **complete** remote snapshot: one that holds every object that the re-keying device's state claims (`ObjectCount`, `Introduced`). It never triggers a fallback.
+
+**The older-key-block check (§10.5)** runs on an object's **unmapped** values first, and only then is the object mapped.
+
+**Copies across a re-ID.** Before creating a conflict copy, a device looks for an existing copy whose `ConflictOf` and first `Ancestors` entry equal the (mapped) winner and loser, and reuses it.
+
+**Fork switching.**
+- A device that applied re-IDs keeps their inverse mappings (`reid_undo`, a stack of at most 16) back to the last **settled** epoch, meaning one with no previously unseen fork for 30 days.
+- If the user then chooses the other branch of a fork, the device undoes its mappings back to the fork point and applies the chosen branch's mappings.
+- Switching needs the user's credential for the chosen branch's key block.
+- Inverses older than the last settled epoch are deleted.
+
+**Devices that missed epochs.** A device that adopts a head several epochs ahead reads the Kind 9 history and applies, **in ascending order**, the mapping of every re-ID epoch after its old head. The mapping covers its whole local store, its pending edits, its `seen` entries and any old-epoch object accepted in review.
+
+**Devices that cannot map.** A device can fail to map because the Kind 9 history has not arrived, or does not verify. Such a device:
+- MUST NOT reseal unmapped objects;
+- **while waiting,** keeps working on its old head: it can read and edit, and its changes are kept as pending and unsynced. The UI shows a persistent **"not syncing: waiting for …"** state, which says that these edits reach no other device;
+- **never falls back automatically.** It tells the user what is missing. Only when the user explicitly chooses to does it take the remote vault as its new base;
+- **keeps its own unsynced data** (local-only objects and unsynced edits) as a **local pending change set**, outside the review list and its bounds, so it is never lost. The set:
+  - is sealed with **local-only IDs** under a random **pending-set key**. That key is **wrapped twice**:
+    - under a device-local key held in the OS keystore, if one is available;
+    - under the current head's key, HKDF(VDK of the head, `"KeyLord v4 pending"`). This wrap is **replaced whenever a new head is adopted**, fork switches included, and the old wrap is deleted.
+
+    Either wrap recovers the set: the keystore wrap if the vault credential is unavailable, and the vault wrap if the keystore key is lost (OS reinstall, keyring reset, new machine). The set is never protected by a superseded epoch or a losing fork, so a leaked local cache doesn't expose it to the person who made that epoch;
+  - treats a **locked or unreachable keystore as unavailable, not absent**: it waits, and never switches mode in a way that would orphan existing data. Before actions known to destroy keystore keys (such as resetting the app), the app warns and offers to export the pending set;
+  - is **re-applied** to a new base as **new records marked "re-applied"**, each with a compare-and-merge view against the record it most likely came from. Existing records are never overwritten by guessed IDs;
+  - can also be exported.
+
+**What re-ID hides, and what it doesn't.** A removed member can't compute the mapping, so the old-to-new correspondence is hidden. Object count, size buckets, chunk-group sizes and edit timing may still let them re-identify distinctive objects (§15, R15).
+
+### 9.5 (removed)
+
+Upgrading Argon2 parameters is now a ChangeProtection (§9.4).
+
+### 9.6 Atomic write
+
+1. Resolve symlinks to the real target path.
+2. Create `<name>.tmp-<random>` in the same directory with `FileMode.CreateNew`.
+   - On Unix, use `UnixCreateMode = 0600`.
+   - On Windows, copy the target's DACL when the target exists.
+3. Write, then flush to disk (`Flush(true)` or `RandomAccess.FlushToDisk`).
+4. Replace atomically:
+   - Windows: `ReplaceFile` or `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+   - POSIX: `rename(2)`, then `fsync` on the directory through P/Invoke.
+   - If the volume does not support atomic replace, the save fails with an explanation. A non-atomic "copy and verify" fallback is available only if the user opts in for that vault.
+5. Keep one `.bak`.
+   - By default it lives in the per-user app-data directory, **outside synced folders**.
+   - The user may opt in to keeping it next to the vault.
+   - The app warns that provider version history keeps old versions regardless.
+6. At startup, delete leftover `.tmp-*` files of known vaults.
+
+### 9.7 Save As, export and copies
+
+- **"Save as new vault"** and **"export selected records as a new vault"**: a new `vault_id`, a new VDK, epoch 1 (genesis link), new `object_id`s for every object, new IDs for the deleted set and device state, and a new trust-store entry.
+- **"Backup copy"**: an exact byte copy that keeps the identity. The UI states that it is the same vault.
+
+### 9.8 Re-founding a vault
+
+Re-founding is used when the epoch cap is reached, and is offered after a suspected compromise of the chain (for example, a fork whose origin is unclear):
+1. Create a new vault as in §9.7: a new `vault_id`, VDK and genesis, with **every live object** (folders, records, attachments and chunks) copied under new IDs.
+2. The user adds recipients **explicitly**. Nothing is carried over automatically.
+3. **Every device adopts the new vault as a first contact (TOFU).** The new fingerprint is compared **in full**, or transferred by pairing, on every device. 4.0 has no in-band successor announcement: it was dropped because any holder of the vault key could misuse it.
+4. On each device, the user marks the old vault `retired` explicitly. A retired vault opens only as a read-only archive, and its forks are ignored. The device offers to copy its unsynced local edits from the old vault into the new one.
+
+## 10. Synchronization model
+
+This section is normative for every merge: whole-file sync and object-level sync alike.
+
+### 10.1 Sync unit
+
+A sealed object (§7.1) plus its `vault_id`.
+- A relay sees only `vault_id`, the object headers and sizes.
+- Receivers verify the AEAD tag. **A unit that fails AEAD is dropped and counted, never stored**, and the user gets a rate-limited alert.
+- The manifest is not a sync unit. Device states (Kind 6), epoch recipients (Kind 8) and the re-ID key history (Kind 9) are ordinary sync units.
+- **An object present on only one side** is taken, subject to the deleted-set, Kind and key-block rules.
+- Key blocks are exchanged as whole key blocks, and receivers MUST apply §9.3 before using any object sealed under them.
+
+### 10.2 Clocks
+
+- Lamport on edit = max(Lamport of the version being edited, highest Lamport seen for that object) + 1, using checked arithmetic.
+- A received version whose Lamport exceeds the highest seen for that object by more than 2³², or exceeds 2⁶², is quarantined.
+- Total order of versions: (Lamport, DeviceId, change_id), compared numerically, then by raw bytes.
+- `DeviceId` is shown as unverified.
+- A device that sees another writer using its own `device_id` regenerates its `device_id`.
+
+### 10.3 Merging two versions of one object
+
+L is the local version and R the remote one, with the same `object_id`. Both are under key blocks in the pinned lineage; §10.5 covers the other cases. The rows are applied in order:
+
+| # | Case | Result |
+|---|---|---|
+| 1 | R or L is quarantined | A quarantined version **never replaces** a valid one. It is kept as a bounded side version (at most 1 per object, device-local), and the object is hidden only if it has no valid version. |
+| 2 | Same `change_id` and same `keyblock_id` | Same SealedDigest → **Equal**. Different SealedDigest → decrypt both: identical plaintexts → **Equal**, keeping the version with the lexicographically smaller SealedDigest, so that deterministic copies and unions sealed with different random nonces converge; different plaintexts → **integrity alert** (equivocation), then conflict. |
+| 3 | Same `change_id`, **different** `keyblock_id` | **Equal.** Keep the version under the newer key block. The plaintexts MAY be compared, and a mismatch raises an integrity alert. A reseal at re-key is not equivocation. |
+| 4 | Different Kind, except a tombstone replacing an eligible Kind | Integrity alert; quarantine R (§7.2) |
+| 5 | `object_id` is in the deleted set | Ignore R. A live L gets the "tombstone vs concurrent edit" prompt (§8.4). |
+| 6 | R.change_id is in `seen` and is not L.change_id, or is in L.Ancestors | **Replay or older: keep L** |
+| 7 | L.change_id is in R.Ancestors | R descends from L: **take R** |
+| 8 | otherwise | **Conflict** (below) |
+
+**Conflict resolution.** The earlier "stale" row has been removed. Its outcome depended on which side ran the merge, and a member could inflate Lamport to suppress other people's edits. The winner is the greater version by (Lamport, DeviceId, change_id). **The winner keeps its own `change_id`: no new change is written for the winner.** Every device that merges the same pair therefore converges on the same state. The loser's `change_id` goes into `seen`.
+
+By Kind:
+- **Record (Kind 2), attachment (Kind 3) or unknown Kind:** these are the only Kinds that may be copied. The loser becomes a **conflict copy**, built exactly as follows:
+  - `object_id` = `DerivedId(epoch, "KLCONF4" ‖ winner.change_id ‖ loser.change_id)`;
+  - `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"copy"` ‖ loser.change_id);
+  - `ObjectInfo` is the loser's, with `Ancestors` = [loser.change_id], `ConflictOf` = the winner's ID, and no `WriterVersion`;
+  - `Body` = the loser's `Body` elements, unknown elements included, with their values unchanged, except that a Record's or attachment's `Title`/`Name` gets the fixed ASCII suffix `" (conflict)"`. The suffix is stored unlocalized; the UI may localize how it displays it. An unknown Kind's body is not changed;
+  - the **whole copy** re-encoded canonically (§4).
+
+  Devices that merge independently therefore produce **identical** plaintexts, which compare as Equal. Attachment copies get chunk copies (§8.2).
+
+  **Old versions.** If loser.Lamport < winner.Lamport − 32, the copy is shown as **"probably an old version"** in a separate review view instead of in the tree. Both sides compute the same flag, so the outcome no longer depends on which side merges.
+
+  There are at most 16 copies per object. Beyond that, further losers go to the device-local review list with an alert. Losers are **never** pushed into History.
+- **Folder:** the greater version wins; no copy is made.
+- **Tombstone vs concurrent edit:**
+  - The tombstone stays in effect until the user decides.
+  - The UI offers to restore with the edited version. Restoring re-creates the object (§8.3).
+  - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again.
+  - Replays never reach this point (row 6). Tombstones and shards are never subject to the "probably an old version" flag.
+- **Tombstone vs tombstone:** the greater version wins.
+- **Deleted-set shards:** union. A new change is written only if the union adds entries; its `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLUNION4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). The key stops a provider from recognising union events. Its other fields are also fixed: Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs), no `WriterVersion`, and `Ancestors` = the input change IDs. Concurrent unions of the same inputs are therefore Equal.
+- **Device states:** only the owning device writes its state, so a conflict between two versions is an integrity alert. The version with the higher `Counter` (within the jump bound, §8.5) is kept.
+- **Epoch recipients (Kind 8).** For each Recipient, `Certificate` and `PublicKey` must be byte-identical. For `PgpPublicKey`, the merged value is the **canonical union of the verified packets** of both versions (§8.6). A version whose verified material is a superset is therefore accepted, and a repair spreads. Unverifiable packets are dropped. A different primary key, certificate or SPKI raises an integrity alert, and L is kept. If it is identical, labels are merged per Recipient by the greater version, and the result is written as a fully deterministic merge: `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLRCPM4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). Because the content is included, two devices that produce different merged keys, for example because their clocks place a future-dated signature differently, create two ordinary concurrent versions that merge again, instead of an equivocation alert; Lamport = max(inputs) + 1; DeviceId = the nil UUID; ChangedAt = max(inputs); `Ancestors` = the input change IDs; Recipients sorted by `SlotId`. No copy is ever made.
+- **Kind 9:** written once per epoch by the device that re-keys. Two versions that differ raise an integrity alert, and L is kept.
+
+A device writes a new change only when it creates something new: an edit, a tree repair (§10.4), a union that grows, a Kind 8 label merge, or a prompt resolution. Taking a descendant, keeping a winner and creating a deterministic copy are not new changes.
+
+### 10.4 Tree repair
+
+After a merge:
+- in every folder cycle, the member with the greatest (Lamport, DeviceId, change_id) moves to the root;
+- every folder deeper than 64 levels moves to the root.
+
+Both repairs are written as new changes. Orphans are shown at the root without being changed.
+
+### 10.5 Other epochs and forks
+
+- **Newer key block.** An object whose `keyblock_id` belongs to a key block newer than the pinned head waits until that key block has been obtained and accepted as **Extended** (§9.3). The waiting queue is bounded to 256 MiB and 30 days; overflow is dropped and counted.
+- **After accepting an Extended key block,** a device reseals its local store under the new head **before** merging anything further. First it applies the mapping of every re-ID epoch it skipped, in order, from the Kind 9 history (§9.4a). If it cannot, it follows the "cannot map" rule.
+- **Older key block.** An object whose `keyblock_id` belongs to an **older** key block than the pinned head is **never merged automatically**.
+  - If its `Ancestors` or `change_id` contain a change ID that `seen` first recorded under a newer key block, it is rejected with an alert, because no honest holder of only the old VDK could know that change ID.
+  - Otherwise it MAY be presented for review, labelled "from an older protection; may come from a removed member". Accepting it maps it through every re-ID epoch after its own, in order (§9.4a), and reseals it as a new local change.
+- **Unknown key block** (neither pinned nor in the pinned lineage), such as a fork: the object is ignored. The fork alert from §9.3 applies.
+- **Concurrent ChangeProtection** produces a fork: two links with the same `PrevCoreDigest`. The user chooses one branch. Never take the union of recipients, and never choose silently.
+  - Objects from the other branch are offered for review as described above.
+  - The chosen branch becomes the head, and the device sends it on.
+- **`.bak` and conflicted-copy files** made by a sync provider are never merged automatically if their epoch is below the pinned one.
+
+### 10.6 Completeness and freshness
+
+After every sync, a device compares the device-state objects (§8.5):
+- **Regression.** A `Counter` lower than the one recorded in `device_states` raises a regression alert.
+- **Divergence.** Two device states whose `Merged` vectors are equal (including each other's counters) have seen the same set of changes. If their `HeadsDigest`s differ, the device raises a divergence alert and fetches all objects again. `HeadsDigest`s are compared only between states with equal vectors.
+- **Freezing.**
+  - If another device's state has not advanced for 14 days while this device sees the vault changing, the user is told ("device X has not synced since …").
+  - If this device's own vector for device X stops advancing while device X's state, as seen through a third device, advances, the user is warned about possible withholding.
+- **Inactive devices.** Devices whose state is older than 180 days are listed, and the UI offers to remove their device-key slots.
+
+These checks detect a provider. They do not protect against a current member, who can forge any device state (R1).
+
+### 10.7 What a sync service learns
+
+- `vault_id`, key-block size, epoch and link count;
+- object counts and size buckets (chunk objects are recognisable by size, so attachment sizes leak to about 1 MiB);
+- change timing, and which objects change. Device-state objects are recognisable because they change on every save, which reveals the number of devices and their activity.
+
+Derived IDs are keyed, so shard, device-state and recipients objects cannot be computed from public data. A sync service learns nothing about content, titles, the tree or identities beyond the slot hashes (§11.3).
+
+## 11. Limits, errors, metadata, platform rules
+
+### 11.1 Limits
+
+Exceeding a structural limit makes the file `Corrupt`. Exceeding a per-object limit quarantines that object.
+
+| Item | Limit |
+|---|---|
+| File | ≤ 4 GiB |
+| Key block | ≤ 2 MiB; ≤ 32 slots; ≤ 4,096 links |
+| Objects | ≤ 500,000 |
+| Sealed object, except the manifest | ≤ 4 MiB + 84 bytes (chunks carry ≤ 1 MiB of data) |
+| Manifest plaintext | ≤ 64 MiB |
+| String | ≤ 1 MiB (Notes), ≤ 64 KiB (any other) |
+| `Binary` / `Field` Bytes | ≤ 64 KiB |
+| `PgpPublicKey` | ≤ 256 KiB |
+| `Certificate` | ≤ 64 KiB |
+| `PgpMessage` | ≤ 16 KiB |
+| Chunk `Data` | ≤ 1,047,552 bytes |
+| Attachment `Size` | ≤ 256 MiB |
+| `Padding` | up to the object limit |
+| Fields per record | ≤ 256; per `HistoryItem` ≤ 32; `HistoryItem`s ≤ 1,000 |
+| Unknown bytes per object | ≤ 64 KiB (§4) |
+| Review lists (device-local) | ≤ 1,000 items; deduplicated; items older than 90 days expire |
+| Container nesting | ≤ 8 |
+| Folder depth | ≤ 64 (repaired, not rejected) |
+
+### 11.2 Errors and quarantine
+
+| Category | Meaning |
+|---|---|
+| `UnsupportedVersion` | Unknown major version or critical header flag |
+| `WrongCredentials` | **Every** failure before a VDK is obtained |
+| `Tampered` | An invalid lineage, epoch-key mismatch, manifest tag, digest or recipient-binding failure |
+| `Corrupt` | A structural failure of the header, key block or manifest |
+| `PolicyRefused` | A trust rule (§9.3) |
+
+**Quarantine** applies to objects that authenticate but then fail TLV, limit, type, Kind or Lamport checks, and, in files only, to an object whose digest matches but whose tag fails (§8.7 rule 4). A quarantined version:
+- is kept verbatim and listed in a "problems" view;
+- **never replaces a valid version of the same object** (§10.3 row 1);
+- is hidden only if the object has no valid version;
+- at ChangeProtection, is resealed with its plaintext unchanged, or deleted with the user's consent (§9.4).
+
+**Bounds.** The bound of 1,000 objects or 64 MiB applies only to quarantined **side versions received through sync**; beyond it they are dropped and counted. Quarantined objects that are **in the file** are never dropped by a bound: they are carried verbatim, with a warning, and removed only with the user's consent.
+
+Sync units that fail AEAD are never stored (§10.1). Internal error details are never shown.
+
+### 11.3 Metadata visible without credentials
+
+- `vault_id`, which links all copies, backups and sync traffic for the vault's lifetime.
+- Key-block epoch, `Created` time and link count, which reveal when and how often protection changed.
+- Slot count, slot types, certificate and SPKI hashes and OpenPGP fingerprints (O2: identifiers stay). These can identify people through directories and key servers.
+- Passphrase hints, if any.
+- Object count, size buckets (and therefore attachment sizes to about 1 MiB), `change_id` values, and recognisable bursts such as subtree deletions.
+- Which objects are device states, from their update pattern (§10.7).
+- Whether an epoch re-IDed the vault (the core's `ReId` flag).
+- After a removal, all `object_id`s change at once (§9.4). That reveals the removal, but not which old ID maps to which new one.
+
+### 11.4 Secret handling and randomness (normative)
+
+**Randomness**
+- Every key, salt, nonce and ID MUST come from `RandomNumberGenerator`. UUIDs are v4, built from those bytes. `Guid.NewGuid` and `Guid.CreateVersion7` MUST NOT be used.
+- BouncyCastle gets `new SecureRandom(new CryptoApiRandomGenerator())`.
+
+**Passphrase text**
+- The format library MUST refuse to derive keys when globalization runs in invariant mode. It checks at startup that `"e\u0301".Normalize() == "\u00e9"`. The test is written with escapes, because the two strings look identical on screen.
+- Passphrases containing unassigned code points are rejected.
+- Encoding uses strict UTF-8.
+
+**Memory**
+- Credentials, S, KEKs, VDKs and epoch seeds live in pinned arrays (`GC.AllocateArray(…, pinned: true)`) and are wiped with `CryptographicOperations.ZeroMemory` in `finally` blocks.
+- BouncyCastle's Argon2 buffers are wiped where reachable. Plaintext buffers are wiped after parsing and serialization.
+- Crash dumps (WER, `ulimit -c`, macOS crash reports for the process) are disabled or exclude memory.
+- Residual exposure through `string` passphrases from UI controls, swap and hibernation is documented (§15, R11).
+
+**Persistence and logging**
+- S, KEKs, VDKs and passphrases are never persisted.
+- Secrets are never logged.
+
+**Device-key slots**
+- They are opt-in, with a warning that any process running as the user may use them.
+- They use user-presence protection where the platform offers it (Windows Hello or a CNG UI policy; Keychain access control).
+
+### 11.5 Acting on vault content
+
+Any writer can plant values (§15, R1), so the app treats all content as untrusted when it acts on it:
+- **Opening URLs:** only `http` and `https` open directly. Any other scheme (including `file:`, UNC paths, `javascript:`, and OS protocol handlers such as `ms-msdt:` and `search-ms:`) shows the full URI and needs confirmation.
+- **Saving attachments:** keep only the final file name; strip path separators, `..`, drive prefixes, `:` streams, reserved device names (`CON`, `NUL`, `COM1`…), and Cc, Cf and bidi characters; never write outside the chosen folder.
+- **Launching:** attachments are never launched directly when they are executable or script types. `MediaType` is ignored when launching.
+- **Labels, titles and hints** are displayed as plain text only.
+
+## 12. Versioning
+
+- **Major version** for incompatible changes.
+- **Minor version** for additive changes only:
+  - new ignorable tags;
+  - new `SlotType`, `WrapAlg`, `KdfId` or `SigAlg` values;
+  - new object Kinds.
+
+  New TLV **types** (§4) need a new major version, because a reader must know every value's type to parse it and to remap `ObjectRef`s.
+
+  New **derived-ID** Kinds (singletons that are re-derived every epoch and never copied or tombstoned) need a new major version, because a 4.0 app would rename, copy and cascade them like content.
+
+  Readers that meet an unknown slot type cannot use that slot. Readers that meet an unknown Kind keep the object, cascade it along `Parent`, and don't show it.
+
+## 13. Converter (`.ek6`/`.ek3` → v4)
+
+The converter is a separate .NET tool. It reads legacy files with SecureBlackbox .NET and writes v4 through the shared format library.
+
+**Recipients**
+- Preselect **only the credential used to open the file**.
+- List the other legacy recipients with fingerprints. Each needs explicit opt-in, with a warning that legacy recipient lists were unauthenticated and may contain injected entries.
+- Passphrases are entered again.
+- Advise new passphrases, because every legacy co-recipient could read them.
+- Any OpenPGP secret key found inside the legacy file is reported as exposed.
+
+**Legacy-input hygiene**
+- Require integrity protection when reading legacy OpenPGP data, via SecureBlackbox's `IntegrityProtected` flag, and warn if it is absent.
+- Apply size and count limits to the legacy parser.
+- Wipe legacy secrets: passphrases, `SyncPassphrase`, keys. Never log them.
+- After conversion, offer to delete the legacy file.
+
+**Identity:** a new `vault_id` and genesis epoch. **Every object gets a fresh `object_id`**; legacy IDs are not reused.
+
+**Field mapping**
+
+| `.ek6` | v4 |
+|---|---|
+| folder / record | Kind 1 / Kind 2, `Parent` from the legacy tree |
+| `Name`, `Label` | `Title`, `Label` |
+| `Added`, `Modified` | `Created`, `Modified` (local → UTC) |
+| record | `CardType = kl.classic`; `Field`s `location`, `location2`, `username`, `account`, `password` |
+| `Notes` | `Notes` |
+| `Expires` / `ExpiresOn` / `ExpirationWarnInDays` | `Expiry`, only when `Expires` is true. Warned and notified states are dropped (local state). |
+| `Expanded` | dropped (local UI state) |
+| `Attachment`, `AttachmentName` | an Attachment object plus chunk objects |
+| `History[]` | `HistoryItem`s with `username` and `password` `Field`s |
+| `Keysets`, `IV`, `Encrypted`, legacy `ID` | dropped |
+
+## 14. Decisions
+
+| # | Topic | Decision |
+|---|---|---|
+| O1 | Converter | A .NET tool, SecureBlackbox .NET for reading, the KeyLord format library for writing |
+| O2 | Anonymous slots | Not done. Identifiers stay in the clear. |
+| O3 | Hardware keys | Windows in 1.0; macOS after testing; Linux (PKCS#11) later |
+| O4 | Passphrase hints | Optional, in the core, hardened as in §6.3 |
+| O5 | Extension | `.klv` |
+| O6 | Tombstones | Kept indefinitely; compaction into deleted-set shards after 365 days (§8.3, §8.4) |
+| O7 | FIPS | `KdfId = 1` reserved, not implemented |
+| O8 | Conflicts | Both copies kept (deterministic copy IDs); field-level merge possible later |
+| O9 | Argon2 defaults (new) | m = 262,144 KiB (256 MiB), t = 3, p = 1 for new slots. Writers MUST NOT go below m = 65,536 KiB or t = 3. |
+
+## 15. Accepted residual risks
+
+These remain by design. User documentation and the UI must not suggest otherwise.
+
+| # | Risk |
+|---|---|
+| R1 | **Every VDK holder is all-powerful.** Any current recipient or device can read everything and rewrite any record, history entry, tombstone, Lamport value or conflict outcome. It can also forge device states, add deleted-set entries (which other devices then prompt about), and produce quarantined versions (which never replace valid ones). It can roll back stored recipient key material on devices that have **not yet seen** the newer material; devices that have seen it raise an alert (§8.6). `DeviceId`, Lamport and `SavedAt` are claims. There is no per-author authentication of content. Device states and the deleted set protect against the provider, not against members. |
+| R2 | **Revocation works forward only.** A removed member keeps everything they could already read. Rotate the secrets they saw; §9.4 lists them. |
+| R3 | **Old copies stay as weak as they were.** Provider version history and other old copies keep old key blocks, Argon2 parameters, hints and deleted records. **Forward consequence:** an old VDK recovered from a weak old slot can sign forks for devices that are behind (R4). After a suspected passphrase exposure, run ChangeProtection and keep all devices current. |
+| R4 | **Anyone who holds an old VDK can race a fork** to devices that missed the epochs after it. That includes a removed member and anyone who cracked an old slot. The blocking rules in §9.3 catch added or re-added identities, a changed passphrase on this device's own slot, jumps of more than 3 epochs, more than 10 epochs in 30 days, more than 30 days since the last current sync, and stale trust stores. A fork that keeps the same membership (for example, one that simply undoes a removal, or that changes **another** member's passphrase slot, which shows only in the notice) and reaches a device that is only slightly behind is accepted until the real head arrives and raises a fork alert. A provider that withholds the real head can delay that alert. Mitigations: revoke the removed person's access to the sync location, and keep devices current. |
+| R5 | **TOFU** on first contact, unless the user compares the whole vault fingerprint (§6.6). The fingerprint is stretched, but a user who compares only part of it remains at risk. **Re-founding is always a TOFU event** in 4.0, because there is no successor announcement. It happens only at the 4,096-epoch cap or after a suspected compromise. |
+| R6 | **Anyone can create a vault encrypted to you.** It is harmless because unpinned vaults are never merged into pinned ones (§9.3, §10.5). |
+| R7 | **Offline guessing** against passphrase slots is limited only by Argon2, and a hint narrows it. |
+| R8 | **Metadata** as listed in §11.3. |
+| R9 | **The sync provider controls availability.** It can delay, withhold or replay. §10.6 detects regression, divergence and freezing (eventually), but cannot prevent them. It can also keep a device waiting for the re-ID history indefinitely. No data is lost, but the device's edits stay local, under a visible "not syncing" state, until the user acts. |
+| R10 | **Device-key slots** can be used by any code running as the user unless the OS requires user presence. |
+| R11 | **Managed memory** cannot guarantee erasure. Copies may reach swap, hibernation files or dumps. |
+| R12 | **OpenPGP slots are legacy-grade:** v4 keys, SEIPD v1, PKCS#1 v1.5 PKESK. |
+| R13 | **Quantum.** RSA, ECDH and OpenPGP slots in captured files will be breakable by a future quantum computer. Passphrase slots and AES-256 are not affected. Slot type 5 is reserved for hybrid ML-KEM (.NET 10 availability per OS unverified). |
+| R14 | **AES-GCM is not key-committing.** That is harmless while all recipients share one VDK. Revisit for any per-recipient key design. |
+| R15 | **Re-ID hides the mapping, not every link.** After a removal, re-ID (§9.4a) hides which new `object_id` corresponds to which old one. Object count, size buckets, chunk-group sizes and edit timing can still let a removed member re-identify distinctive objects. They also see that a re-ID happened (the `ReId` flag, and all IDs changing at once). **Members who join after a re-ID** can read `IdKey(e)` and map old cleartext IDs from version history to current ones, which reveals edit timing from before they joined. |
+| R16 | **Trust-store freshness and integrity** depend on the OS. The stale check (§9.3) catches a restore older than this device's own last save, but not one that is merely older than *other* devices' saves. Without a keystore, the trust store has no integrity protection against local malware; pinning still works against providers and public-key holders. Recovery from a lost HMAC key can't tell loss from deletion, so against local malware HMAC mode protects little more than no-keystore mode; recovery therefore re-adopts only fingerprints, after the user confirms them. **Without pairing, the first open after recovery is pinned by the user's confirmation alone.** If the provider is the only sync source and the local cache is gone, a rollback or fork it serves at that moment can be accepted; the dates shown in the confirmation are the only clue. |
+| R17 | **The epoch key authenticates a group, not a person.** The chain proves "some holder of the previous VDK". Any member can re-key; the notices and blocking rules in §9.3 are the only control. |
+| R18 | **Deterministic merging depends on correct encoders.** Copies, unions, Kind 8 merges and re-ID converge only if every implementation follows the canonical encoding (§4), which is now independent of app version. An implementation bug shows up as equivocation alerts, not as data loss. |
+| R19 | **Inverse re-ID mappings are kept for fork switching** (`reid_undo`) back to the last settled epoch (§9.4a). They are encrypted under the current head's key, so they are exposed only to members, who could compute the mappings anyway. |
+| R20 | **Rules that depend on the local clock**: key expiry, the 24-hour future-signature tolerance, `last_current`, `epoch_log`, `reid_undo` settlement, and the 14-day and 180-day device-state checks. A badly wrong clock (a dead CMOS battery, a manual change, unauthenticated NTP) mis-evaluates them. The app warns when the local clock is clearly behind timestamps seen in the vault, for example a head `Created` or a newest `ChangedAt` days in the future. |
+
+## 16. Test vectors (to be produced with the reference implementation)
+
+| # | Content |
+|---|---|
+| T1 | Argon2id → S → KEK → WrappedVdk for a fixed passphrase (NFC/NFD pair, non-ASCII), salt and parameters; a hint present and absent (`lp("")` = `u32(0)`); **a passphrase slot copied from epoch N into a fork core N+1′ must not unwrap** |
+| T2 | RSA-OAEP-SHA256 and ECDH-ES P-256/P-384 slots. Negative cases: explicit curve parameters, an off-curve point, a point on another curve, a compressed point, a wrong `EncryptedSecret` length, a 31-byte S. |
+| T3 | OpenPGP slot (RSA-3072 and ECDH Curve25519). Negative cases: session-key algorithm ≠ 9, a compressed packet, SED, an extra Literal packet, an unbound encryption subkey **with no expiry**, a subkey whose binding has expired, a revocation that verifies, and a revocation that does not verify. |
+| T4 | Object sealing, with every input fixed |
+| T5 | A small vault: 2 folders, 3 records (one with a CustomField), an attachment of 2.5 MiB (3 chunks), a tombstone, a deleted-set shard, 2 device states, and a manifest |
+| T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change |
+| T6 | Merges: descendant; replay inside and beyond 32 ancestors; tombstone vs concurrent edit (resolution converges on both devices); tombstone vs replayed edit; equal change_id with different bytes; deterministic conflict copy made by two encoders; a far-behind loser flagged as "probably an old version" identically on both sides; a shard more than 32 Lamport behind is still unioned; concurrent Kind 8 label edits give exactly one Kind 8 object; Lamport overflow; an old-epoch descendant claim; a fork from concurrent ChangeProtection; two devices merging the same conflict concurrently converge; the same change_id under old and new key blocks is Equal; a restore after compaction survives the next sync; a malformed member version does not replace a valid record; a forged device state with an extreme Counter; **re-ID:** two devices re-ID independently and converge with no conflicts and no chunk alerts; a device behind by 2 epochs with a removal in the first maps its store and pending edits without duplicates; a device with a missing Kind 9 waits, then takes the remote as its base without losing local-only objects; an ObjectRef and a ChangeRef inside an unknown ignorable element are remapped; a 4.0 and a 4.1 encoder build the same copy; re-ID of a non-canonically written object; Kind 8 label merges identical on two devices; shards rebuilt after re-ID; device-state vectors keep advancing after a re-ID; a copy made before a re-ID is not duplicated after it; switching fork branches after applying the other branch's re-ID |
+| T7 | Negative file cases: a flipped bit in each header, core, link, slot, object-header and manifest field; a reordered, missing or extra object; `object_id` 0 in `Objects`; a recipient hash mismatch; Epoch ≥ 2³²; a hint with bidi or control characters; a `url` with `file:` or `ms-msdt:`; an attachment Name `..\x` or `CON` |
+| T8 | Trust store: Known, Extended (with added and removed identities), Unknown/TOFU, Fork, Rollback (an old signed or linked key block), a removed signer re-keying, a forged slot with a copied SlotId, a trust store with a bad HMAC; Extended blocks: an added or re-added identity, a 4,000-epoch jump, 11 epochs in 30 days, more than 30 days since the last current sync, a changed passphrase on `last_slot`; a stale trust store; a trust store without a keystore still pins; fork default by strict subset; a stripped verified revocation in Kind 8 raises an alert and is repaired, without blocking ChangeProtection; a Kind 9 IdKey that doesn't match its link's `IdKeyCommit` is `Tampered`; a passphrase `SlotId` with a changed salt counts as a new identity; a link and core `ReId` mismatch is `Tampered`; ChangeProtection with quarantined objects, both decryptable and not; a genesis mismatch with an equal head |
+
+---
+
+## Appendix A. BouncyCastle .NET and .NET 10 notes
+
+**BouncyCastle** was checked against `release-2.7.0` and `master` of [bcgit/bc-csharp](https://github.com/bcgit/bc-csharp). The latest stable NuGet release is **2.7.0**. **KeyLord requires ≥ 2.7.0**, which includes fixes for hostile-input bounds and CVE-2024-29857 / CVE-2024-30172.
+
+| Feature | Status | Used by v4 |
+|---|---|---|
+| SEIPD v1 + MDC; `IsIntegrityProtected()`, `Verify()`; `GetSymmetricAlgorithm` before `GetDataStream` | Supported | OpenPGP slot (§6.4) |
+| PKESK v3 to RSA, ECDH (NIST, Curve25519), ElGamal | Supported | OpenPGP slot. ElGamal: read only. |
+| `PgpPublicKey.GetValidSeconds(masterKey)` | Returns 0 both for "never expires" and for "no verified binding" | **Not** an eligibility test (§6.4) |
+| `PgpPublicKey.HasRevocation()` | Reports that a revocation packet is present, without verifying it | **Not** an eligibility test (§6.4) |
+| `PgpSignature.VerifyCertification(masterKey, subkey)` | Verifies a subkey binding | Eligibility check (§6.4) |
+| Ed25519 verification | Strict: rejects non-canonical R and S ≥ L. A signer can still produce several valid signatures. | Link equality compares fields (§6.5) |
+| Key-binding verification: `GetValidSeconds(masterKey)` (2.7.0). Parsing alone verifies nothing. | Supported | §6.4, §8.6 |
+| `Argon2BytesGenerator` | Supported. Lanes run sequentially without a `TaskFactory`; it is not wiped in `finally`. | Passphrase slots |
+| `Ed25519PrivateKeyParameters(seed)`, `Ed25519Signer` | Supported | Epoch keys and lineage (§5, §6.5) |
+| Argon2 S2K for message SKESK; SEIPD v2/AEAD; v6 keys (RFC 9580) | Not usable in 2.7.0. The full implementation is in open, unmerged [PR #715](https://github.com/bcgit/bc-csharp/pull/715). | No |
+| `PgpCompressedData.GetDataStream()` | Unbounded | Compressed packets are rejected before any stream is opened |
+| Default `SecureRandom()` | A DRBG seeded once | Use `new SecureRandom(new CryptoApiRandomGenerator())` |
+
+**.NET 10 notes**:
+- OAEP has no label.
+- `DeriveKeyFromHash` gives the §6.2 ECDH formula.
+- Point validation on import is confirmed only on Linux, hence §6.2's own checks.
+- `AesGcm` is one-shot; always use `new AesGcm(key, 16)`.
+- `HKDF` is available.
+- `ZeroMemory` and pinned arrays are available.
+- `UnixCreateMode` exists; fsync of a directory needs P/Invoke.
+- `Normalize` does nothing in invariant globalization mode.
+- Use the `Guid` `bigEndian` overloads.
+
+## Changes after freeze
+
+None.

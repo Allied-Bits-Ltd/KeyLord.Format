@@ -1,0 +1,158 @@
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+end_of_line = crlf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[*.sh]
+end_of_line = lf
+
+# StyleCop.Analyzers rules with default action
+# Description: StyleCop.Analyzers with default action. Rules with IsEnabledByDefault = false are disabled.
+
+# Code files
+[*.{cs,vb}]
+
+# ******** Formatting / layout (IDE) ********
+csharp_new_line_before_open_brace = all
+csharp_indent_case_contents = true
+csharp_indent_labels = flush_left
+csharp_style_namespace_declarations = file_scoped:suggestion
+csharp_using_directive_placement = inside_namespace:suggestion
+dotnet_sort_system_directives_first = true
+dotnet_remove_unnecessary_imports = true
+
+# ******** Language style ********
+# 'var' usage
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = false:suggestion
+
+# Expression-bodied members
+csharp_style_expression_bodied_methods = when_on_single_line:suggestion
+csharp_style_expression_bodied_properties = when_on_single_line:suggestion
+csharp_style_expression_bodied_accessors = when_on_single_line:suggestion
+
+# Pattern matching / null checks
+csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
+csharp_style_prefer_switch_expression = true:suggestion
+csharp_style_prefer_pattern_matching = true:suggestion
+csharp_style_prefer_is_null_check_over_reference_equality_method = true:warning
+
+# Object/collection initializers & simplifications
+dotnet_style_object_initializer = true:suggestion
+dotnet_style_collection_initializer = true:suggestion
+dotnet_style_prefer_auto_properties = true:suggestion
+dotnet_style_prefer_simplified_boolean_expressions = true:suggestion
+dotnet_style_prefer_simplified_interpolation = true:suggestion
+dotnet_style_coalesce_expression = true:suggestion
+dotnet_style_null_propagation = true:suggestion
+
+# Qualification / 'this.'
+dotnet_style_qualification_for_field = false:suggestion
+dotnet_style_qualification_for_property = false:suggestion
+dotnet_style_qualification_for_method = false:suggestion
+dotnet_style_qualification_for_event = false:suggestion
+
+# ******** Naming rules (private fields start with _) ********
+dotnet_naming_rule.private_fields_with_underscore.symbols  = private_fields
+dotnet_naming_rule.private_fields_with_underscore.style    = underscore_camel
+dotnet_naming_rule.private_fields_with_underscore.severity = warning
+
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+
+dotnet_naming_style.underscore_camel.required_prefix = _
+dotnet_naming_style.underscore_camel.capitalization = camel_case
+
+# ******** Analyzer severity baselines ********
+# Make important categories loud; tune per team.
+dotnet_analyzer_diagnostic.category-Security.severity = warning
+dotnet_analyzer_diagnostic.category-Performance.severity = warning
+dotnet_analyzer_diagnostic.category-Reliability.severity = warning
+dotnet_analyzer_diagnostic.category-Design.severity = suggestion
+dotnet_analyzer_diagnostic.category-Style.severity = suggestion
+dotnet_analyzer_diagnostic.category-Documentation.severity = suggestion
+
+dotnet_diagnostic.CA1305.severity = suggestion # Specify IFormatProvider
+dotnet_diagnostic.CA1307.severity = suggestion # '<method name>' has a method overload that takes a 'StringComparison' parameter
+dotnet_diagnostic.CA1416.severity = suggestion # This call site is reachable on all platforms. 'X' is only supported on: 'Y'
+dotnet_diagnostic.CA2000.severity = warning    # Dispose objects correctly
+dotnet_diagnostic.CA1716.severity = warning    # Avoid reserved language keywords
+dotnet_diagnostic.CA1812.severity = suggestion # '<class name>' is an internal class that is apparently never instantiated
+dotnet_diagnostic.CA1822.severity = warning    # Mark members as static
+dotnet_diagnostic.CA1848.severity = none       # Use the LoggerMessage delegates
+dotnet_diagnostic.CA1859.severity = none       # Change return type of method 'XXX' from 'YYY' to 'ZZZ' for improved performance
+dotnet_diagnostic.CA1863.severity = none       # Cache a 'CompositeFormat' for repeated use in this formatting operations
+
+#############################################
+# Sonar Analyzer
+#############################################
+
+dotnet_diagnostic.S125.severity = none        # "Remove this commented out code" - maybe we need it, no?
+dotnet_diagnostic.S3973.severity = warning    # A conditionally executed single line should be denoted by indentation
+dotnet_diagnostic.S6667.severity = none       # Logging in a catch clause should pass the caught exception as a parameter.
+
+#############################################
+# StyleCop.Analyzers: pragmatic configuration
+#############################################
+dotnet_diagnostic.SA0001.severity = none      # "XML Code Analysis disabled..." - turn off this message
+dotnet_diagnostic.SA1000.severity = none      # The keyword 'new' should be followed by a space - no, it should not: when it is followed by parens, the space is excessive, and if it is followed by text, you can't have new together with text anyway.
+dotnet_diagnostic.SA1101.severity = none      # Prefix local calls with this
+dotnet_diagnostic.SA1201.severity = none      # Constructor should not follow property
+dotnet_diagnostic.SA1202.severity = none      # Order of members - too much to change now
+dotnet_diagnostic.SA1309.severity = none      # Field names should not begin with underscore
+dotnet_diagnostic.SA1402.severity = none      # File may only contain a single type
+dotnet_diagnostic.SA1503.severity = none      # Braces should not be omitted
+dotnet_diagnostic.SA1520.severity = none      # Use braces consistently - this conflicts with other analyzers and demands that we use braces for single-line statements, which is redundant
+dotnet_diagnostic.SA1633.severity = none      # File must have header
+dotnet_diagnostic.SA1600.severity = none      # Elements must be documented
+dotnet_diagnostic.SA1611.severity = none      # Param must be documented
+dotnet_diagnostic.SA1615.severity = none      # Return value docs
+
+# Using directives & ordering (we use IDE settings above)
+dotnet_diagnostic.SA1200.severity = none      # Using outside namespace
+dotnet_diagnostic.SA1210.severity = none      # Using order system first (handled by IDE)
+
+# 'this.' qualification (we manage with dotnet_style_qualification_* above)
+dotnet_diagnostic.SA1101.severity = none
+
+# Prefix rules that clash with our naming
+dotnet_diagnostic.SA1309.severity = none      # Field names must not begin with _ (we allow it)
+
+# Regions/Readability (often noise)
+dotnet_diagnostic.SA1124.severity = none      # Do not use regions
+
+#############################################
+# Meziantou.Analyzer
+#############################################
+
+dotnet_diagnostic.MA0011.severity = none     # Turning off as the Microsoft.CodeAnalysis analyzer provides more details on this issue
+dotnet_diagnostic.MA0089.severity = none     # Optimize string method usage - this analyzer rule gives suggestions applicable to .NET 6+ but not .NET Framework
+
+#############################################
+# Roslynator: keep pragmatic, mute overlaps
+#############################################
+# Redundant 'this.' / member access – already covered by IDE0003 preferences
+dotnet_diagnostic.RCS1036.severity = none     # Remove redundant 'this'
+dotnet_diagnostic.RCS1016.severity = none     # Use expression-bodied member (we set IDE prefs)
+
+# Optional: a few helpful Roslynator warnings
+dotnet_diagnostic.RCS1163.severity = suggestion  # Unused parameter
+dotnet_diagnostic.RCS1213.severity = suggestion  # Remove unused member declaration
+
+#############################################
+# IDE* overlaps: pick IDE or 3rd-party once
+#############################################
+# If Roslynator/StyleCop is your source of truth for a rule, mute the IDE one (or vice versa).
+dotnet_diagnostic.IDE0003.severity = none       # 'this.' qualification (we muted StyleCop & Roslynator instead)
+dotnet_diagnostic.IDE0007.severity = none       # use var instead of explicit type
+dotnet_diagnostic.IDE0008.severity = suggestion # use explicit type instead of var
+dotnet_diagnostic.IDE0055.severity = suggestion # Formatting
+dotnet_diagnostic.IDE0051.severity = warning    # Remove unused private members
+dotnet_diagnostic.IDE0060.severity = suggestion # Remove unused parameter
+dotnet_diagnostic.IDE0065.severity = none       # 'using' directive placement
