@@ -2,6 +2,7 @@
 
 namespace KeyLord.Format.Tests.Primitives;
 
+using System.Text;
 using KeyLord.Format.Tests.TestSupport;
 using Xunit;
 
@@ -49,7 +50,7 @@ public class PrimitivesTests
     [Fact]
     public void ByteBuilder_LpOfEmpty_IsFourZeroBytes()
     {
-        var builder = new ByteBuilder();
+        using var builder = new ByteBuilder();
         builder.AppendLp(ReadOnlySpan<byte>.Empty);
         Assert.Equal(new byte[] { 0, 0, 0, 0 }, builder.ToArray());
     }
@@ -57,7 +58,7 @@ public class PrimitivesTests
     [Fact]
     public void ByteBuilder_U32_IsLittleEndian()
     {
-        var builder = new ByteBuilder();
+        using var builder = new ByteBuilder();
         builder.AppendU32(1);
         Assert.Equal(new byte[] { 1, 0, 0, 0 }, builder.ToArray());
     }
@@ -97,5 +98,47 @@ public class PrimitivesTests
         var c = new byte[100];
         new DeterministicRandom("other").Fill(c);
         Assert.NotEqual(a, c);
+    }
+
+    [Fact]
+    public void VaultTimestamp_OutOfRange_ReturnsFalse()
+    {
+        Assert.False(new VaultTimestamp(long.MaxValue).TryToDateTimeOffset(out _));
+        Assert.False(new VaultTimestamp(long.MinValue).TryToDateTimeOffset(out _));
+        Assert.False(new VaultTimestamp(DateTimeOffset.MinValue.ToUnixTimeMilliseconds() - 1).TryToDateTimeOffset(out _));
+        Assert.True(new VaultTimestamp(DateTimeOffset.MinValue.ToUnixTimeMilliseconds()).TryToDateTimeOffset(out _));
+    }
+
+    [Fact]
+    public void ByteBuilder_Growth_WipesTheOldBuffer()
+    {
+        using var builder = new ByteBuilder(16);
+        builder.Append(Enumerable.Repeat((byte)0xAA, 16).ToArray());
+        var old = builder.BackingArray;
+        builder.AppendU8(1);
+        Assert.NotSame(old, builder.BackingArray);
+        Assert.All(old, b => Assert.Equal(0, b));
+        Assert.Equal(17, builder.ToArray().Length);
+        Assert.Equal(0xAA, builder.ToArray()[15]);
+    }
+
+    [Fact]
+    public void ByteBuilder_Dispose_ZeroesTheBuffer()
+    {
+        using var builder = new ByteBuilder();
+        builder.Append(Enumerable.Repeat((byte)0xBB, 32).ToArray());
+        var array = builder.BackingArray;
+        builder.Dispose();
+        Assert.All(array, b => Assert.Equal(0, b));
+        Assert.Equal(0, builder.Length);
+    }
+
+    [Fact]
+    public void ByteBuilder_AppendAscii_ThrowsOnNonAscii()
+    {
+        using var builder = new ByteBuilder();
+        builder.AppendAscii("KLCORE4");
+        Assert.Equal(7, builder.Length);
+        Assert.Throws<EncoderFallbackException>(() => builder.AppendAscii("café"));
     }
 }
