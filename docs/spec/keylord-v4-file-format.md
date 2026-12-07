@@ -109,7 +109,7 @@ Rules:
 - **Canonical encoding.** Writers MUST encode every container as follows:
   1. **All** elements, known or unknown, in ascending tag order, with `Padding` last, so the order does not depend on which tags a writer knows;
   2. repeated elements with the same tag in their semantic order (as defined for that tag), or in their original order if the tag is unknown;
-  3. elements whose value equals their default (such as `ReId` = false) are **omitted**, and so are empty repeatable containers.
+  3. elements whose value equals their default (such as `ReId` = false) are **omitted**, and so are empty repeatable containers. A writer omits an empty element only when it carries no unknown elements; otherwise the element is kept, so that data from a newer writer is not lost.
 
   Readers accept any order, but writers always produce this one, so the same logical object always encodes to the same bytes in every app version. Deterministic copies, unions and merges depend on it (§10.3). Where this spec lists the elements of a container "in this order" (the key block root, the object root), it describes the order writers produce. Readers accept those containers in any order too.
 
@@ -261,7 +261,7 @@ SlotContext = SHA-256( "KLS4" ‖ u8(format_major) ‖ vault_id ‖ u32(Epoch) �
 The user decided to keep optional hints in the file (O4). Because the hint lives in the core, it is covered by the core digest. For a vault the device has pinned (§9.3), the lineage therefore authenticates the hint before unlock. For an unknown vault the hint is unauthenticated.
 
 Rules:
-- **Length:** ≤ 128 Unicode scalar values, on a single line.
+- **Length:** ≤ 128 Unicode scalar values, on a single line. Writers treat U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR as line breaks, so a hint containing them is rejected as multi-line. Readers are unchanged.
 - **What the writer rejects:**
   - control (Cc), format (Cf) and bidi characters;
   - any hint that, after NFKC and invariant case-folding of both strings, shares a substring of 4 or more characters with the passphrase, or is within an edit distance of 2 of it, or of it reversed.
@@ -524,9 +524,9 @@ Chunking keeps memory use bounded with one-shot AES-GCM, and lets sync move atta
 
 ### 8.3 Tombstone (Kind 4)
 
-A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 DeletedAt` Timestamp, `0x0002 PreviousKind` Int64.
+A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 DeletedAt` Timestamp, `0x0002 PreviousKind` Int64. A tombstone whose `PreviousKind` is zero or negative is malformed, and the object is quarantined (§11.2).
 
-Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
+Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save, and unknown-Kind descendants are tombstoned too, although they are only carried and never edited. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
 
 **Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
 
@@ -562,7 +562,7 @@ Each device that writes keeps one state object, with the keyed derived ID `Deriv
 
 **After a re-ID,** `Introduced` is remapped like everything else. Each owner recomputes `HeadsDigest` at its next save, and `HeadsDigest`s from before the re-ID epoch are not compared.
 
-**Advancing `Merged`.** A device sets `Merged[Y] = k` only after it holds every pair in Y's state *k* `Introduced` list, or after a whole-file sync if `IntroducedTruncated` is set. Entries for devices whose states have been gone for 180 days are pruned.
+**Advancing `Merged`.** A device sets `Merged[Y] = k` only after it holds every pair in Y's state *k* `Introduced` list, or after a whole-file sync if `IntroducedTruncated` is set. Entries for devices whose states have been gone for 180 days are pruned. The time at which another device's state disappeared from the file is device-local state, because the file does not record it; a writer that has no such time does not prune that device's `Merged` entry.
 
 **What device states can and cannot detect.** They detect withheld updates, rollback, forks and freezing by the storage or sync provider, as described in §10.6. They do **not** protect against a current member, who can write any device's state (§15, R1). `SavedAt` and `DeviceLabel` are shown as unverified.
 
@@ -667,6 +667,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 
 ### 9.2 Save (protection unchanged)
 
+0. A save that would have to write a new version of a quarantined object (for example this device's own state object, or a deleted-set shard it must extend) is refused. The quarantined object is replaced only with the user's consent (§11.2).
 1. For each object whose content changed:
    - generate a new `change_id`;
    - push the old one onto `Ancestors` (keep 32);
@@ -945,9 +946,9 @@ A device writes a new change only when it creates something new: an edit, a tree
 
 After a merge:
 - in every folder cycle, the member with the greatest (Lamport, DeviceId, change_id) moves to the root;
-- every folder deeper than 64 levels moves to the root.
+- on each path, only the topmost folder deeper than 64 levels moves to the root; the depths below it are then recounted from its new place. This makes the result deterministic.
 
-Both repairs are written as new changes. Orphans are shown at the root without being changed.
+Both repairs are written as new changes. Orphans are shown at the root without being changed. This applies to objects of unknown Kinds too: they keep their place in the folder tree by `Parent`, and an orphaned one is shown at the root and reported like any other object that repair moved to the root.
 
 ### 10.5 Other epochs and forks
 
@@ -1236,3 +1237,17 @@ These answer questions the text left open. None of them changes the format's sec
 | Highest Lamport seen | Defined as device-local state, defaulting to the stored version's Lamport. | §10.2 |
 | Catalog registry | The JSON carries a top-level `registry` array. | Catalog §4 |
 | Catalog tests | Which component runs which catalog test. | Catalog §7 |
+
+### 2026-12-07: clarifications found while implementing open and save
+
+These answer questions the text left open. None of them changes the format's security model.
+
+| Topic | Clarification | Section |
+|---|---|---|
+| Tree repair, depth | On each path, only the topmost folder deeper than 64 levels moves to the root; the depths below it are recounted. This makes the result deterministic. | §10.4 |
+| Bad tombstone | A tombstone whose `PreviousKind` is zero or negative is malformed, and the object is quarantined. | §8.3 |
+| Unknown Kinds in the tree | Objects of unknown Kinds keep their place in the folder tree by `Parent`; an orphaned one is shown at the root and reported like other objects moved to the root by repair. Cascade delete of a folder tombstones unknown-Kind descendants too. | §8.3, §10.4 |
+| Device-state pruning | The time at which another device's state disappeared from the file is device-local state. A writer that has no such time does not prune that device's `Merged` entry. | §8.5 |
+| Hint line breaks | Writers treat U+2028 and U+2029 as line breaks, so a hint containing them is rejected as multi-line. Readers are unchanged. | §6.3 |
+| Empty elements | A writer omits an empty element only when it carries no unknown elements; otherwise it keeps the element so newer-writer data is not lost. | §4 |
+| Quarantined objects and save | A save that would have to write a new version of a quarantined object (for example the writer's own device state, or a deleted-set shard it must extend) is refused. The quarantined object is replaced only with the user's consent. | §9.2, §11.2 |
