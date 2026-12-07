@@ -17,13 +17,15 @@ public sealed record VaultObject(Id16 ObjectId, Id16 ChangeId, ObjectInfo Info, 
     public ObjectKind Kind => Info.Kind;
 
     /// <summary>
-    /// Gets a value indicating whether the object may be edited: its Kind is known and not a derived-ID Kind, and it holds at
-    /// most 64 KiB of unknown data.
+    /// Gets a value indicating whether the body of the object may be edited: its Kind is known, it is neither a derived-ID
+    /// Kind, a tombstone nor an attachment chunk, and it holds at most 64 KiB of unknown data. Tombstoning is governed by
+    /// <see cref="ObjectKindRules.CanBeTombstoned"/> instead.
     /// </summary>
     public bool IsEditable =>
         UnknownBytes <= FormatLimits.MaxUnknownBytesPerObject
         && ObjectKindRules.IsKnown(Info.Kind)
-        && !ObjectKindRules.IsDerivedId(Info.Kind);
+        && !ObjectKindRules.IsDerivedId(Info.Kind)
+        && Info.Kind is not (ObjectKind.Tombstone or ObjectKind.AttachmentChunk);
 
     /// <summary>Gets the unknown root-level elements of the plaintext, which a save writes back.</summary>
     internal IReadOnlyList<TlvElement> UnknownRootElements { get; init; } = [];
