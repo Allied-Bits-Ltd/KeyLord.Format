@@ -51,6 +51,37 @@ public class EpochKeyPairTests
     }
 
     [Fact]
+    public void WithPrivateKeyCopy_HandsOutPinnedCopy_WipesItAfterwards()
+    {
+        var seed = TestBytes.Seq(1, 32);
+        byte[]? seen = null;
+        var length = EpochKeyPair.WithPrivateKeyCopy(seed, copy =>
+        {
+            seen = copy;
+            Assert.Equal(seed, copy);
+            return copy.Length;
+        });
+
+        Assert.Equal(32, length);
+        Assert.NotNull(seen);
+        Assert.NotSame(seed, seen);
+        Assert.All(seen, static b => Assert.Equal(0, b));
+        Assert.Equal(TestBytes.Seq(1, 32), seed);
+    }
+
+    [Fact]
+    public void WithPrivateKeyCopy_WipesTheCopyWhenTheActionThrows()
+    {
+        byte[]? seen = null;
+        Assert.Throws<InvalidOperationException>(() => EpochKeyPair.WithPrivateKeyCopy<int>(TestBytes.Seq(1, 32), copy =>
+        {
+            seen = copy;
+            throw new InvalidOperationException();
+        }));
+        Assert.All(seen!, static b => Assert.Equal(0, b));
+    }
+
+    [Fact]
     public void FromSeed_RejectsWrongSeedLength()
         => Assert.Throws<ArgumentException>(() => EpochKeyPair.FromSeed(new byte[31]));
 

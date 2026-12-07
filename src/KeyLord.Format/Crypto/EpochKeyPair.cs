@@ -7,7 +7,11 @@ using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 
 /// <summary>The Ed25519 key pair of one epoch. The private key is the 32-byte epoch seed (RFC 8032).</summary>
-public sealed class EpochKeyPair : IDisposable
+/// <remarks>
+/// BouncyCastle keeps its own copy of the seed inside <see cref="Ed25519PrivateKeyParameters"/>, which this type cannot wipe;
+/// the copy this type hands to it is pinned and wiped.
+/// </remarks>
+internal sealed class EpochKeyPair : IDisposable
 {
     private const int SeedLength = 32;
     private const int PublicKeyLength = 32;
@@ -38,7 +42,7 @@ public sealed class EpochKeyPair : IDisposable
         var seed = SecretBuffer.CopyOf(seed32);
         try
         {
-            var publicKey = new Ed25519PrivateKeyParameters(seed.Span.ToArray()).GeneratePublicKey().GetEncoded();
+            var publicKey = WithPrivateKeyCopy(seed.Span, static copy => new Ed25519PrivateKeyParameters(copy).GeneratePublicKey().GetEncoded());
             return new EpochKeyPair(seed, publicKey);
         }
         catch
@@ -91,17 +95,32 @@ public sealed class EpochKeyPair : IDisposable
     /// <returns>The 64-byte signature.</returns>
     public byte[] Sign(ReadOnlySpan<byte> message)
     {
-        var seedCopy = _seed.Span.ToArray();
-        try
+        var messageCopy = message.ToArray();
+        return WithPrivateKeyCopy(_seed.Span, copy =>
         {
             var signer = new Ed25519Signer();
-            signer.Init(true, new Ed25519PrivateKeyParameters(seedCopy));
-            signer.BlockUpdate(message.ToArray(), 0, message.Length);
+            signer.Init(true, new Ed25519PrivateKeyParameters(copy));
+            signer.BlockUpdate(messageCopy, 0, messageCopy.Length);
             return signer.GenerateSignature();
+        });
+    }
+
+    /// <summary>Runs an action on a pinned copy of a private key and wipes the copy afterwards, also when the action throws.</summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <param name="key">The private key.</param>
+    /// <param name="action">The action; it must not keep the array.</param>
+    /// <returns>The result of the action.</returns>
+    internal static T WithPrivateKeyCopy<T>(ReadOnlySpan<byte> key, Func<byte[], T> action)
+    {
+        var copy = GC.AllocateArray<byte>(key.Length, pinned: true);
+        try
+        {
+            key.CopyTo(copy);
+            return action(copy);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(seedCopy);
+            CryptographicOperations.ZeroMemory(copy);
         }
     }
 

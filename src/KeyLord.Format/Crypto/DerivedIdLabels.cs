@@ -5,7 +5,7 @@ namespace KeyLord.Format.Crypto;
 using System.Text;
 
 /// <summary>The labels from which the format derives well-known identifiers (see <see cref="KeyDerivation.DerivedId"/>).</summary>
-public static class DerivedIdLabels
+internal static class DerivedIdLabels
 {
     /// <summary>Gets the label of the record that lists the deleted objects of one shard.</summary>
     /// <param name="shard">The shard number.</param>

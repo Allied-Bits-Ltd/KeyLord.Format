@@ -190,7 +190,8 @@ public sealed class PassphraseSlot : Slot
     /// <param name="epoch">The epoch of the core that holds the slot.</param>
     /// <param name="evk">The 32-byte epoch verify key of that core.</param>
     /// <returns>The vault data key in a pinned buffer that the caller disposes, or null when the slot cannot be used or the passphrase is wrong.</returns>
-    public SecretBuffer? TryUnwrapVdk(ReadOnlySpan<char> passphrase, Id16 vaultId, uint epoch, ReadOnlySpan<byte> evk)
+    /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
+    internal SecretBuffer? TryUnwrapVdk(ReadOnlySpan<char> passphrase, Id16 vaultId, uint epoch, ReadOnlySpan<byte> evk)
         => TryUnwrapVdk(passphrase, vaultId, epoch, evk, Argon2id.Derive);
 
     /// <summary>Unwraps the vault data key with a passphrase, using the given key derivation function.</summary>
@@ -200,6 +201,7 @@ public sealed class PassphraseSlot : Slot
     /// <param name="evk">The 32-byte epoch verify key of that core.</param>
     /// <param name="deriveKey">The key derivation function; it is not called for a slot that cannot be used.</param>
     /// <returns>The vault data key, or null.</returns>
+    /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
     internal SecretBuffer? TryUnwrapVdk(ReadOnlySpan<char> passphrase, Id16 vaultId, uint epoch, ReadOnlySpan<byte> evk, KdfFunction deriveKey)
     {
         ArgumentNullException.ThrowIfNull(deriveKey);

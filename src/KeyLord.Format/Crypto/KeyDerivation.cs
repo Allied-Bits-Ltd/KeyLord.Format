@@ -5,7 +5,7 @@ namespace KeyLord.Format.Crypto;
 using System.Security.Cryptography;
 
 /// <summary>The key and identifier derivations of the file format (HKDF-SHA256 with the vault ID as salt).</summary>
-public static class KeyDerivation
+internal static class KeyDerivation
 {
     private const int KeyLength = 32;
 
