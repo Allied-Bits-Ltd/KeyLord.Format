@@ -33,6 +33,26 @@ public class AeadTests
     }
 
     [Fact]
+    public void Aead_MatchesGcmSpecTestCase16()
+    {
+        // Key, nonce, associated data and plaintext of the GCM specification's test case 16 (AES-256, 96-bit nonce, with AAD).
+        var key = TestBytes.Hex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
+        var nonce = TestBytes.Hex("cafebabefacedbaddecaf888");
+        var aad = TestBytes.Hex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+        var plaintext = TestBytes.Hex(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39");
+        var expected = TestBytes.Hex(
+            "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+            + "76fc6ece0f4e1768cddf8853bb2d551b");
+        var output = new byte[plaintext.Length + 16];
+        Aead.Seal(key, nonce, plaintext, aad, output);
+        Assert.Equal(expected, output);
+        var opened = new byte[plaintext.Length];
+        Assert.True(Aead.TryOpen(key, nonce, output, aad, opened));
+        Assert.Equal(plaintext, opened);
+    }
+
+    [Fact]
     public void Aead_FlippedTagBit_ReturnsFalse()
     {
         var output = new byte[32];

@@ -20,6 +20,8 @@ NOTICE text eol=lf
 
 # Binary files (test vectors among them) are never EOL-converted
 *.klv binary
+testvectors/** text eol=lf
+testvectors/**/*.klv binary
 *.ek6 binary
 *.ek3 binary
 *.bin binary

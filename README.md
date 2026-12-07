@@ -13,8 +13,11 @@ specification, and read or write KeyLord vaults from their own tools.
 
 - **The file format is frozen** for format 4.0 (text revision 0.7.4). Later corrections are recorded in the
   specification's "Changes after freeze" section.
-- **The implementation is in progress.** The library does not read or write vaults yet, and there are no
-  releases or NuGet packages. Test vectors (specification §16) will be published with the implementation.
+- **The implementation is in progress.** The library creates, opens and saves passphrase-protected vaults,
+  and reads their attachments. Other slot types (X.509, device key, OpenPGP), changing a vault's protection,
+  re-IDing and synchronization are not implemented yet. There are no releases or NuGet packages.
+- **Test vectors** (specification §16) T1, T4, T5, T5a and T7 are published in [testvectors/](testvectors/); the
+  others will follow with the features they need.
 
 ## Specifications
 
@@ -40,6 +43,8 @@ dotnet test --solution KeyLord.Format.slnx
 |---|---|
 | `src/KeyLord.Format/` | The library |
 | `tests/KeyLord.Format.Tests/` | Tests (xUnit v3) |
+| `tests/KeyLord.Format.VectorGenerator/` | The console program that writes and checks the test vectors |
+| `testvectors/` | Published test vectors (specification §16) and their README |
 | `docs/spec/` | The format and card catalog specifications |
 
 ## License

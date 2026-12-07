@@ -12,5 +12,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/KeyLord.Format.Tests/KeyLord.Format.Tests.csproj" />
+    <Project Path="tests/KeyLord.Format.VectorGenerator/KeyLord.Format.VectorGenerator.csproj" />
   </Folder>
 </Solution>

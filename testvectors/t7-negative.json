@@ -1,0 +1,521 @@
+{
+  "description": "Negative file cases: each file differs from its base by one mutation, or is a file that must open and be handled safely. Stage read means ReadLocked fails, unlock means UnlockWithPassphrase fails, open means both succeed.",
+  "bases": [
+    {
+      "name": "A",
+      "file": "t7-base-a.klv",
+      "description": "A passphrase vault with a hint and one record. Its Argon2id parameters are the reader minimum, which writers must not produce and readers accept.",
+      "passphrase": "t7 base passphrase",
+      "hint": "blue door",
+      "kdf": {
+        "memory_kib": 19456,
+        "iterations": 2,
+        "parallelism": 1
+      }
+    },
+    {
+      "name": "B",
+      "file": "t7-base-b.klv",
+      "description": "A two-epoch vault: the epoch-2 core and link have ReId set and an IdKeyCommit, and the Kind 9 object is present.",
+      "passphrase": "t7 base passphrase",
+      "hint": null,
+      "kdf": {
+        "memory_kib": 19456,
+        "iterations": 2,
+        "parallelism": 1
+      }
+    },
+    {
+      "name": "C",
+      "file": "t7-base-c.klv",
+      "description": "A passphrase vault with an additional type-2 slot whose CertSha256 matches the Certificate in its epoch-recipients entry.",
+      "passphrase": "t7 base passphrase",
+      "hint": null,
+      "kdf": {
+        "memory_kib": 19456,
+        "iterations": 2,
+        "parallelism": 1
+      }
+    }
+  ],
+  "cases": [
+    {
+      "file": "t7-negative/01-header-magic.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the first magic byte.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/02-header-format-major.klv",
+      "base": "A",
+      "description": "Flip bit 0 of format_major.",
+      "stage": "read",
+      "expected": "UnsupportedVersion",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/03-header-format-minor.klv",
+      "base": "A",
+      "description": "Change format_minor from 0 to 1.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/04-header-length.klv",
+      "base": "A",
+      "description": "Flip bit 0 of header_length.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/05-header-flag-bit-8.klv",
+      "base": "A",
+      "description": "Set the critical flag bit 8.",
+      "stage": "read",
+      "expected": "UnsupportedVersion",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/06-header-flag-bit-1.klv",
+      "base": "A",
+      "description": "Set the informational flag bit 1.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/07-header-flag-bit-0.klv",
+      "base": "A",
+      "description": "Set flag bit 0 (attribution present) although there is no attribution.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/08-header-reserved.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the reserved field.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/09-header-vault-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the first vault_id byte.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/10-header-keyblock-length.klv",
+      "base": "A",
+      "description": "Add 1 to keyblock_length.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/11-core-epoch-bit-1.klv",
+      "base": "A",
+      "description": "Flip bit 1 of the core Epoch (1 becomes 3).",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/12-core-created.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the core Created time.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/13-core-epoch-verify-key.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the core EpochVerifyKey.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/14-core-epoch-2-pow-32.klv",
+      "base": "A",
+      "description": "Set the core Epoch to 2^32.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/15-link-epoch-bit-1.klv",
+      "base": "A",
+      "description": "Flip bit 1 of the link Epoch (1 becomes 3).",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/16-link-core-digest.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the link CoreDigest.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/17-link-epoch-verify-key.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the link EpochVerifyKey.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/18-link-prev-core-digest.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the link PrevCoreDigest (all zero for epoch 1).",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/19-link-signature.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the link LinkSignature.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/20-slot-slot-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the SlotId.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/21-slot-slot-type.klv",
+      "base": "A",
+      "description": "Flip bit 1 of the SlotType (1 becomes 3).",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/22-slot-wrap-nonce.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the WrapNonce.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/23-slot-wrapped-vdk.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the WrappedVdk.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/24-slot-kdf-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the KdfId (2 becomes 3).",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/25-slot-kdf-salt.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the KdfSalt.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/26-slot-memory-kib.klv",
+      "base": "A",
+      "description": "Flip bit 0 of MemoryKiB.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/27-slot-iterations.klv",
+      "base": "A",
+      "description": "Flip bit 0 of Iterations.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/28-slot-parallelism.klv",
+      "base": "A",
+      "description": "Flip bit 0 of Parallelism.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/29-slot-hint.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the first Hint byte.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/30-object-object-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the object_id of the record.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/31-object-change-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the change_id of the record.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/32-object-keyblock-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the keyblock_id of the record.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/33-object-epoch.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the epoch of the record.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/34-object-sealed-length-bit-30.klv",
+      "base": "A",
+      "description": "Flip bit 30 of the sealed_length of the record.",
+      "stage": "unlock",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/35-object-nonce.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the nonce of the record.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/36-manifest-object-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the manifest object_id (no longer zero).",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/37-manifest-change-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the manifest change_id.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/38-manifest-keyblock-id.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the manifest keyblock_id.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/39-manifest-epoch.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the manifest epoch.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/40-manifest-nonce.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the manifest nonce.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/41-manifest-ciphertext.klv",
+      "base": "A",
+      "description": "Flip bit 0 of the first ciphertext byte of the manifest (it covers every encrypted manifest field).",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/42-manifest-key-block-digest.klv",
+      "base": "A",
+      "description": "The manifest is sealed again with bit 0 of its KeyBlockDigest flipped.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/43-manifest-revision-missing.klv",
+      "base": "A",
+      "description": "The manifest is sealed again without VaultInfo/Revision.",
+      "stage": "unlock",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/44-manifest-unknown-critical-tag.klv",
+      "base": "A",
+      "description": "The manifest is sealed again with an unknown critical root tag while format_minor is 0.",
+      "stage": "unlock",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/45-manifest-object-id-zero.klv",
+      "base": "A",
+      "description": "The manifest is sealed again with ObjectId 0 in its first entry of Objects.",
+      "stage": "unlock",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/46-objects-swapped.klv",
+      "base": "A",
+      "description": "The first two objects of the file are swapped.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/47-objects-removed.klv",
+      "base": "A",
+      "description": "The record object is removed from the file.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/48-objects-appended.klv",
+      "base": "A",
+      "description": "A valid object that the manifest does not list is appended to the file.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/49-core-reid-cleared.klv",
+      "base": "B",
+      "description": "Epoch-2 core: ReId 1 becomes 0 while IdKeyCommit is still present.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/50-core-id-key-commit.klv",
+      "base": "B",
+      "description": "Flip bit 0 of the epoch-2 core IdKeyCommit.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/51-link-reid-cleared.klv",
+      "base": "B",
+      "description": "Epoch-2 link: ReId 1 becomes 0 while IdKeyCommit is still present.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/52-link-id-key-commit.klv",
+      "base": "B",
+      "description": "Flip bit 0 of the epoch-2 link IdKeyCommit.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/53-recipient-cert-hash-mismatch.klv",
+      "base": "C",
+      "description": "The type-2 slot\u0027s CertSha256 is not the SHA-256 of the Certificate in its epoch-recipients entry.",
+      "stage": "unlock",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/54-open-hint-with-bidi-and-control-characters.klv",
+      "base": "A",
+      "description": "The hint holds a right-to-left override and a bell character (written with the hint rules skipped); the file opens and the displayed hint has them removed.",
+      "stage": "open",
+      "expected": "Opens",
+      "observed": {
+        "display_hint": "petname",
+        "urls": null,
+        "file_names": null
+      }
+    },
+    {
+      "file": "t7-negative/55-open-url-schemes.klv",
+      "base": "A",
+      "description": "A record holds url values with the schemes file: and ms-msdt:; the file opens and a reader must ask before opening them.",
+      "stage": "open",
+      "expected": "Opens",
+      "observed": {
+        "display_hint": null,
+        "urls": [
+          {
+            "value": "file:///etc/passwd",
+            "action": "ConfirmFirst"
+          },
+          {
+            "value": "ms-msdt:/id PCWDiagnostic",
+            "action": "ConfirmFirst"
+          }
+        ],
+        "file_names": null
+      }
+    },
+    {
+      "file": "t7-negative/56-open-attachment-names.klv",
+      "base": "A",
+      "description": "A record has attachments named ..\\x and CON; the file opens and a reader must sanitize the names before using them as file names.",
+      "stage": "open",
+      "expected": "Opens",
+      "observed": {
+        "display_hint": null,
+        "urls": null,
+        "file_names": [
+          {
+            "name": "..\\x",
+            "sanitized": "x"
+          },
+          {
+            "name": "CON",
+            "sanitized": "_CON"
+          }
+        ]
+      }
+    }
+  ]
+}

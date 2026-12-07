@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RootNamespace>KeyLord.Format.VectorGenerator</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\KeyLord.Format.Tests\TestSupport\DeterministicRandom.cs" Link="TestSupport\DeterministicRandom.cs" />
+    <Compile Include="..\KeyLord.Format.Tests\TestSupport\FixedTimeProvider.cs" Link="TestSupport\FixedTimeProvider.cs" />
+    <Compile Include="..\KeyLord.Format.Tests\TestSupport\TestBytes.cs" Link="TestSupport\TestBytes.cs" />
+    <Compile Include="..\KeyLord.Format.Tests\TestSupport\TestVaults.cs" Link="TestSupport\TestVaults.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KeyLord.Format\KeyLord.Format.csproj" />
+  </ItemGroup>
+</Project>

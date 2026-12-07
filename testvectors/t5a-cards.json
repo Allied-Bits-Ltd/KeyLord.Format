@@ -1,0 +1,149 @@
+{
+  "description": "Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation and a card change, one record each.",
+  "passphrase": "correct horse battery staple",
+  "kdf": {
+    "memory_kib": 65536,
+    "iterations": 3,
+    "parallelism": 1
+  },
+  "cases": [
+    {
+      "name": "unknown_card",
+      "description": "A record of a card this reader does not know: every field is shown masked and read-only.",
+      "title": "Unknown card",
+      "card_type": "kl.future_card",
+      "fields": [
+        {
+          "field_id": "username",
+          "storage": "Text",
+          "value": "alice",
+          "placement": "UnknownCard",
+          "masked": true,
+          "editable": false,
+          "searchable": false
+        },
+        {
+          "field_id": "port",
+          "storage": "Integer",
+          "value": "22",
+          "placement": "UnknownCard",
+          "masked": true,
+          "editable": false,
+          "searchable": false
+        }
+      ]
+    },
+    {
+      "name": "unknown_field",
+      "description": "A field the catalog does not know, on a known card.",
+      "title": "Unknown field",
+      "card_type": "kl.login",
+      "fields": [
+        {
+          "field_id": "future_field",
+          "storage": "Text",
+          "value": "value",
+          "placement": "OtherUnknownField",
+          "masked": true,
+          "editable": false,
+          "searchable": false
+        }
+      ]
+    },
+    {
+      "name": "kind_mismatch",
+      "description": "A password stored as an Integer: the stored kind does not match the registry.",
+      "title": "Kind mismatch",
+      "card_type": "kl.login",
+      "fields": [
+        {
+          "field_id": "password",
+          "storage": "Integer",
+          "value": "1",
+          "placement": "OtherKindMismatch",
+          "masked": true,
+          "editable": false,
+          "searchable": false
+        }
+      ]
+    },
+    {
+      "name": "duplicated_field",
+      "description": "A non-repeatable field stored twice: only the first is editable.",
+      "title": "Duplicated field",
+      "card_type": "kl.login",
+      "fields": [
+        {
+          "field_id": "username",
+          "storage": "Text",
+          "value": "alice",
+          "placement": "Card",
+          "masked": false,
+          "editable": true,
+          "searchable": true
+        },
+        {
+          "field_id": "username",
+          "storage": "Text",
+          "value": "bob",
+          "placement": "Card",
+          "masked": false,
+          "editable": false,
+          "searchable": true
+        }
+      ]
+    },
+    {
+      "name": "restriction_violation",
+      "description": "A cvv of five digits breaks the card\u0027s restriction; it loads unchanged and stays on the card.",
+      "title": "Restriction violation",
+      "card_type": "kl.payment_card",
+      "fields": [
+        {
+          "field_id": "cvv",
+          "storage": "Text",
+          "value": "12345",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": false
+        }
+      ]
+    },
+    {
+      "name": "card_change",
+      "description": "A kl.login record saved again as kl.server: url is no longer declared by the card; username and password still are.",
+      "title": "Card change",
+      "card_type": "kl.server",
+      "fields": [
+        {
+          "field_id": "url",
+          "storage": "Text",
+          "value": "https://example.com",
+          "placement": "OtherRegistryField",
+          "masked": false,
+          "editable": false,
+          "searchable": false
+        },
+        {
+          "field_id": "username",
+          "storage": "Text",
+          "value": "alice",
+          "placement": "Card",
+          "masked": false,
+          "editable": true,
+          "searchable": true
+        },
+        {
+          "field_id": "password",
+          "storage": "Text",
+          "value": "hunter2",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": false
+        }
+      ]
+    }
+  ]
+}

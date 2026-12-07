@@ -95,6 +95,9 @@ internal sealed record TestVaultOptions
 
     /// <summary>Gets the vault name.</summary>
     public string? VaultName { get; init; }
+
+    /// <summary>Gets the fixed time of the vault; null means <see cref="TestVaults.Now"/>.</summary>
+    public DateTimeOffset? Clock { get; init; }
 }
 
 /// <summary>A vault under construction. It owns the keys of its current epoch.</summary>
@@ -261,7 +264,9 @@ internal sealed class TestVault : IDisposable
 
     internal static TestVault Create(TestVaultOptions options)
     {
-        var context = TestVaults.Context(options.Seed);
+        var context = options.Clock is { } clock
+            ? new VaultContext(new DeterministicRandom(options.Seed), new FixedTimeProvider(clock))
+            : TestVaults.Context(options.Seed);
         var random = context.Random;
         var now = VaultTimestamp.FromDateTimeOffset(context.Time.GetUtcNow());
         var vaultId = Id16.NewUuidV4(random);

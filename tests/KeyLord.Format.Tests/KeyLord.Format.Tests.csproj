@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <None Include="Catalog\Golden\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\testvectors\**\*" LinkBase="testvectors" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\KeyLord.Format.VectorGenerator\VectorModels.cs" Link="Vectors\VectorModels.cs" />
   </ItemGroup>
 
   <ItemGroup>
