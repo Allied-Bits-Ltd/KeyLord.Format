@@ -327,6 +327,24 @@ public class SaveTests
     }
 
     [Fact]
+    public void Save_RecordAtWritersDeviceStateId_RefusedAsKindChange()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.Record, deviceId: OtherDevice), NewRecord("planted")));
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(ObjectKind.Record, vault.Find(stateId)!.Kind);
+
+        using var destination = new MemoryStream();
+        var ex = Assert.Throws<EditRefusedException>(() => vault.Save(vault.BeginChanges(), TestVaults.Writer(), destination));
+        Assert.Equal(EditRefusal.KindChange, ex.Reason);
+        Assert.Equal(stateId, ex.ObjectId);
+        Assert.Equal(0, destination.Length);
+        Assert.Equal(ObjectKind.Record, vault.Find(stateId)!.Kind);
+    }
+
+    [Fact]
     public void Save_MoveRecordUnderRecord_Refused()
     {
         using var tv = TestVaults.Build();

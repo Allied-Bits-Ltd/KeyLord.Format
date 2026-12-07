@@ -20,7 +20,10 @@ public enum EditRefusal
     /// </summary>
     NotEditableKind,
 
-    /// <summary>The new body has another Kind than the object.</summary>
+    /// <summary>
+    /// The new body has another Kind than the object, or an object of another Kind sits at the identifier of the writer's device
+    /// state, which the save would have to overwrite.
+    /// </summary>
     KindChange,
 
     /// <summary>

@@ -313,6 +313,13 @@ internal sealed class SaveEngine
             throw Refused(EditRefusal.QuarantinedObject, stateId);
         }
 
+        // An object of another Kind at this device's state identifier (its ObjectInfo names another device, so open kept it)
+        // must not be overwritten by a device state: an object keeps its Kind.
+        if (_stored.TryGetValue(stateId, out var occupant) && occupant.Kind != ObjectKind.DeviceState)
+        {
+            throw Refused(EditRefusal.KindChange, stateId);
+        }
+
         // The file after the save: unchanged objects (quarantined ones included) as stored, then the new versions.
         var sealedAfter = new Dictionary<Id16, SealedObject>(_sealed);
         foreach (var id in _removedChunks.Keys)
