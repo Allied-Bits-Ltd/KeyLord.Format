@@ -129,10 +129,17 @@ Rules:
   | `Recipient` in Kind 8 | by raw `SlotId` bytes |
   | Kind 9 `Entry` | ascending `Epoch` |
   | Manifest `ObjectRef` entries | by raw `ObjectId` bytes |
+
+  **Violations.** For the repeated elements above that are sorted by a key (Slot, Link, deleted-set Entry, Merged Entry, Recipient, Kind 9 Entry, manifest entries), a reader treats an out-of-order sequence or a duplicate key as a structural error:
+  - in the key block or the manifest, `Corrupt` (an out-of-order `Lineage` is an invalid lineage, so `Tampered`);
+  - in a Kind 9 object, `Tampered`, as for any other Kind 9 mismatch (§8.6);
+  - in any other object, quarantine (§11.2).
+
+  A deleted-set entry stored in the wrong shard (its `ObjectId`'s first byte is not the shard number) is treated the same way.
 - **Bounds.** Before reading a value, the reader checks its length against the bytes left in the enclosing container and against the per-tag limit (§11.1). Reads are exact, and trailing bytes are an error. Containers nest at most 8 levels deep.
-- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container, subject to all three of these:
+- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container. **Exception:** the manifest and the writer's own device state (Kind 6) are regenerated from scratch on every save, so unknown elements inside them are not preserved. Any future element added to those two MUST therefore be something a writer can recompute (§12). Preservation is subject to all three of these:
   - **(a)** Ignorable elements MUST NOT carry secrets or security-relevant state. Anything a future version wants to make secret or security-relevant must use a construct that 4.0 already understands, such as `CustomField` (§8.1).
-  - **(b)** A reader that finds more than 64 KiB of unknown bytes in an object keeps them, but **refuses to edit that object**. It tells the user to use a newer app, so a newer app's data is never destroyed. The limit stops a member from hiding bulk data in objects that older apps would carry forward unseen.
+  - **(b)** A reader that finds more than 64 KiB of unknown bytes in an object keeps them, but **refuses to edit that object**. It tells the user to use a newer app, so a newer app's data is never destroyed. The limit stops a member from hiding bulk data in objects that older apps would carry forward unseen. The limit applies to deleted-set shards too, but a writer never refuses to extend a shard: a shard over the limit is repaired as described in §9.2a, which drops the unknown data with an alert.
   - **(c)** The app provides a "hidden data" view that lists unknown elements per object and lets the user purge them.
 - **Padding.** Every sealed plaintext ends with `0xFFFF Padding`: type Bytes, ignorable, all zeros, which readers check. Its size is exempt from the per-tag Bytes limit. The writer picks it so that the total plaintext length `L` lands on a bucket:
   - if unpadded + 7 ≤ 4,096: the next multiple of 256;
@@ -411,7 +418,10 @@ Readers MUST:
 - check `sealed_length` against the bytes remaining in the file or sync message, and against the §11.1 limits, **before** allocating;
 - verify the tag before parsing.
 
-**Invalid object IDs.** An object other than the manifest whose header `object_id` lacks the version-4 and variant bits is quarantined (§11.2). So is an object of Kind 5, 6, 8 or 9 whose `object_id` is not the derived ID its Kind requires for the current epoch. A file whose only Kind 8 object is quarantined for this reason has no valid Kind 8, so it is `Corrupt` (§8.7 rule 4a).
+**Invalid object IDs.** An object other than the manifest whose header `object_id` lacks the version-4 and variant bits is quarantined (§11.2). So is an object of Kind 5, 6, 8 or 9 whose `object_id` is not the derived ID its Kind requires for the current epoch. A file whose only Kind 8 object is quarantined for this reason has no valid Kind 8, so it is `Corrupt` (§8.7 rule 4a). A second Kind 8 object at any other ID is quarantined, and the file still opens.
+
+- **Device states.** The derived ID of a device state is computed from the device ID in its own `ObjectInfo`: a Kind 6 object is valid only if its `object_id` = `DerivedId(epoch, "KLDEV4" ‖ ObjectInfo.DeviceId)`. Readers check this on open, so an object at another device's state ID that claims a different `DeviceId` is quarantined.
+- **Other Kinds at a derived ID.** An object of any other Kind found at a derived ID is quarantined under the Kind rule (§7.2). If that ID is the writer's own device-state ID or a shard ID it needs, the writer repairs it as described in §9.2a.
 
 In a file, every object's `keyblock_id` and `epoch` MUST equal the current key block's. Sync handles other values as described in §10.5.
 
@@ -524,7 +534,7 @@ Chunking keeps memory use bounded with one-shot AES-GCM, and lets sync move atta
 
 ### 8.3 Tombstone (Kind 4)
 
-A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 DeletedAt` Timestamp, `0x0002 PreviousKind` Int64. A tombstone whose `PreviousKind` is zero or negative is malformed, and the object is quarantined (§11.2).
+A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 DeletedAt` Timestamp, `0x0002 PreviousKind` Int64. A tombstone's `PreviousKind` MUST be a Kind that may be tombstoned: 1, 2 or 3, or a Kind this reader doesn't know (10 and above). Any other value (zero or negative, or 4–9) is malformed, and the object is quarantined (§11.2). When the reader holds the object's previous version and `PreviousKind` differs from its Kind, the tombstone is also quarantined, as a Kind change (§7.2).
 
 Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save, and unknown-Kind descendants are tombstoned too, although they are only carried and never edited. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
 
@@ -540,7 +550,7 @@ object_id = DerivedId(epoch, "KLDEL4" ‖ u8(s))
 
 Body: repeatable `0x0001 Entry`, each with `0x0001 ObjectId` ObjectRef, `0x0002 FinalChangeId` ChangeRef, `0x0003 DeletedAt` Timestamp. Entries are sorted by ObjectId. After a re-ID, entries move to the shard of their new first byte.
 
-**Merging** is a union of the entries. A shard produces a new change only if the union actually adds entries. Entries are never removed; restoring re-creates the object instead (§8.3).
+**Merging** is a union of the entries. A shard produces a new change only if the union actually adds entries. The same holds for ordinary saves (§9.2): a shard to which nothing is added is copied verbatim, never resealed. Entries are never removed; restoring re-creates the object instead (§8.3).
 
 **A live local object whose `object_id` appears in a merged shard** is not hidden silently. It gets the same prompt as "tombstone vs concurrent edit" (§10.3), because any member can add entries.
 
@@ -552,8 +562,8 @@ Each device that writes keeps one state object, with the keyed derived ID `Deriv
 |---|---|---|
 | `0x0001` | Int64 | `Counter`: +1 on every save by this device. Accepted jumps are ≤ 2²⁰ per received version, with checked arithmetic. |
 | `0x0002` | Int64 | `Epoch`: the epoch at save time |
-| `0x0003` | Bytes | `HeadsDigest` = SHA-256 over the sorted pairs (`object_id` ‖ head `change_id`) of all objects except device states, as seen by this device at save time |
-| `0x0004` | Int64 | `ObjectCount`: the number of objects this device held at save time, excluding the manifest and device states (Kind 6), like `HeadsDigest` |
+| `0x0003` | Bytes | `HeadsDigest` = SHA-256 over the sorted pairs (`object_id` ‖ head `change_id`) of all objects except device states, as seen by this device at save time. "All objects" means every object the device writes into the file, including quarantined objects it carries verbatim; device-local side versions (§10.3 row 1) are not included. |
+| `0x0004` | Int64 | `ObjectCount`: the number of objects this device held at save time, excluding the manifest and device states (Kind 6), and counting the same objects as `HeadsDigest` |
 | `0x0005` | Timestamp | `SavedAt` (unverified) |
 | `0x0006` | Container | `Merged`: repeatable `0x0001 Entry` (`0x0001 DeviceId` Uuid, `0x0002 Counter` Int64). For every other device, the highest `Counter` of that device's state that this device had merged when it saved. This is a version vector. |
 | `0x0008` | Container | `Introduced`: repeated `0x0001 Pair` (`0x0001 Object` ObjectRef, `0x0002 Change` ChangeRef), the changes this save introduced, excluding device states (Kind 6), at most 2,048 pairs |
@@ -562,7 +572,7 @@ Each device that writes keeps one state object, with the keyed derived ID `Deriv
 
 **After a re-ID,** `Introduced` is remapped like everything else. Each owner recomputes `HeadsDigest` at its next save, and `HeadsDigest`s from before the re-ID epoch are not compared.
 
-**Advancing `Merged`.** A device sets `Merged[Y] = k` only after it holds every pair in Y's state *k* `Introduced` list, or after a whole-file sync if `IntroducedTruncated` is set. Entries for devices whose states have been gone for 180 days are pruned. The time at which another device's state disappeared from the file is device-local state, because the file does not record it; a writer that has no such time does not prune that device's `Merged` entry.
+**Advancing `Merged`.** A device sets `Merged[Y] = k` only after it holds every pair in Y's state *k* `Introduced` list, or after a whole-file sync if `IntroducedTruncated` is set. Entries for devices whose states have been gone for 180 days are pruned. The time at which another device's state disappeared from the file is device-local state, because the file does not record it. A writer that has no such time records the current time when it first notices the absence, and prunes the entry 180 days after that, so the vector cannot grow without bound.
 
 **What device states can and cannot detect.** They detect withheld updates, rollback, forks and freezing by the storage or sync provider, as described in §10.6. They do **not** protect against a current member, who can write any device's state (§15, R1). `SavedAt` and `DeviceLabel` are shown as unverified.
 
@@ -667,7 +677,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 
 ### 9.2 Save (protection unchanged)
 
-0. A save that would have to write a new version of a quarantined object (for example this device's own state object, or a deleted-set shard it must extend) is refused. The quarantined object is replaced only with the user's consent (§11.2).
+0. A save that would have to write a new version of a quarantined **content** object (Kinds 1, 2, 3 and 7, or an unknown Kind) is refused, and that object is replaced only with the user's consent (§11.2). The writer's own device state and deleted-set shards are never a reason to refuse a save: when they are quarantined, or squatted by an object of another Kind, the writer repairs them as described in §9.2a.
 1. For each object whose content changed:
    - generate a new `change_id`;
    - push the old one onto `Ancestors` (keep 32);
@@ -679,6 +689,27 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 4. Rebuild and reseal the manifest.
 5. Copy the header and key block unchanged.
 6. Write atomically (§9.6). Update the trust store, including the seen change IDs.
+
+   The trust-store update MAY be done by a different component than the one that writes the file, for example the app rather than the format library. The writer then reports what the update needs: the head it wrote under, and the change IDs it wrote and saw. The update happens only after the atomic write succeeds.
+
+### 9.2a Repairing the writer's own state and deleted-set shards
+
+These objects are either owned by the writer or merged by union, so a writer can always rebuild them. Refusing to save would let any member, who can write them (§15, R1), stop a device from saving for good. So the writer repairs them automatically, **without asking for consent**, and raises an integrity alert that names the object.
+
+- **Own device state** (quarantined, over the unknown-data limit, or squatted by another Kind at its derived ID). The writer writes a fresh state:
+  - `Counter` = the highest `Counter` it has recorded for itself in the trust store, plus 1;
+  - `Lamport` = the highest Lamport seen for that ID (§10.2), plus 1;
+  - `Ancestors` = the change ID of the damaged version, then the writer's own last known state change ID, if any.
+
+  The new version descends from the damaged one, so every device takes it (§10.3 row 7). The damaged version is never kept as a valid version.
+- **Deleted-set shard** (quarantined, over the unknown-data limit, or squatted). The writer rebuilds the shard from:
+  - the entries of the last valid version of that shard that it holds;
+  - every entry of the damaged version that still parses on its own, if the damaged version passed AEAD;
+  - the entries it must add now.
+
+  Unknown elements are dropped. The new version carries the damaged version's change ID in its `Ancestors`. Entries that could not be salvaged are lost, which at worst lets an object deleted long ago reappear from an old copy. The alert says so.
+
+Other derived-ID objects (Kinds 8 and 9) are written only at ChangeProtection and by merges, which follow their own rules (§9.4, §10.3).
 
 ### 9.3 Trust store and trust policy
 
@@ -709,7 +740,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 | `pgp_material` | Per OpenPGP identity: the newest verified binding and the verified revocations seen |
 | `retired` | Set when the user re-founded the vault, with the successor `vault_id` (§9.8) |
 | `reid_undo` | A **stack** of inverse mappings, one per re-ID epoch since the last *settled* epoch, at most **16 entries** (the oldest are dropped). An epoch is settled once 30 days pass without a fork **not seen before**; re-presenting a known fork doesn't reset the clock. Each entry holds only the IDs actually present locally. The **whole stack** is encrypted with AES-256-GCM under HKDF-SHA256(IKM = VDK of the current head, salt = `vault_id`, info = `"KeyLord v4 reid undo"`), with a fresh random 96-bit nonce for every encryption and AAD = `vault_id` ‖ `keyblock_id` of the head. It is **re-encrypted whenever a new head is adopted**, so every entry stays readable. |
-| `slots` | For each slot of the head: `SlotId`, type, SHA-256(SlotContext), the verified identity (§8.6), the label, and the device-key creation date |
+| `slots` | For each slot of the head: `SlotId`, type, `SlotContext` (§6.2a; already a 32-byte hash, pinned as is), the verified identity (§8.6), the label, and the device-key creation date |
 | `revoked` | Identities removed at some epoch, with that epoch |
 | `seen` | For each `object_id`: every `change_id` this device has seen, each with the `keyblock_id` under which it was first seen. MAY evict the oldest beyond 1,000 per object and beyond 4,000,000 in total. Eviction is safe: an evicted replay becomes at worst a deterministic copy flagged "probably an old version" (§10.3). Pairing transfers `seen` in a compact form: per object, the sorted 8-byte prefixes of its change IDs. |
 | `device_states` | The highest `Counter` seen from each device |
@@ -948,7 +979,7 @@ After a merge:
 - in every folder cycle, the member with the greatest (Lamport, DeviceId, change_id) moves to the root;
 - on each path, only the topmost folder deeper than 64 levels moves to the root; the depths below it are then recounted from its new place. This makes the result deterministic.
 
-Both repairs are written as new changes. Orphans are shown at the root without being changed. This applies to objects of unknown Kinds too: they keep their place in the folder tree by `Parent`, and an orphaned one is shown at the root and reported like any other object that repair moved to the root.
+Both repairs are written as new changes. Orphans are shown at the root without being changed. This applies to objects of unknown Kinds too: they keep their place in the folder tree by `Parent`, and an orphaned one is shown at the root without being changed, like any other orphan.
 
 ### 10.5 Other epochs and forks
 
@@ -1024,7 +1055,8 @@ Exceeding a structural limit makes the file `Corrupt`. Exceeding a per-object li
 - is kept verbatim and listed in a "problems" view;
 - **never replaces a valid version of the same object** (§10.3 row 1);
 - is hidden only if the object has no valid version;
-- at ChangeProtection, is resealed with its plaintext unchanged, or deleted with the user's consent (§9.4).
+- at ChangeProtection, is resealed with its plaintext unchanged, or deleted with the user's consent (§9.4);
+- if it is the writer's own device state or a deleted-set shard, is repaired automatically at the next save (§9.2a).
 
 **Bounds.** The bound of 1,000 objects or 64 MiB applies only to quarantined **side versions received through sync**; beyond it they are dropped and counted. Quarantined objects that are **in the file** are never dropped by a bound: they are carried verbatim, with a warning, and removed only with the user's consent.
 
@@ -1085,6 +1117,8 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
   New TLV **types** (§4) need a new major version, because a reader must know every value's type to parse it and to remap `ObjectRef`s.
 
   New **derived-ID** Kinds (singletons that are re-derived every epoch and never copied or tombstoned) need a new major version, because a 4.0 app would rename, copy and cascade them like content.
+
+  New elements in the manifest or in device states MUST be values a writer can recompute, because those containers are regenerated on every save and older writers don't preserve their unknown elements (§4).
 
   Readers that meet an unknown slot type cannot use that slot. Readers that meet an unknown Kind keep the object, cascade it along `Parent`, and don't show it.
 
@@ -1251,3 +1285,23 @@ These answer questions the text left open. None of them changes the format's sec
 | Hint line breaks | Writers treat U+2028 and U+2029 as line breaks, so a hint containing them is rejected as multi-line. Readers are unchanged. | §6.3 |
 | Empty elements | A writer omits an empty element only when it carries no unknown elements; otherwise it keeps the element so newer-writer data is not lost. | §4 |
 | Quarantined objects and save | A save that would have to write a new version of a quarantined object (for example the writer's own device state, or a deleted-set shard it must extend) is refused. The quarantined object is replaced only with the user's consent. | §9.2, §11.2 |
+
+### 2026-12-07: rulings on questions found while implementing open and save
+
+These settle questions the text left open, and correct three entries of the previous table: the valid `PreviousKind` values, pruning `Merged` entries, and refusing saves over quarantined objects (now limited to content objects). None of them weakens the format's security model. The repair rule removes a way for a member to stop another device from saving.
+
+| Topic | Ruling | Section |
+|---|---|---|
+| Repairing own state and shards | A writer never refuses to save because of its own device state or a deleted-set shard. It rebuilds them automatically, without consent, with an integrity alert. Only quarantined **content** objects need consent. | §9.2 step 0, §9.2a, §11.2 |
+| Squatting at own state ID | An object of another Kind at the writer's own device-state ID is quarantined and repaired the same way. | §7.1, §9.2a |
+| Device-state ID check | A Kind 6 object is valid only if its ID is derived from the `DeviceId` in its own `ObjectInfo`. Readers check this on open. | §7.1 |
+| Heads digest and object count | They cover every object the device writes into the file, quarantined ones included, but not device-local side versions. | §8.5 |
+| Shards on ordinary saves | A shard to which nothing is added is copied verbatim, never resealed. | §8.4 |
+| Regenerated containers | The manifest and the writer's own device state are regenerated every save and don't preserve unknown elements. Future additions to them must be recomputable. | §4, §12 |
+| Pinned slot context | The trust store pins `SlotContext` itself, not a hash of it. | §9.3 |
+| Sorted repeated elements | Out-of-order or duplicate keys: `Corrupt` in the key block and manifest, `Tampered` in Kind 9, quarantine elsewhere. A deleted-set entry in the wrong shard counts the same. A second Kind 8 at another ID is quarantined, and the file opens. | §4, §7.1 |
+| Unknown-data limit on shards | Applies to shards too; a shard over the limit is repaired, never a reason to refuse. | §4 |
+| Trust-store update | It may be done by a different component than the file writer, after the atomic write succeeds. | §9.2 |
+| Tombstone `PreviousKind` (correction) | Valid values are 1, 2, 3 or an unknown Kind (10 and above). Zero, negative and 4–9 are malformed. A mismatch with the previous version's Kind is a Kind change. | §8.3 |
+| `Merged` pruning (correction) | A writer with no recorded disappearance time records one when it first notices the absence, and prunes 180 days later. | §8.5 |
+| Orphans of unknown Kinds (wording) | Shown at the root without being changed, like other orphans. | §10.4 |
