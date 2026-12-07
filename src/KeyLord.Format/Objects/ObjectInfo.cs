@@ -24,6 +24,7 @@ public sealed record ObjectInfo(
     Id16? ConflictOf)
 {
     private readonly IReadOnlyList<TlvElement> _unknownElements = [];
+    private readonly IReadOnlyList<TlvElement> _ancestorsUnknownElements = [];
 
     /// <summary>
     /// Gets the elements of the header that this reader does not know, kept so that they are written back unchanged. Setting
@@ -33,5 +34,15 @@ public sealed record ObjectInfo(
     {
         get => _unknownElements;
         init => _unknownElements = value ?? [];
+    }
+
+    /// <summary>
+    /// Gets the elements inside the <c>Ancestors</c> container that this reader does not know, kept so that they are written
+    /// back unchanged in that container, after the ancestors. Setting null stores an empty list.
+    /// </summary>
+    public IReadOnlyList<TlvElement> AncestorsUnknownElements
+    {
+        get => _ancestorsUnknownElements;
+        init => _ancestorsUnknownElements = value ?? [];
     }
 }

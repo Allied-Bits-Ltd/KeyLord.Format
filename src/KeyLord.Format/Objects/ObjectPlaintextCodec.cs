@@ -89,11 +89,15 @@ public static class ObjectPlaintextCodec
             TlvElement.OfId(DeviceIdTag, TlvType.Uuid, info.DeviceId),
             TlvElement.OfTimestamp(ChangedAtTag, info.ChangedAt),
         };
-        if (info.Ancestors.Count > 0)
+
+        // Unknown children of Ancestors are ignorable, so their tags sort after the Ancestor tag (0x0001): canonical order puts
+        // them after the ancestors, in their original order.
+        var ancestorsUnknown = info.AncestorsUnknownElements ?? [];
+        if (info.Ancestors.Count > 0 || ancestorsUnknown.Count > 0)
         {
             infoChildren.Add(TlvElement.OfContainer(
                 AncestorsTag,
-                info.Ancestors.Select(static a => TlvElement.OfId(AncestorTag, TlvType.ChangeRef, a))));
+                info.Ancestors.Select(static a => TlvElement.OfId(AncestorTag, TlvType.ChangeRef, a)).Concat(ancestorsUnknown)));
         }
 
         if (info.Parent is { } parent)
@@ -195,6 +199,7 @@ public static class ObjectPlaintextCodec
             infoElement.Single(ConflictOfTag)?.AsId())
         {
             UnknownElements = infoElement.Children.Where(static c => !c.IsKnown).Select(static c => c.Detach()).ToArray(),
+            AncestorsUnknownElements = infoElement.Single(AncestorsTag)?.Children.Where(static c => !c.IsKnown).Select(static c => c.Detach()).ToArray() ?? [],
         };
 
         result = new ObjectPlaintext(

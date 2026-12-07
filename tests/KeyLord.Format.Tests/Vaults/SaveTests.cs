@@ -709,6 +709,45 @@ public class SaveTests
         Assert.Equal(new byte[] { 3, 3 }, Assert.Single(body.UnknownElements).Value.ToArray());
     }
 
+    [Theory]
+    [InlineData("Update")]
+    [InlineData("Move")]
+    [InlineData("Delete")]
+    public void Save_EditKeepsUnknownChildOfAncestors(string edit)
+    {
+        using var tv = TestVaults.Build();
+        var folder = tv.Add(tv.Info(ObjectKind.Folder), Folder("f"));
+        var recordId = tv.NewObjectId();
+        tv.Put(tv.SealPlaintext(recordId, PlaintextWithUnknownAncestorsChild(tv)));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var old = vault.Find(recordId)!;
+        Assert.Single(old.Info.AncestorsUnknownElements);
+
+        var changes = vault.BeginChanges();
+        switch (edit)
+        {
+            case "Update":
+                changes.Update(recordId, (RecordBody)old.Body with { Title = "edited" });
+                break;
+            case "Move":
+                changes.Move(recordId, folder);
+                break;
+            default:
+                changes.Delete(recordId);
+                break;
+        }
+
+        using var reopened = Open(SaveBytes(vault, changes));
+        var info = PlaintextOf(reopened, recordId).Info;
+        Assert.NotEqual(old.ChangeId, reopened.Find(recordId)!.ChangeId);
+        Assert.Equal(new[] { old.ChangeId, old.Info.Ancestors[0] }, info.Ancestors);
+        var unknown = Assert.Single(info.AncestorsUnknownElements);
+        Assert.Equal(0x8001, unknown.Tag);
+        Assert.Equal(new byte[] { 8, 8 }, unknown.Value.ToArray());
+        Assert.Equal(edit == "Delete" ? ObjectKind.Tombstone : ObjectKind.Record, info.Kind);
+    }
+
     [Fact]
     public void Save_DestinationThrowsMidWrite_VaultStateUnchanged()
     {

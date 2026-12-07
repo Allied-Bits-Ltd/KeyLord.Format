@@ -39,6 +39,31 @@ public class ObjectPlaintextTests
         new((ObjectKind)kind, 5, Device, Stamp, new[] { Change }, Id16.Parse("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), "app 1.2", null);
 
     [Fact]
+    public void Ancestors_UnknownIgnorableChild_RoundTripsInsideAncestors()
+    {
+        var unknown = TlvElement.OfBytes(0x8001, new byte[] { 8, 8 });
+        var children = InfoChildren(UnknownKind, 5);
+        children.Add(TlvElement.OfContainer(0x0005, [TlvElement.OfId(0x0001, TlvType.ChangeRef, Change), unknown]));
+        var decoded = ObjectPlaintextCodec.Decode(Build(children));
+        Assert.Equal(new[] { Change }, decoded.Info.Ancestors);
+        Assert.Equal(new byte[] { 8, 8 }, Assert.Single(decoded.Info.AncestorsUnknownElements).Value.ToArray());
+        Assert.Empty(decoded.Info.UnknownElements);
+
+        var reencoded = ObjectPlaintextCodec.Encode(decoded.Info, decoded.Body.Detach(), decoded.UnknownRootElements);
+        var root = TlvDecoder.Decode(reencoded, TlvSchema.Open, out _);
+        var ancestors = root.Single(static e => e.Tag == 0x0001).Children.Single(static c => c.Tag == 0x0005);
+        Assert.Equal(new ushort[] { 0x0001, 0x8001 }, ancestors.Children.Select(static c => c.Tag).ToArray());
+        Assert.Equal(new byte[] { 8, 8 }, ancestors.Children[1].Value.ToArray());
+        Assert.Equal(Build(children), reencoded);
+
+        var none = Info() with { Ancestors = [], AncestorsUnknownElements = [unknown] };
+        var onlyUnknown = ObjectPlaintextCodec.Decode(ObjectPlaintextCodec.Encode(none, SmallBody()));
+        Assert.Empty(onlyUnknown.Info.Ancestors);
+        Assert.Single(onlyUnknown.Info.AncestorsUnknownElements);
+        Assert.Empty((Info() with { AncestorsUnknownElements = null! }).AncestorsUnknownElements);
+    }
+
+    [Fact]
     public void Encode_NullUnknownElements_WrittenAsNone()
     {
         var info = new ObjectInfo((ObjectKind)UnknownKind, 1, Device, Stamp, [], null, null, null) { UnknownElements = null! };
