@@ -12,15 +12,33 @@ using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
 
 /// <summary>
-/// An open vault: its header, key block, manifest and objects, with the keys of the current epoch. Dispose it to wipe the keys.
+/// An open vault: its header, key block, manifest and objects, with the keys of the current epoch. Dispose it to lock the
+/// vault.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A successful save replaces the manifest, the objects, the device states and the tree with the saved state. An instance is
 /// not safe for concurrent use.
+/// </para>
+/// <para>
+/// Disposing wipes the keys and the byte arrays of the decoded objects (binary field values, identifier keys and data this
+/// reader does not know), and drops the decoded objects, the tree, the device states and the quarantine list. Bodies obtained
+/// before are invalid afterwards; their strings cannot be wiped. Every member except <see cref="Dispose"/> then throws
+/// <see cref="ObjectDisposedException"/>.
+/// </para>
 /// </remarks>
 public sealed class UnlockedVault : IDisposable
 {
     private readonly VaultKeys _keys;
+    private readonly VaultHeader _header;
+    private readonly KeyBlock _keyBlock;
+    private readonly KeyBlockSummary _keyBlockSummary;
+    private IReadOnlyList<RecipientInfo> _recipients;
+    private IReadOnlyList<QuarantinedObject> _quarantined;
+    private IReadOnlyList<VaultObject> _objects;
+    private IReadOnlyList<DeviceStateInfo> _deviceStates;
+    private VaultTree _tree;
+    private Manifest _manifest;
     private Dictionary<Id16, VaultObject> _byId;
     private HashSet<Id16> _sealedIds;
     private bool _disposed;
@@ -52,53 +70,62 @@ public sealed class UnlockedVault : IDisposable
         VaultTree tree,
         VaultContext context)
     {
-        Header = header;
+        _header = header;
         HeaderBytes = headerBytes;
         KeyBlockBytes = keyBlockBytes;
-        KeyBlock = keyBlock;
+        _keyBlock = keyBlock;
         _keys = keys;
-        FullManifest = manifest;
+        _manifest = manifest;
         SealedInOrder = sealedInOrder;
-        Objects = objects;
-        Quarantined = quarantined;
-        Recipients = recipients;
-        Tree = tree;
+        _objects = objects;
+        _quarantined = quarantined;
+        _recipients = recipients;
+        _tree = tree;
         Context = context;
         _byId = objects.ToDictionary(static o => o.ObjectId);
         _sealedIds = sealedInOrder.Select(static s => s.ObjectId).ToHashSet();
-        KeyBlockSummary = new KeyBlockSummary(header, keyBlock);
-        DeviceStates = StatesOf(objects);
+        _keyBlockSummary = new KeyBlockSummary(header, keyBlock);
+        _deviceStates = StatesOf(objects);
     }
 
     /// <summary>Gets the header.</summary>
-    public VaultHeader Header { get; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public VaultHeader Header => Live(_header);
 
     /// <summary>Gets the key block of the current epoch.</summary>
-    public KeyBlock KeyBlock { get; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public KeyBlock KeyBlock => Live(_keyBlock);
 
     /// <summary>Gets the vault information from the manifest.</summary>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
     public ManifestInfo Manifest => FullManifest.Info;
 
     /// <summary>Gets the objects that authenticated and decoded, in file order (ascending by identifier).</summary>
-    public IReadOnlyList<VaultObject> Objects { get; private set; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public IReadOnlyList<VaultObject> Objects => Live(_objects);
 
     /// <summary>Gets the objects that are kept but not used.</summary>
-    public IReadOnlyList<QuarantinedObject> Quarantined { get; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public IReadOnlyList<QuarantinedObject> Quarantined => Live(_quarantined);
 
     /// <summary>Gets the public data of the key block, as the trust store pins it.</summary>
-    public KeyBlockSummary KeyBlockSummary { get; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public KeyBlockSummary KeyBlockSummary => Live(_keyBlockSummary);
 
     /// <summary>Gets the epoch recipients, verified against the slots, one per slot in slot order.</summary>
-    public IReadOnlyList<RecipientInfo> Recipients { get; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public IReadOnlyList<RecipientInfo> Recipients => Live(_recipients);
 
     /// <summary>Gets the device states, one per writing device. Their content is unverified.</summary>
-    public IReadOnlyList<DeviceStateInfo> DeviceStates { get; private set; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public IReadOnlyList<DeviceStateInfo> DeviceStates => Live(_deviceStates);
 
     /// <summary>
     /// Gets the tree view: effective parents after orphan and cycle repair, and hidden objects. Objects of unknown Kinds stay in
     /// the tree for cascades; consumers filter unknown Kinds and derived-ID Kinds out of display themselves.
     /// </summary>
-    public VaultTree Tree { get; private set; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public VaultTree Tree => Live(_tree);
 
     /// <summary>Gets the keys of the current epoch.</summary>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
@@ -112,7 +139,8 @@ public sealed class UnlockedVault : IDisposable
     }
 
     /// <summary>Gets the manifest with its unknown elements.</summary>
-    internal Manifest FullManifest { get; private set; }
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    internal Manifest FullManifest => Live(_manifest);
 
     /// <summary>Gets the randomness and clock used by saves.</summary>
     internal VaultContext Context { get; }
@@ -209,7 +237,8 @@ public sealed class UnlockedVault : IDisposable
     /// <summary>Finds an object that authenticated and decoded.</summary>
     /// <param name="id">The object identifier.</param>
     /// <returns>The object, or null.</returns>
-    public VaultObject? Find(Id16 id) => _byId.GetValueOrDefault(id);
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public VaultObject? Find(Id16 id) => Live(_byId).GetValueOrDefault(id);
 
     /// <summary>
     /// Writes the content of an attachment to a new file. The chunks are unsealed again; the content is verified against the
@@ -255,14 +284,31 @@ public sealed class UnlockedVault : IDisposable
     /// <returns>True if the identifier is taken.</returns>
     internal bool HoldsObject(Id16 id) => _sealedIds.Contains(id);
 
-    /// <summary>Wipes the vault data key and the epoch key.</summary>
+    /// <summary>
+    /// Locks the vault: wipes the vault data key, the epoch key and the byte arrays of the decoded objects, and drops the
+    /// decoded state. The sealed objects are kept.
+    /// </summary>
     public void Dispose()
     {
-        if (!_disposed)
+        if (_disposed)
         {
-            _disposed = true;
-            _keys.Dispose();
+            return;
         }
+
+        _disposed = true;
+        _keys.Dispose();
+        foreach (var vaultObject in _objects)
+        {
+            DecodedContentWiper.Wipe(vaultObject);
+        }
+
+        _objects = [];
+        _byId = [];
+        _deviceStates = [];
+        _quarantined = [];
+        _recipients = [];
+        _tree = BuildTree([]);
+        _manifest = null!;
     }
 
     private static DeviceStateInfo[] StatesOf(IEnumerable<VaultObject> objects)
@@ -277,6 +323,12 @@ public sealed class UnlockedVault : IDisposable
         {
             CryptographicOperations.ZeroMemory(segment.AsSpan());
         }
+    }
+
+    private T Live<T>(T value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return value;
     }
 
     private (ObjectInfo Info, ChunkBody Body)? LoadChunk(Id16 chunkId)
@@ -311,13 +363,13 @@ public sealed class UnlockedVault : IDisposable
     /// <summary>Takes the saved state. Quarantined objects and the recipients are unchanged by a save.</summary>
     private void Commit(SaveResult result, VaultChangeSet changes)
     {
-        FullManifest = result.Manifest;
+        _manifest = result.Manifest;
         SealedInOrder = result.SealedInOrder;
-        Objects = result.Objects;
-        Tree = result.Tree;
+        _objects = result.Objects;
+        _tree = result.Tree;
         _byId = result.Objects.ToDictionary(static o => o.ObjectId);
         _sealedIds = result.SealedInOrder.Select(static s => s.ObjectId).ToHashSet();
-        DeviceStates = StatesOf(result.Objects);
+        _deviceStates = StatesOf(result.Objects);
         changes.MarkSaved();
     }
 }
