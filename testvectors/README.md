@@ -26,7 +26,7 @@ OpenPGP slots, the merge engine and the trust store, which this library does not
 
 ### T1: `t1-passphrase-slot.json`
 
-A passphrase slot (SlotType 1) for the passphrase `Grüße, Jürgen`, given both composed (NFC) and decomposed (NFD). Both give
+A passphrase slot (SlotType 1) for the passphrase `Gr\u00fc\u00dfe, J\u00fcrgen` (written with \u escapes here: u-umlaut, sharp s), given both composed (NFC) and decomposed (NFD). Both give
 the same key material `P` (the strict UTF-8 of the NFC form), the same `S` and the same slot.
 
 - Inputs: `salt` (`00 01 ... 1f`), Argon2id with m = 65,536 KiB, t = 3, p = 1, `vault_id`, `epoch` 1, the data key `vdk`

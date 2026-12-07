@@ -63,7 +63,7 @@ internal static class VectorGenerator
 
     private static void AddT1(IDictionary<string, byte[]> files)
     {
-        const string nfc = "Grüße, Jürgen";
+        const string nfc = "Gr\u00fc\u00dfe, J\u00fcrgen";
         const string hint = "Name of the first pet";
         var nfd = nfc.Normalize(NormalizationForm.FormD);
         var salt = TestBytes.Seq(0, 32);
@@ -682,7 +682,7 @@ internal static class VectorGenerator
         }
 
         // Files that open and must be handled safely.
-        var (hintFile, hintVault) = CreateVault(t7Seed + " hint", "pet‮\u0007name", WriterCheckBypass.KdfMinimum | WriterCheckBypass.HintRules, null);
+        var (hintFile, hintVault) = CreateVault(t7Seed + " hint", "pet\u202e\u0007name", WriterCheckBypass.KdfMinimum | WriterCheckBypass.HintRules, null);
         hintVault.Dispose();
         Add(
             "open-hint-with-bidi-and-control-characters",
