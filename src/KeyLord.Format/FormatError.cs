@@ -17,6 +17,6 @@ public enum FormatError
     /// <summary>The file is structurally invalid.</summary>
     Corrupt = 4,
 
-    /// <summary>The operation is refused by policy (for example, limits or weak parameters).</summary>
+    /// <summary>A trust rule refused the vault: its key block does not agree with what the trust store pinned (for example, a fork or a rollback).</summary>
     PolicyRefused = 5,
 }

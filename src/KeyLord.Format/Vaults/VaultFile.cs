@@ -20,6 +20,9 @@ public static class VaultFile
     /// <returns>The new vault, unlocked. The caller disposes it.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The slot count or the Argon2id parameters are not allowed.</exception>
     /// <exception cref="ArgumentException">A passphrase, hint, label, name or writer value is not allowed.</exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// Unicode normalization is not available (globalization invariant mode), so no key can be derived from a passphrase.
+    /// </exception>
     public static UnlockedVault CreateNew(NewVaultSpec spec, WriterIdentity writer, Stream destination)
         => CreateNew(spec, writer, destination, VaultContext.Default, WriterCheckBypass.None);
 

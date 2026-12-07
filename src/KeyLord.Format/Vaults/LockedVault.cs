@@ -89,6 +89,10 @@ public sealed class LockedVault
     /// <see cref="FormatError.Tampered"/>, <see cref="FormatError.Corrupt"/> or <see cref="FormatError.UnsupportedVersion"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">This instance is spent, already unlocked, or another unlock is running.</exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// Unicode normalization is not available (globalization invariant mode), so no key can be derived from a passphrase. The
+    /// instance stays usable.
+    /// </exception>
     public UnlockedVault UnlockWithPassphrase(Id16 slotId, ReadOnlySpan<char> passphrase)
         => UnlockWithPassphrase(slotId, passphrase, Argon2id.Derive);
 
