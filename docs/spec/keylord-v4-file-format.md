@@ -52,7 +52,7 @@ Non-goals:
 | **Trust store** | Per-device, integrity-protected local state for each vault (§9.3). |
 
 Conventions:
-- Integers are little-endian.
+- Integers are little-endian, except where a cited standard fixes another order (for example `OS2IP` in §5, which is big-endian).
 - Hashes are SHA-256 unless stated otherwise.
 - `‖` means concatenation.
 - `u8(x)`, `u32(x)` and `u64(x)` are fixed-width little-endian encodings, and `lp(x)` = `u32(len(x)) ‖ x`.
@@ -174,9 +174,13 @@ Including `change_id` gives every content version its own key. That is defence i
 
 **Composite epoch signatures.**
 - `EpochVerifyKey` (2,049 bytes) = the ML-DSA-65 public key (1,952 bytes) ‖ the P-384 public point, SEC1 uncompressed (97 bytes).
-- An epoch signature (3,405 bytes) = an ML-DSA-65 signature (3,309 bytes; pure ML-DSA, hedged signing, empty context string) ‖ an ECDSA-P384-SHA384 signature in IEEE P1363 form (96 bytes). Both are over the same message.
+- An epoch signature (3,405 bytes) = an ML-DSA-65 signature (3,309 bytes) ‖ an ECDSA-P384-SHA384 signature in IEEE P1363 form (96 bytes). Both are over the same message.
+  - **ML-DSA:** pure ML-DSA-65, hedged signing, with the context string `"KeyLord v4 epoch link"` (ASCII). The signer is given the app's random source, `new SecureRandom(new CryptoApiRandomGenerator())` (§11.4), never BouncyCastle's default.
+  - **ECDSA:** deterministic nonces per RFC 6979 with SHA-384 (BouncyCastle `HMacDsaKCalculator`). Every member's device holds the same P-384 scalar, so a nonce repeated after an RNG fault, such as a VM snapshot restore, would reveal it; deterministic nonces rule that out.
+  - `OS2IP` in the P-384 derivation is big-endian, as in RFC 8017. This is an explicit exception to the little-endian rule in §2.
 - A composite signature verifies **only if both parts verify**. ML-DSA protects against quantum and new classical attacks on elliptic curves; P-384 protects against an unexpected weakness in ML-DSA.
 - Readers validate the P-384 point (on the curve, not at infinity) before verifying.
+- ML-KEM encapsulation (§6.2, WrapAlg 3) is also given the app's random source.
 
 ML-DSA-65 and ECDSA come from BouncyCastle (`MLDsaPrivateKeyParameters.FromSeed`, `MLDsaSigner`, `ECDsaSigner`); see Appendix A.
 
@@ -244,8 +248,8 @@ Common `Slot` elements:
 | 2 | ECDH-ES on **P-384 or P-521** | `S = SHA-256("KeyLord v4 ecdh" ‖ lp(Z) ‖ lp(EphemeralPublicKey) ‖ lp(RecipientSpki))`. See the rules below. P-256 is **not** allowed for WrapAlg 2 (§15, R21). |
 | 3 | **Hybrid: ML-KEM-768 + ECDH-ES** on P-256 or P-384. Device keys only (type 3). | The writer runs ECDH-ES as for WrapAlg 2, giving `Z`, and ML-KEM-768 encapsulation (FIPS 203) to the device's encapsulation key, giving the 32-byte shared secret `K` and `MlKemCiphertext`. `S = SHA-256("KeyLord v4 hybrid" ‖ lp(K) ‖ lp(Z) ‖ lp(MlKemCiphertext) ‖ lp(EphemeralPublicKey) ‖ lp(MlKemPublicKey) ‖ lp(RecipientSpki))`. The slot stays secure as long as **either** ML-KEM-768 or the elliptic curve holds, so P-256 is allowed here, which keeps hardware keys that only support P-256 (Secure Enclave, many TPMs) usable. Before encapsulating, the writer checks the encapsulation key as FIPS 203 requires. |
 
-ECDH rules (WrapAlg 2):
-- `Z` = the raw shared secret, which is the x-coordinate in field-size bytes. In .NET, `DeriveKeyFromHash` with prepend `"KeyLord v4 ecdh" ‖ u32(len Z)` computes this form and works with non-exportable keys (Appendix A).
+ECDH rules (WrapAlg 2, and the ECDH part of WrapAlg 3):
+- `Z` = the raw shared secret, which is the x-coordinate in field-size bytes. In .NET, `DeriveKeyFromHash` with prepend `"KeyLord v4 ecdh" ‖ u32(len Z)` computes the WrapAlg 2 form and works with non-exportable keys (Appendix A). For WrapAlg 3, the prepend is `"KeyLord v4 hybrid" ‖ lp(K) ‖ u32(len Z)` and the append is the remaining length-prefixed inputs. Whether the TPM (Platform Crypto Provider) and Secure Enclave paths accept a secret prepend must be tested on each platform before relying on it.
 - `RecipientSpki` = **the exact DER bytes of the `subjectPublicKeyInfo` element as they appear in the certificate** (type 2), or the stored SPKI (type 3). Never a re-encoding.
 - **Point validation.** Before handing `EphemeralPublicKey` to any backend (BCL, CNG, Keychain, PKCS#11), KeyLord code MUST check all of these, and treat a failure as an unusable slot:
   - the algorithm is `id-ecPublicKey`;
@@ -668,6 +672,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 
 1. Validate the header (§3.1).
 2. Parse the key block within the limits of §11.1. Validate the lineage (§6.5). A malformed key block is `Corrupt`; an invalid lineage is `Tampered`. **No private-key operation happens before this step.**
+   - **Cost.** When the trust store holds a pinned lineage digest (§9.3), the reader compares the file's links up to the pinned head against it, and verifies signatures only for the links after the head. A forged suffix therefore fails at its first link. Re-validating a key block already seen, identified by its digest, is rate-limited. Full verification of every link happens only for an unknown vault.
 3. **Pre-unlock trust check** (§9.3). It gives one of:
    - **Known** (same head);
    - **Extended** (the file's lineage continues the pinned head);
@@ -676,7 +681,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 4. **Unlock.**
    - **Automatic unlock** (a device key, a cached smart-card or PKCS#11 session, or a cached OpenPGP key) is allowed **only** in these cases:
      - **Known**: any slot.
-     - **Extended with no blocking condition** (§9.3): only X.509 or device slots using RSA-OAEP or validated ECDH. OpenPGP slots (PKCS#1 v1.5 or ElGamal) and PKCS#11 sessions need a user action unless the head is Known.
+     - **Extended with no blocking condition** (§9.3): only X.509 or device slots using RSA-OAEP, validated ECDH, or the hybrid WrapAlg 3. ML-KEM's implicit rejection gives no decryption oracle, and the ECDH half is validated. OpenPGP slots (PKCS#1 v1.5 or ElGamal) and PKCS#11 sessions need a user action unless the head is Known.
    - For Unknown vault, blocking Extended and Fork, unlocking happens only when the user starts it explicitly. Fork allows only "open as read-only archive".
    - **Passphrase.** The user picks the passphrase slot (shown with its hint, if any); the last-used slot is preselected. Only the chosen slot runs Argon2. A slot whose parameters are outside the reader bounds (m 19,456–2,097,152 KiB, t 2–10, p 1–4) is **unusable**, but the file is not rejected. Before running parameters that exceed the available memory, the app asks.
    - **Certificate, key or device.** Slots are matched by `CertSha256`, `SpkiSha256` or `PgpFingerprint`.
@@ -746,13 +751,13 @@ Other derived-ID objects (Kinds 8 and 9) are written only at ChangeProtection an
 | Item | Purpose |
 |---|---|
 | `fingerprint` | The vault fingerprint (§6.6), and the genesis link it was computed from |
-| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned |
+| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned, plus `LineageDigest` = SHA-256 over the encoded links 1 to the head, used to skip re-verifying them (§9.1 step 2) |
 | `last_current` | When this device last confirmed that its head was current: a Known open, or a sync that found no newer key block |
 | `epoch_log` | When each accepted epoch was accepted, for the rate rule |
 | `pgp_material` | Per OpenPGP identity: the newest verified binding and the verified revocations seen |
 | `retired` | Set when the user re-founded the vault, with the successor `vault_id` (§9.8) |
 | `reid_undo` | A **stack** of inverse mappings, one per re-ID epoch since the last *settled* epoch, at most **16 entries** (the oldest are dropped). An epoch is settled once 30 days pass without a fork **not seen before**; re-presenting a known fork doesn't reset the clock. Each entry holds only the IDs actually present locally. The **whole stack** is encrypted with AES-256-GCM under HKDF-SHA256(IKM = VDK of the current head, salt = `vault_id`, info = `"KeyLord v4 reid undo"`), with a fresh random 96-bit nonce for every encryption and AAD = `vault_id` ‖ `keyblock_id` of the head. It is **re-encrypted whenever a new head is adopted**, so every entry stays readable. |
-| `slots` | For each slot of the head: `SlotId`, type, `SlotContext` (§6.2a; already a 32-byte hash, pinned as is), the verified identity (§8.6), the label, and the device-key creation date |
+| `slots` | For each slot of the head: `SlotId`, type, `SlotContext` (§6.2a; already a 32-byte hash, pinned as is), the verified identity (§8.6), the label, and the device-key creation date. For device slots with WrapAlg 3, the identity includes `MlKemKeySha256`. If this device's own slot names a different ML-KEM key than the one it holds, the app reports "this device's post-quantum key was replaced" instead of a bare `WrongCredentials`. |
 | `revoked` | Identities removed at some epoch, with that epoch |
 | `seen` | For each `object_id`: every `change_id` this device has seen, each with the `keyblock_id` under which it was first seen. MAY evict the oldest beyond 1,000 per object and beyond 4,000,000 in total. Eviction is safe: an evicted replay becomes at worst a deterministic copy flagged "probably an old version" (§10.3). Pairing transfers `seen` in a compact form: per object, the sorted 8-byte prefixes of its change IDs. |
 | `device_states` | The highest `Counter` seen from each device |
@@ -1110,7 +1115,8 @@ Sync units that fail AEAD are never stored (§10.1). Internal error details are 
 **Device-key slots**
 - They are opt-in, with a warning that any process running as the user may use them.
 - They use user-presence protection where the platform offers it (Windows Hello or a CNG UI policy; Keychain access control).
-- For WrapAlg 3, the device's ML-KEM-768 decapsulation key (its 64-byte seed) is stored only encrypted under a key held in the OS keystore, next to the hardware or keystore-held classical key. It is never written in plaintext.
+- For WrapAlg 3, the device's ML-KEM-768 decapsulation key (its 64-byte seed) is stored only encrypted under a key held in the OS keystore, next to the hardware or keystore-held classical key. It is never written in plaintext. Where the platform allows, that wrapping key has the same user-presence policy as the classical key.
+- Devices use a P-384 hardware key where the platform supports one, and P-256 only where it doesn't.
 
 ### 11.5 Acting on vault content
 
@@ -1182,7 +1188,7 @@ The converter is a separate .NET tool. It reads legacy files with SecureBlackbox
 | O6 | Tombstones | Kept indefinitely; compaction into deleted-set shards after 365 days (§8.3, §8.4) |
 | O7 | FIPS | `KdfId = 1` reserved, not implemented |
 | O8 | Conflicts | Both copies kept (deterministic copy IDs); field-level merge possible later |
-| O10 | 256-bit elliptic curves | Not trusted for the chain or for ECDH alone. Epoch keys are composite ML-DSA-65 + ECDSA P-384; ECDH uses P-384/P-521, or P-256 only inside the ML-KEM hybrid; OpenPGP needs RSA ≥ 3,072 or P-384/P-521 (§5, §6.2, §6.4, §15 R21) |
+| O10 | 256-bit elliptic curves | Not trusted for the chain or for ECDH alone. Epoch keys are composite ML-DSA-65 + ECDSA P-384; ECDH uses P-384/P-521, or P-256 only inside the ML-KEM hybrid; OpenPGP needs RSA ≥ 3,072 or P-384/P-521 (§5, §6.2, §6.4, §15 R21) Not CNSA 2.0; see R21. |
 | O9 | Argon2 defaults (new) | m = 262,144 KiB (256 MiB), t = 3, p = 1 for new slots. Writers MUST NOT go below m = 65,536 KiB or t = 3. |
 
 ## 15. Accepted residual risks
@@ -1195,15 +1201,15 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | R2 | **Revocation works forward only.** A removed member keeps everything they could already read. Rotate the secrets they saw; §9.4 lists them. |
 | R3 | **Old copies stay as weak as they were.** Provider version history and other old copies keep old key blocks, Argon2 parameters, hints and deleted records. **Forward consequence:** an old VDK recovered from a weak old slot can sign forks for devices that are behind (R4). After a suspected passphrase exposure, run ChangeProtection and keep all devices current. |
 | R4 | **Anyone who holds an old VDK can race a fork** to devices that missed the epochs after it. That includes a removed member and anyone who cracked an old slot. The blocking rules in §9.3 catch added or re-added identities, a changed passphrase on this device's own slot, jumps of more than 3 epochs, more than 10 epochs in 30 days, more than 30 days since the last current sync, and stale trust stores. A fork that keeps the same membership (for example, one that simply undoes a removal, or that changes **another** member's passphrase slot, which shows only in the notice) and reaches a device that is only slightly behind is accepted until the real head arrives and raises a fork alert. A provider that withholds the real head can delay that alert. Mitigations: revoke the removed person's access to the sync location, and keep devices current. |
-| R5 | **TOFU** on first contact, unless the user compares the whole vault fingerprint (§6.6). The fingerprint is stretched, but a user who compares only part of it remains at risk. **Re-founding is always a TOFU event** in 4.0, because there is no successor announcement. It happens only at the 4,096-epoch cap or after a suspected compromise. |
+| R5 | **TOFU** on first contact, unless the user compares the whole vault fingerprint (§6.6). The fingerprint is stretched, but a user who compares only part of it remains at risk. **Re-founding is always a TOFU event** in 4.0, because there is no successor announcement. It happens only at the 1,024-epoch cap or after a suspected compromise; busy shared vaults with frequent protection changes reach the cap, and so re-founding, sooner than with the earlier 4,096 cap. |
 | R6 | **Anyone can create a vault encrypted to you.** It is harmless because unpinned vaults are never merged into pinned ones (§9.3, §10.5). |
 | R7 | **Offline guessing** against passphrase slots is limited only by Argon2, and a hint narrows it. |
 | R8 | **Metadata** as listed in §11.3. |
 | R9 | **The sync provider controls availability.** It can delay, withhold or replay. §10.6 detects regression, divergence and freezing (eventually), but cannot prevent them. It can also keep a device waiting for the re-ID history indefinitely. No data is lost, but the device's edits stay local, under a visible "not syncing" state, until the user acts. |
-| R10 | **Device-key slots** can be used by any code running as the user unless the OS requires user presence. |
+| R10 | **Device-key slots** can be used by any code running as the user unless the OS requires user presence. For WrapAlg 3, the ML-KEM key is a software key protected by the OS keystore, so code running as the user can copy it. |
 | R11 | **Managed memory** cannot guarantee erasure. Copies may reach swap, hibernation files or dumps. |
 | R12 | **OpenPGP slots are legacy-grade:** v4 keys, SEIPD v1, PKCS#1 v1.5 PKESK. |
-| R13 | **Quantum.** The key-block chain (ML-DSA-65 part) and hybrid device slots (WrapAlg 3) are post-quantum. RSA, plain ECDH (WrapAlg 2), X.509 and OpenPGP slots in captured files will be breakable by a future quantum computer. Passphrase slots and AES-256 are not affected. Slot type 5 is reserved for a future post-quantum slot type, such as post-quantum certificates. |
+| R13 | **Quantum.** A vault is quantum-resistant, for its content **and** its chain, only if **every** slot is a passphrase slot or a hybrid device slot (WrapAlg 3). The epoch keys are derived from the VDK, so any RSA, plain ECDH (WrapAlg 2), X.509 or OpenPGP slot lets a future quantum computer recover that epoch's VDK from a captured file, and with it read the content and sign the chain; the ML-DSA half then adds nothing. Captured files already exist, for example in provider version history. The app shows per vault whether it is quantum-resistant, warns when a classical recipient is added, and MAY offer a vault policy that refuses classical recipients. Passphrase slots and AES-256 are not affected. Slot type 5 is reserved for a future post-quantum slot type, such as post-quantum certificates. |
 | R14 | **AES-GCM is not key-committing.** That is harmless while all recipients share one VDK. Revisit for any per-recipient key design. |
 | R15 | **Re-ID hides the mapping, not every link.** After a removal, re-ID (§9.4a) hides which new `object_id` corresponds to which old one. Object count, size buckets, chunk-group sizes and edit timing can still let a removed member re-identify distinctive objects. They also see that a re-ID happened (the `ReId` flag, and all IDs changing at once). **Members who join after a re-ID** can read `IdKey(e)` and map old cleartext IDs from version history to current ones, which reveals edit timing from before they joined. |
 | R16 | **Trust-store freshness and integrity** depend on the OS. The stale check (§9.3) catches a restore older than this device's own last save, but not one that is merely older than *other* devices' saves. Without a keystore, the trust store has no integrity protection against local malware; pinning still works against providers and public-key holders. Recovery from a lost HMAC key can't tell loss from deletion, so against local malware HMAC mode protects little more than no-keystore mode; recovery therefore re-adopts only fingerprints, after the user confirms them. **Without pairing, the first open after recovery is pinned by the user's confirmation alone.** If the provider is the only sync source and the local cache is gone, a rollback or fork it serves at that moment can be accepted; the dates shown in the confirmation are the only clue. |
@@ -1211,13 +1217,13 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | R18 | **Deterministic merging depends on correct encoders.** Copies, unions, Kind 8 merges and re-ID converge only if every implementation follows the canonical encoding (§4), which is now independent of app version. An implementation bug shows up as equivocation alerts, not as data loss. |
 | R19 | **Inverse re-ID mappings are kept for fork switching** (`reid_undo`) back to the last settled epoch (§9.4a). They are encrypted under the current head's key, so they are exposed only to members, who could compute the mappings anyway. |
 | R20 | **Rules that depend on the local clock**: key expiry, the 24-hour future-signature tolerance, `last_current`, `epoch_log`, `reid_undo` settlement, and the 14-day and 180-day device-state checks. A badly wrong clock (a dead CMOS battery, a manual change, unauthenticated NTP) mis-evaluates them. The app warns when the local clock is clearly behind timestamps seen in the vault, for example a head `Created` or a newest `ChangedAt` days in the future. |
-| R21 | **256-bit elliptic curves are treated as weakened.** Public guidance in December 2026 told national-security users to move off every elliptic curve except P-384 and P-521, after undisclosed classical discoveries; no break has been published. The format therefore uses P-256 only inside the ML-KEM hybrid, and Ed25519 and X25519 nowhere. P-384, P-521 and RSA ≥ 3,072 are a stopgap: if attacks on them improve, X.509 and OpenPGP slots must move to post-quantum keys as soon as those exist. Smart cards and OpenPGP keys that only support P-256, Curve25519 or Ed25519 can't be recipients. |
+| R21 | **256-bit elliptic curves are treated as weakened.** Public guidance in December 2026 told national-security users to move off every elliptic curve except P-384 and P-521, for reasons it did not state; no break has been published. The format therefore uses P-256 only inside the ML-KEM hybrid, and Ed25519 and X25519 nowhere. P-384, P-521 and RSA ≥ 3,072 are a stopgap: if attacks on them improve, X.509 and OpenPGP slots must move to post-quantum keys as soon as those exist. **Excluded keys:** smart cards and certificates that only support P-256; OpenPGP keys whose primary key is RSA below 3,072 bits or EdDSA (Ed25519, the GnuPG default), even when their encryption subkey would qualify, and OpenPGP keys that only have Curve25519 or P-256 encryption subkeys. **Hardware binding:** with a P-256 hardware key in the hybrid, protection against offline use of the slot rests on the OS keystore's protection of the ML-KEM key, because the P-256 half is considered weak. **Parameters:** the post-quantum algorithms are ML-KEM-768 and ML-DSA-65 (NIST level 3). The format does not claim CNSA 2.0 compliance, which would need ML-KEM-1024 and ML-DSA-87. |
 
 ## 16. Test vectors (to be produced with the reference implementation)
 
 | # | Content |
 |---|---|
-| T0 | Composite epoch keys: EpochSeed and EpochEcSeed → ML-DSA-65 and P-384 key pairs → `EpochVerifyKey`; a link signed and verified; a link whose ML-DSA part verifies but whose ECDSA part doesn't (and the other way round) is invalid. |
+| T0 | Composite epoch keys: EpochSeed and EpochEcSeed → ML-DSA-65 and P-384 key pairs → `EpochVerifyKey`; a link signed and verified, with **deterministic** ML-DSA and RFC 6979 ECDSA so the bytes are reproducible, plus a check that a hedged ML-DSA signature also verifies; a link whose ML-DSA part verifies but whose ECDSA part doesn't (and the other way round) is invalid. Every other vector that contains a key block, `SlotContext`, `keyblock_id` or the fingerprint is regenerated after the change to composite epoch keys. |
 | T1 | Argon2id → S → KEK → WrappedVdk for a fixed passphrase (NFC/NFD pair, non-ASCII), salt and parameters; a hint present and absent (`lp("")` = `u32(0)`); **a passphrase slot copied from epoch N into a fork core N+1′ must not unwrap** |
 | T2 | RSA-OAEP-SHA256, ECDH-ES P-384 and hybrid ML-KEM-768 + ECDH (P-256 and P-384) slots. Negative cases: explicit curve parameters, an off-curve point, a point on another curve, a compressed point, a P-256 point in a WrapAlg 2 slot, a wrong `EncryptedSecret` length, a 31-byte S, a wrong `MlKemCiphertext` length, an `MlKemPublicKey` whose hash differs from `MlKemKeySha256`, an invalid encapsulation key. |
 | T3 | OpenPGP slot (RSA-3072 and ECDH P-384). Negative cases: session-key algorithm ≠ 9, a compressed packet, SED, an extra Literal packet, an unbound encryption subkey **with no expiry**, a subkey whose binding has expired, a revocation that verifies, a revocation that does not verify, a Curve25519 or P-256 ECDH subkey, and an Ed25519 primary key. |
@@ -1343,3 +1349,17 @@ Reason: in December 2026, public guidance told national-security users to move o
 | Slot type 5 | Now reserved for a future post-quantum slot type. | §6.1 |
 | Residual risks | R13 updated; new R21. | §15 |
 | Decisions and tests | New decision O10; new T0, and T2/T3 updated. | §14, §16 |
+
+### 2026-12-07: precision items for the move off 256-bit elliptic curves
+
+These complete the previous entry. They add detail and correct claims; they don't change the construction.
+
+| Topic | Change | Section |
+|---|---|---|
+| Post-quantum claim | A vault is quantum-resistant only if every slot is a passphrase or WrapAlg 3 slot, because epoch keys are derived from the VDK. The app shows this per vault and warns on classical recipients. | §15 R13 |
+| Composite signature details | ML-DSA context string `"KeyLord v4 epoch link"`; ECDSA nonces per RFC 6979; ML-DSA and ML-KEM use the app's random source; `OS2IP` is big-endian. | §2, §5 |
+| Lineage verification cost | Pin a lineage digest; verify only links after the pinned head; rate-limit re-validation. | §9.1, §9.3 |
+| WrapAlg 3 in ECDH rules | Point validation applies to the ECDH part; automatic unlock allows WrapAlg 3; the `DeriveKeyFromHash` recipe for the hybrid; the device identity includes the ML-KEM key hash. | §6.2, §9.1, §9.3 |
+| Hardware binding | P-384 hardware keys preferred; the ML-KEM wrapping key gets the same user-presence policy; the caveat is stated. | §11.4, §15 R10, R21 |
+| Wording | Guidance reason not stated by the advisory; not CNSA 2.0; excluded OpenPGP key types listed; the cap's effect on re-founding. | §15 R5, R21, §14 O10 |
+| Test vectors | T0 uses deterministic signatures; all key-block-dependent vectors are regenerated. | §16 |
