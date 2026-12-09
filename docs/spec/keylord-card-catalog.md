@@ -131,7 +131,7 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 
 `totp` stays a single Text value: its key URI already carries every parameter.
 
-**Accepted inputs.** Besides the stored forms in the table, the editor and imports accept PuTTY private keys (`.ppk`), RFC 4716 public keys, `authorized_keys` lines (options removed), PEM certificates and PKCS#7 chains, and convert them (format spec §8.1). A key value that doesn't decode goes to a plain secret text field with a note.
+**Accepted inputs.** Besides the stored forms in the table, the editor and imports accept PuTTY private keys (`.ppk`), RFC 4716 public keys, `authorized_keys` lines (options removed), PEM certificates and PKCS#7 chains, and convert them (format spec §8.1). PuTTY keys are converted only when the user supplies their passphrase, and `.ppk` is never stored. A key value that doesn't decode goes to the card's `key_text` field with a note.
 
 **Imports and conversions.** A PEM key that is encrypted on import is converted to OpenSSH format re-encrypted with **the same passphrase**, or, if conversion isn't possible, kept as the original PEM bytes. Libraries that can't write encrypted OpenSSH keys (BouncyCastle 2.7.0 writes only unencrypted ones) make keeping the original bytes the usual path. A decrypted copy is never stored silently; storing the key unencrypted needs an explicit user choice. Group fields that are repeatable have `maxCount` 4 unless the card says otherwise.
 
@@ -164,23 +164,23 @@ Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, *
 | `kl.bank_account` | Bank account | `bank_name`: text · `holder_name`: text · `iban`: text (validator `iban`) · `bic`: text (validator `bic`) · `account_number`: text · `routing_number`: text · `url`: url R · `username`: text · `password`: text S H G |
 | `kl.identity` | Identity document | `document_type`: choice (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text · `document_number`: text · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date · `birth_date`: date · `nationality`: text |
 | `kl.wifi` | Wi-Fi network | `ssid`: text Q · `password`: text S H G · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
-| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S · `ssh_key`: ssh_key S H R (`maxCount` 4) |
+| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S · `ssh_key`: ssh_key S H R (`maxCount` 4) · `key_text`: multiline S H |
 | `kl.email_account` | Email account | `email`: email · `username`: text · `password`: text S H G · `incoming_server`: hostname · `incoming_port`: integer (1–65535) · `outgoing_server`: hostname · `outgoing_port`: integer (1–65535) |
 | `kl.license` | Software license | `product`: text · `license_key`: multiline S · `licensed_to`: text · `email`: email · `purchase_date`: date · `order_number`: text |
 | `kl.note` | Secure note | none (the record's Notes is the content) |
 | `kl.crypto_wallet` | Crypto wallet | `wallet_type`: text · `address`: text R · `seed_phrase`: multiline S · `password`: text S H G · `pin`: text S H (validator `digits`) · `derivation_path`: text |
 | `kl.api_key` | API key or token | `service`: text · `url`: url R · `key_id`: text · `api_secret`: multiline S H · `expiry_date`: date · `scopes`: multiline |
 | `kl.membership` | Membership or loyalty | `program`: text · `member_number`: text · `holder_name`: text · `pin`: text S H (validator `digits`) · `expiry_date`: date · `support_phone`: phone · `url`: url R |
-| `kl.ssh_key` | SSH key | `ssh_key`: ssh_key S H Q · `hostname`: hostname R · `username`: text |
-| `kl.certificate` | Certificate | `certificate`: x509_certificate S H · `pkcs12`: pkcs12 S H · `expiry_date`: date |
+| `kl.ssh_key` | SSH key | `ssh_key`: ssh_key S H Q · `hostname`: hostname R · `username`: text · `key_text`: multiline S H |
+| `kl.certificate` | Certificate | `certificate`: x509_certificate S H · `pkcs12`: pkcs12 S H · `expiry_date`: date · `key_text`: multiline S H |
 | `kl.database` | Database | `db_type`: choice (`postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `mongodb`, `redis`, `other`) · `hostname`: hostname · `port`: integer (1–65535) · `database_name`: text · `username`: text · `password`: text S H G · `connection_string`: multiline S |
 
 ### 5.2 Field registry
 
 Every field ID used by any card, with its single meaning and storage kind (rule R2).
 
-**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts" (rule R9): only the parts the format marks secret are masked, and its non-secret parts may be searched.
-**History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`, `ssh_key`, `certificate`, `pkcs12`.
+**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, `key_text`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts" (rule R9): only the parts the format marks secret are masked, and its non-secret parts may be searched.
+**History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`, `ssh_key`, `certificate`, `pkcs12`, `key_text`.
 
 The S and H flags in §5.1 just repeat these lists (rule R9).
 
@@ -226,6 +226,7 @@ The S and H flags in §5.1 just repeat these lists (rule R9).
 | `db_type` | Text | database engine (choice) |
 | `database_name` | Text | database or schema name |
 | `connection_string` | Text | full connection string |
+| `key_text` | Text | a key or certificate value that couldn't be decoded or converted, kept as entered (format spec §8.1) |
 | `ssh_key` | Group (`ssh_key`) | an SSH key pair with its passphrase |
 | `certificate` | Group (`x509_certificate`) | an X.509 certificate, optionally with chain and private key |
 | `pkcs12` | Group (`pkcs12`) | a PKCS#12 bundle with its password |
@@ -330,3 +331,10 @@ Catalog version 1 had not been released when the group formats and key cards wer
 | Topic | Change | Section |
 |---|---|---|
 | Accepted inputs | PuTTY, RFC 4716, `authorized_keys`, PEM and PKCS#7 inputs are converted; undecodable values go to a plain secret text field | §4.1 |
+
+### 2026-12-09: `key_text` field
+
+| Topic | Change | Section |
+|---|---|---|
+| `key_text` | New registry field (multiline, secret, history) on `kl.ssh_key`, `kl.certificate` and `kl.server`, holding key values that couldn't be decoded or converted | §4.1, §5.1, §5.2 |
+| PuTTY | Converted only with the user's passphrase; never stored as `.ppk` | §4.1 |
