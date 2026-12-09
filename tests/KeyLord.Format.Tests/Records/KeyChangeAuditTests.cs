@@ -214,6 +214,42 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
+    public void Audit_OnlyNewerOverMaxCount_MarkedOnlyNeverChecked()
+    {
+        var held = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4)]);
+        var newer = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(5)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("ssh_key", 4, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_CardChanged_EachVersionMeasuredAgainstItsOwnCard()
+    {
+        // Two values are within kl.server's maximum of 4, but over kl.ssh_key's, whose ssh_key is not repeatable.
+        var heldOnServer = Record(Server, [Pk(1), Pk(2)]);
+        var newerOnSshKeyCard = Record(SshKeyCard, [Pk(1), Pk(3)]);
+        var heldOnSshKeyCard = Record(SshKeyCard, [Pk(1), Pk(2)]);
+        var newerOnServer = Record(Server, [Pk(1), Pk(3)]);
+        var withinBoth = Record(SshKeyCard, [Pk(1)]);
+        var changedWithinBoth = Record(Server, [Pk(3)]);
+
+        var newerOver = Descendant(heldOnServer, newerOnSshKeyCard);
+        var heldOver = Descendant(heldOnSshKeyCard, newerOnServer);
+        var neitherOver = Descendant(withinBoth, changedWithinBoth);
+
+        Assert.True(newerOver.ChangedKey);
+        Assert.False(newerOver.Alert);
+        Assert.True(heldOver.ChangedKey);
+        Assert.False(heldOver.Alert);
+        Assert.True(neitherOver.ChangedKey);
+        Assert.True(neitherOver.Alert);
+    }
+
+    [Fact]
     public void Audit_NonRepeatableFieldWithTwoValues_MarkedOnlyNeverChecked()
     {
         var held = Record(SshKeyCard, [Pk(1), Pk(2)]);
