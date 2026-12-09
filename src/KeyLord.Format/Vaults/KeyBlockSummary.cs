@@ -104,7 +104,7 @@ public sealed class KeyBlockSummary
     public bool HasAttribution { get; }
 
     /// <summary>
-    /// Gets the ignorable elements at the key-block root and inside links. No signature covers them, so a member can add them;
+    /// Gets the ignorable elements anywhere in the key block. A member can add them;
     /// an application can list them (a hidden-data view) and offer to purge them with a protection change.
     /// </summary>
     public IReadOnlyList<KeyBlockUnknownElement> UnsignedUnknownElements { get; }

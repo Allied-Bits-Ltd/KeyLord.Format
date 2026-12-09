@@ -62,9 +62,9 @@ public class LineageTests
         var (core, links) = ValidChain(3);
         var otherCore2 = CoreFor(2, created: 42);
         var duplicate = MakeLink(2, Digest(otherCore2), links[0].CoreDigest, signerOf: 1);
-        var bytes = Concat(core, Lineage(RawLink(links[1]), RawLink(links[0]), RawLink(duplicate)));
+        var bytes = Concat(core, Lineage(RawLink(links[0]), RawLink(links[1]), RawLink(duplicate)));
         var block = KeyBlockFixture.Parse(bytes);
-        Assert.Equal(new uint[] { 2, 1, 2 }, block.Lineage.Select(static l => l.Epoch).ToArray());
+        Assert.Equal(new uint[] { 1, 2, 2 }, block.Lineage.Select(static l => l.Epoch).ToArray());
         AssertTampered(() => LineageValidator.Validate(VaultId, block), "The lineage epochs are not consecutive from 1.");
     }
 

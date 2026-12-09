@@ -102,7 +102,7 @@ public static class FormatLimits
     public const long MaxEpoch = 4_294_967_295L;
 
     /// <summary>
-    /// Maximum total encoded length (headers included) of the ignorable elements at the key-block root and inside links, known or not.
+    /// Maximum total encoded length (headers included) of the ignorable elements anywhere in the key block, known or not; a nested one counts with its outermost element.
     /// </summary>
     public const int MaxKeyBlockIgnorableBytes = 65_536;
 

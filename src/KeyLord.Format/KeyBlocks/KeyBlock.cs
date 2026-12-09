@@ -62,8 +62,8 @@ public sealed class KeyBlock
     public IReadOnlyList<TlvElement> UnknownElements { get; }
 
     /// <summary>
-    /// Gets the ignorable elements at the key-block root and inside links, none of which a signature covers, in file order
-    /// (root first, then the links). The key block holds at most <see cref="FormatLimits.MaxKeyBlockIgnorableBytes"/> bytes of them.
+    /// Gets the ignorable elements anywhere in the key block, outermost only, in the order root, core, slots, lineage container,
+    /// links, attribution. The key block holds at most <see cref="FormatLimits.MaxKeyBlockIgnorableBytes"/> bytes of them.
     /// </summary>
     public IReadOnlyList<KeyBlockUnknownElement> UnsignedUnknownElements { get; internal init; } = [];
 

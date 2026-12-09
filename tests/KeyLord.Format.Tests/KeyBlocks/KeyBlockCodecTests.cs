@@ -246,13 +246,13 @@ public class KeyBlockCodecTests
     }
 
     [Fact]
-    public void Parse_CoreUnknownElements_NotCountedTowardTheCap()
+    public void Parse_CoreUnknownElements_CountTowardTheCap()
     {
         var block = Parse(Concat(
-            Core(1, PassphraseSlotBytes(SlotId(1)), Bytes(0x8042, 100_000)),
+            Core(1, PassphraseSlotBytes(SlotId(1)), Bytes(0x8042, 30_000)),
             Lineage(Link(1))));
-        Assert.Equal(0, block.UnsignedUnknownBytes);
-        Assert.Empty(block.UnsignedUnknownElements);
+        Assert.Equal(30_007, block.UnsignedUnknownBytes);
+        Assert.Equal(KeyBlockUnknownLocation.Core, Assert.Single(block.UnsignedUnknownElements).Location);
     }
 
     [Fact]
@@ -270,10 +270,94 @@ public class KeyBlockCodecTests
             new KeyBlockUnknownElement[]
             {
                 new(null, 0x8001, 12),
-                new(1, 0x8002, 17),
-                new(2, 0x8003, 27),
+                new(1, 0x8002, 17, KeyBlockUnknownLocation.Link),
+                new(2, 0x8003, 27, KeyBlockUnknownLocation.Link),
             },
             summary.UnsignedUnknownElements.ToArray());
+    }
+
+    [Theory]
+    [InlineData("root")]
+    [InlineData("core")]
+    [InlineData("slot")]
+    [InlineData("lineage")]
+    [InlineData("link")]
+    [InlineData("attribution")]
+    public void Parse_PaddingAnywhere_CountsTowardTheOneCap(string place)
+    {
+        // The element is 7 header bytes plus the payload, so 65,529 payload bytes fill the cap exactly.
+        var flags = place == "attribution" ? (ushort)1 : (ushort)0;
+        var accepted = Parse(PaddedKeyBlock(place, 65_529), flags: flags);
+        Assert.Equal(65_536, accepted.UnsignedUnknownBytes);
+        Assert.Single(accepted.UnsignedUnknownElements);
+
+        var over = PaddedKeyBlock(place, 65_530);
+        AssertCategory(FormatError.Corrupt, () => Parse(over, formatMinor: 0, flags: flags));
+        AssertCategory(FormatError.UnsupportedVersion, () => Parse(over, formatMinor: 3, flags: flags));
+    }
+
+    [Fact]
+    public void Parse_PaddingInSeveralPlaces_SharesOneCap()
+    {
+        var bytes = Concat(
+            Core(1, PassphraseSlotBytes(SlotId(1), Bytes(0x8016, 20_000)), Bytes(0x8042, 20_000)),
+            Lineage(Link(1, Bytes(0x8002, 20_000)), Bytes(0x8003, 3_000)),
+            Container(0x0003, Uuid(0x0001, SlotId(9)), Int(0x0002, 2), Bytes(0x0003, 64), Bytes(0x8005, 3_000)));
+        AssertCorrupt(bytes, flags: 1);
+        var shared = Parse(
+            Concat(
+                Core(1, PassphraseSlotBytes(SlotId(1), Bytes(0x8016, 20_000)), Bytes(0x8042, 20_000)),
+                Lineage(Link(1, Bytes(0x8002, 20_000)), Bytes(0x8003, 1_000)),
+                Container(0x0003, Uuid(0x0001, SlotId(9)), Int(0x0002, 2), Bytes(0x0003, 64), Bytes(0x8005, 1_000))),
+            flags: 1);
+        Assert.Equal(
+            new[]
+            {
+                KeyBlockUnknownLocation.Core,
+                KeyBlockUnknownLocation.Slot,
+                KeyBlockUnknownLocation.Lineage,
+                KeyBlockUnknownLocation.Link,
+                KeyBlockUnknownLocation.Attribution,
+            }.OrderBy(static l => l).ToArray(),
+            shared.UnsignedUnknownElements.Select(static e => e.Location).OrderBy(static l => l).ToArray());
+        Assert.Equal(SlotId(1), shared.UnsignedUnknownElements.Single(static e => e.Location == KeyBlockUnknownLocation.Slot).SlotId);
+        Assert.Equal(1u, shared.UnsignedUnknownElements.Single(static e => e.Location == KeyBlockUnknownLocation.Link).LinkEpoch);
+    }
+
+    [Fact]
+    public void Parse_UnknownSlotTypeSpecificElements_DoNotCount()
+    {
+        var slot = SlotBytes(CommonSlot(SlotId(1), 7), Bytes(0x0071, 70_000), Bytes(0x8072, 70_000));
+        var block = Parse(Concat(Core(1, slot, PassphraseSlotBytes(SlotId(2))), Lineage(Link(1))));
+        Assert.Equal(0, block.UnsignedUnknownBytes);
+        Assert.Empty(block.UnsignedUnknownElements);
+    }
+
+    [Fact]
+    public void Parse_NestedIgnorableElement_CountsOnceWithTheOutermost()
+    {
+        var nested = Container(0x8001, Bytes(0x8002, 1_000), Bytes(0x8003, 500));
+        var block = Parse(Concat(
+            Core(1, PassphraseSlotBytes(SlotId(1)), Container(0x8042, Bytes(0x8043, 100))),
+            Lineage(Link(1)),
+            nested));
+        Assert.Equal(2, block.UnsignedUnknownElements.Count);
+        Assert.Equal(nested.Length, block.UnsignedUnknownElements.Single(static e => e.Location == KeyBlockUnknownLocation.Root).EncodedLength);
+        Assert.Equal(nested.Length + 114, block.UnsignedUnknownBytes);
+    }
+
+    private static byte[] PaddedKeyBlock(string place, int payload)
+    {
+        var padding = Bytes(0x8001, payload);
+        return place switch
+        {
+            "root" => Concat(SimpleKeyBlock(), padding),
+            "core" => Concat(Core(1, PassphraseSlotBytes(SlotId(1)), padding), Lineage(Link(1))),
+            "slot" => Concat(Core(1, PassphraseSlotBytes(SlotId(1), padding)), Lineage(Link(1))),
+            "lineage" => Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(Link(1), padding)),
+            "link" => Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(Link(1, padding))),
+            _ => Concat(SimpleKeyBlock(), Container(0x0003, Uuid(0x0001, SlotId(9)), Int(0x0002, 2), Bytes(0x0003, 64), padding)),
+        };
     }
 
     [Fact]

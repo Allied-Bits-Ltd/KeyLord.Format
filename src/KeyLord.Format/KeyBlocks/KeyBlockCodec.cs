@@ -94,7 +94,7 @@ public static class KeyBlockCodec
 
         var core = ParseCore(coreElement);
         var lineage = lineageElement.All(LinkTag).Select(ParseLink).ToArray();
-        var unsigned = CollectUnsignedUnknown(root, lineage, header.FormatMinor);
+        var unsigned = CollectUnsignedUnknown(root, core, lineageElement, lineage, attribution, header.FormatMinor);
         var coreDigest = CoreDigest.Compute(header.VaultId, core.EncodedElement.Span);
         return new KeyBlock(
             core,
@@ -229,33 +229,53 @@ public static class KeyBlockCodec
     }
 
     /// <summary>
-    /// Lists the ignorable elements at the root and inside links, and enforces the cap on their total encoded length.
-    /// Elements inside the core are signed by the core digest and are not counted.
+    /// Lists the ignorable elements anywhere in the key block (root, core, known slots, the lineage container, links and
+    /// attribution) and enforces one cap on their total encoded length. An element nested in another ignorable element counts
+    /// once, with the outermost one. The type-specific elements of a slot of an unknown type do not count.
     /// </summary>
-    private static List<KeyBlockUnknownElement> CollectUnsignedUnknown(IReadOnlyList<TlvElement> root, LineageLink[] lineage, byte formatMinor)
+    private static List<KeyBlockUnknownElement> CollectUnsignedUnknown(
+        IReadOnlyList<TlvElement> root,
+        KeyBlockCore core,
+        TlvElement lineageElement,
+        LineageLink[] lineage,
+        TlvElement? attribution,
+        byte formatMinor)
     {
         var found = new List<KeyBlockUnknownElement>();
         var total = 0L;
-        foreach (var element in root.Where(static e => e.IsIgnorable))
-        {
-            found.Add(new KeyBlockUnknownElement(null, element.Tag, element.EncodedLength));
-            total += element.EncodedLength;
-        }
 
-        foreach (var link in lineage)
+        void Add(IEnumerable<TlvElement> elements, KeyBlockUnknownLocation location, uint? linkEpoch = null, Id16? slotId = null)
         {
-            foreach (var element in link.UnknownElements)
+            foreach (var element in elements.Where(static e => e.IsIgnorable))
             {
-                found.Add(new KeyBlockUnknownElement(link.Epoch, element.Tag, element.EncodedLength));
+                found.Add(new KeyBlockUnknownElement(linkEpoch, element.Tag, element.EncodedLength, location, slotId));
                 total += element.EncodedLength;
             }
+        }
+
+        Add(root, KeyBlockUnknownLocation.Root);
+        Add(core.UnknownElements, KeyBlockUnknownLocation.Core);
+        foreach (var slot in core.Slots.Where(static s => s is not OpaqueSlot { IsKnownType: false }))
+        {
+            Add(slot.UnknownElements, KeyBlockUnknownLocation.Slot, slotId: slot.SlotId);
+        }
+
+        Add(lineageElement.Unknown, KeyBlockUnknownLocation.Lineage);
+        foreach (var link in lineage)
+        {
+            Add(link.UnknownElements, KeyBlockUnknownLocation.Link, link.Epoch);
+        }
+
+        if (attribution is not null)
+        {
+            Add(attribution.Unknown, KeyBlockUnknownLocation.Attribution);
         }
 
         if (total > FormatLimits.MaxKeyBlockIgnorableBytes)
         {
             throw new VaultFormatException(
                 formatMinor > FormatLimits.KnownFormatMinor ? FormatError.UnsupportedVersion : FormatError.Corrupt,
-                "The key block holds more than 64 KiB of unsigned ignorable elements.");
+                "The key block holds more than 64 KiB of ignorable elements.");
         }
 
         return found;
