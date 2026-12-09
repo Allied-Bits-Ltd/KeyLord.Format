@@ -9,7 +9,8 @@ using KeyLord.Format.Objects.Bodies;
 /// <summary>
 /// Writes the change log of a record edit by comparing the stored version with the edited one: the history of fields whose
 /// registry entry keeps it, and the key changes of every group field with key-bearing parts. Neither is ever copied from the
-/// edit's input, except that the edited history list is the base the new items are appended to, because the user may purge it.
+/// edit's input. The edited history list may only remove items of the stored one, because the user may purge it; any other item
+/// in it is ignored.
 /// </summary>
 internal static class RecordChangeLog
 {
@@ -19,9 +20,9 @@ internal static class RecordChangeLog
     /// <param name="catalog">The card catalog whose registry decides history and group formats.</param>
     /// <param name="now">The time of the edit.</param>
     /// <returns>
-    /// The edited version, with the edited history plus at most one new <see cref="HistoryItem"/> per 32 changed fields (oldest
-    /// items dropped above 1,000), and the stored key-change log plus the new entries (oldest dropped above 64); the key-change
-    /// container's unknown elements come from the stored version.
+    /// The edited version, with the stored history items the edited list kept (in stored order) plus at most one new
+    /// <see cref="HistoryItem"/> per 32 changed fields (oldest items dropped above 1,000), and the stored key-change log plus the
+    /// new entries (oldest dropped above 64). The unknown elements of both containers come from the stored version.
     /// </returns>
     public static RecordBody Apply(RecordBody stored, RecordBody edited, CardCatalog catalog, VaultTimestamp now)
     {
@@ -90,10 +91,23 @@ internal static class RecordChangeLog
 
         return edited with
         {
-            History = AppendHistory(edited.History, historyFields, now),
+            History = AppendHistory(KeptHistory(stored.History, edited.History), historyFields, now),
+            HistoryUnknownElements = stored.HistoryUnknownElements,
             KeyChanges = AppendKeyChanges(stored.KeyChanges, keyChanges),
             KeyChangesUnknownElements = stored.KeyChangesUnknownElements,
         };
+    }
+
+    /// <summary>
+    /// Returns a new record as a writer stores it: with empty history and key-change logs, whatever the caller supplied, including
+    /// unknown elements of either container. Its first version is the origin of its key-change chain, so no entries are added.
+    /// </summary>
+    /// <param name="record">The record as the caller supplied it.</param>
+    /// <returns>The record with empty logs.</returns>
+    public static RecordBody ForNewRecord(RecordBody record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        return record with { History = [], HistoryUnknownElements = [], KeyChanges = [], KeyChangesUnknownElements = [] };
     }
 
     /// <summary>
@@ -187,14 +201,64 @@ internal static class RecordChangeLog
         return false;
     }
 
-    private static IReadOnlyList<HistoryItem> AppendHistory(IReadOnlyList<HistoryItem> history, List<RecordField> fields, VaultTimestamp now)
+    /// <summary>
+    /// Returns the stored history items that the edited list keeps: the longest match found by walking both lists in order, each
+    /// edited item taking the next equal stored item. The result is always a subsequence of the stored list, made of the stored
+    /// instances; an edited item with no equal stored item after the previous match (a forged or reordered item) is ignored.
+    /// </summary>
+    private static List<HistoryItem> KeptHistory(IReadOnlyList<HistoryItem> stored, IReadOnlyList<HistoryItem> edited)
+    {
+        var kept = new List<HistoryItem>(Math.Min(stored.Count, edited.Count));
+        var next = 0;
+        foreach (var item in edited)
+        {
+            for (var i = next; i < stored.Count; i++)
+            {
+                if (HistoryItemsEqual(stored[i], item))
+                {
+                    kept.Add(stored[i]);
+                    next = i + 1;
+                    break;
+                }
+            }
+        }
+
+        return kept;
+    }
+
+    private static bool HistoryItemsEqual(HistoryItem a, HistoryItem b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.ChangedAt != b.ChangedAt || a.Fields.Count != b.Fields.Count || !FieldValueComparer.ElementsEqual(a.UnknownElements, b.UnknownElements))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Fields.Count; i++)
+        {
+            var x = a.Fields[i];
+            var y = b.Fields[i];
+            if (!string.Equals(x.FieldId, y.FieldId, StringComparison.Ordinal) || !FieldValueComparer.Equal(x.Value, y.Value)
+                || !FieldValueComparer.ElementsEqual(x.UnknownElements, y.UnknownElements))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static List<HistoryItem> AppendHistory(List<HistoryItem> items, List<RecordField> fields, VaultTimestamp now)
     {
         if (fields.Count == 0)
         {
-            return history;
+            return items;
         }
 
-        var items = history.ToList();
         items.AddRange(fields.Chunk(FormatLimits.MaxFieldsPerHistoryItem).Select(chunk => new HistoryItem(now, chunk)));
         if (items.Count > FormatLimits.MaxHistoryItems)
         {

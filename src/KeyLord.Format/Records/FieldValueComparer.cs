@@ -68,7 +68,8 @@ internal static class FieldValueComparer
         return true;
     }
 
-    private static bool ElementsEqual(IReadOnlyList<TlvElement> a, IReadOnlyList<TlvElement> b)
+    /// <summary>Tells whether two lists of elements are equal: tags, types, values and children, in order.</summary>
+    public static bool ElementsEqual(IReadOnlyList<TlvElement> a, IReadOnlyList<TlvElement> b)
     {
         if (a.Count != b.Count)
         {

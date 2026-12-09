@@ -20,6 +20,8 @@ public class RecordChangeLogTests
     private static readonly VaultTimestamp Earlier = new(1_750_000_000_000L);
     private static readonly VaultTimestamp Now = new(1_800_000_000_000L);
 
+    private static readonly string[] KeyThenPassword = ["ssh_key", "password"];
+
     private static readonly string[] ExpectedOrder =
         ["pkcs12.file", "ssh_key.public_key", "ssh_key.private_key", "ssh_key.public_key", "certificate.certificate"];
 
@@ -350,6 +352,143 @@ public class RecordChangeLogTests
         Assert.Equal(saved, item.ChangedAt);
         Assert.Equal(TestKeyMaterial.OpenSshPrivate(1), PartText(Assert.Single(item.Fields).Value, "private_key"));
         Assert.Equal(2, ((RecordBody)vault.Find(recordId)!.Body).KeyChanges.Count);
+    }
+
+    [Fact]
+    public void ForgedHistoryItem_Dropped_PurgeKept()
+    {
+        var first = new HistoryItem(new VaultTimestamp(1), [Field("password", new TextValue("p1"))]);
+        var second = new HistoryItem(new VaultTimestamp(2), [Field("password", new TextValue("p2"))]);
+        var stored = Record(Field("password", new TextValue("old"))) with { History = [first, second] };
+        var forged = new HistoryItem(new VaultTimestamp(3), [Field("password", new TextValue("planted"))]);
+        var rebuilt = new HistoryItem(second.ChangedAt, second.Fields.ToArray());
+        var edited = Record(Field("password", new TextValue("new"))) with { History = [forged, rebuilt, forged] };
+
+        var result = Apply(stored, edited);
+
+        Assert.Equal(2, result.History.Count);
+        Assert.Same(second, result.History[0]);
+        Assert.Equal(Now, result.History[1].ChangedAt);
+        Assert.Equal(new TextValue("old"), Assert.Single(result.History[1].Fields).Value);
+    }
+
+    [Fact]
+    public void ReorderedHistoryItems_OnlyStoredOrderKept()
+    {
+        var first = new HistoryItem(new VaultTimestamp(1), [Field("password", new TextValue("p1"))]);
+        var second = new HistoryItem(new VaultTimestamp(2), [Field("password", new TextValue("p2"))]);
+        var stored = Record(Field("username", new TextValue("u"))) with { History = [first, second] };
+        var edited = stored with { History = [second, first] };
+
+        var result = Apply(stored, edited);
+
+        Assert.Same(second, Assert.Single(result.History));
+    }
+
+    [Fact]
+    public void Save_AddRecord_CallerLogsIgnored()
+    {
+        using var tv = TestVaults.Build();
+        tv.RefreshDeviceState();
+        using var vault = RecordFixtures.Open(tv.ToBytes());
+        var body = RecordFixtures.SshRecord(TestKeyMaterial.SshKey(1)) with
+        {
+            History = [new HistoryItem(Earlier, [Field("password", new TextValue("planted"))])],
+            HistoryUnknownElements = [TlvElement.OfBytes(0x8103, new byte[] { 5 })],
+            KeyChanges = [new KeyChange(Earlier, "ssh_key", "public_key", PublicFp(7), PublicFp(1))],
+            KeyChangesUnknownElements = [TlvElement.OfBytes(0x8104, new byte[] { 6 })],
+        };
+
+        var changes = vault.BeginChanges();
+        var id = changes.AddRecord(body, null);
+        using var reopened = SaveAndReopen(vault, changes);
+
+        var saved = (RecordBody)reopened.Find(id)!.Body;
+        AssertLogsEmpty(saved);
+        Assert.Equal(TestKeyMaterial.Ed25519Line(1), PartText(saved.Fields[0].Value, "public_key"));
+    }
+
+    [Fact]
+    public void Save_UpdateOfRecordAddedInSameChangeSet_LogsEmpty()
+    {
+        using var tv = TestVaults.Build();
+        tv.RefreshDeviceState();
+        using var vault = RecordFixtures.Open(tv.ToBytes());
+
+        var changes = vault.BeginChanges();
+        var id = changes.AddRecord(RecordFixtures.SshRecord(TestKeyMaterial.SshKey(1)), null);
+        changes.Update(id, RecordFixtures.SshRecord(TestKeyMaterial.SshKey(2)) with
+        {
+            History = [new HistoryItem(Earlier, [Field("password", new TextValue("planted"))])],
+            KeyChanges = [new KeyChange(Earlier, "ssh_key", "public_key", PublicFp(7), PublicFp(2))],
+            KeyChangesUnknownElements = [TlvElement.OfBytes(0x8104, new byte[] { 6 })],
+        });
+        using var reopened = SaveAndReopen(vault, changes);
+
+        var saved = (RecordBody)reopened.Find(id)!.Body;
+        AssertLogsEmpty(saved);
+        Assert.Equal(TestKeyMaterial.Ed25519Line(2), PartText(saved.Fields[0].Value, "public_key"));
+    }
+
+    [Fact]
+    public void Save_UpdateOfRecordAddedInSameChangeSet_UndecodableKeyRefused()
+    {
+        using var tv = TestVaults.Build();
+        tv.RefreshDeviceState();
+        using var vault = RecordFixtures.Open(tv.ToBytes());
+
+        var changes = vault.BeginChanges();
+        var id = changes.AddRecord(RecordFixtures.SshRecord(TestKeyMaterial.SshKey(1)), null);
+        var pasted = new GroupValue([new GroupPart("private_key", new TextValue(TestKeyMaterial.OpenSshPrivate(1))), new GroupPart("public_key", new TextValue("hunter2"))]);
+        changes.Update(id, RecordFixtures.SshRecord(pasted));
+        using var destination = new MemoryStream();
+        var ex = Assert.Throws<EditRefusedException>(() => vault.Save(changes, TestVaults.Writer(), destination));
+
+        Assert.Equal(EditRefusal.UndecodableKeyValue, ex.Reason);
+        Assert.Equal(id, ex.ObjectId);
+    }
+
+    [Fact]
+    public void Save_TwoUpdatesOfOneRecord_LogRelativeToStoredVersion()
+    {
+        using var tv = TestVaults.Build();
+        var storedBody = RecordFixtures.SshRecord(TestKeyMaterial.SshKey(1)) with
+        {
+            Fields = [new RecordField("ssh_key", TestKeyMaterial.SshKey(1)), Field("password", new TextValue("a"))],
+        };
+        var recordId = tv.Add(tv.Info(ObjectKind.Record), storedBody);
+        tv.RefreshDeviceState();
+        using var vault = RecordFixtures.Open(tv.ToBytes());
+        var stored = (RecordBody)vault.Find(recordId)!.Body;
+
+        var changes = vault.BeginChanges();
+        changes.Update(recordId, stored with { Fields = [new RecordField("ssh_key", TestKeyMaterial.SshKey(2)), Field("password", new TextValue("b"))] });
+        changes.Update(recordId, stored with { Fields = [new RecordField("ssh_key", TestKeyMaterial.SshKey(3)), Field("password", new TextValue("c"))] });
+        using var reopened = SaveAndReopen(vault, changes);
+
+        var body = (RecordBody)reopened.Find(recordId)!.Body;
+        Assert.Equal(2, body.KeyChanges.Count);
+        AssertChange(body.KeyChanges[0], "ssh_key", "private_key", TextFp(TestKeyMaterial.OpenSshPrivate(1)), TextFp(TestKeyMaterial.OpenSshPrivate(3)));
+        AssertChange(body.KeyChanges[1], "ssh_key", "public_key", PublicFp(1), PublicFp(3));
+        var item = Assert.Single(body.History);
+        Assert.Equal(KeyThenPassword, item.Fields.Select(static f => f.FieldId).ToArray());
+        Assert.Equal(new TextValue("a"), item.Fields[1].Value);
+        Assert.Equal(TestKeyMaterial.OpenSshPrivate(1), PartText(item.Fields[0].Value, "private_key"));
+    }
+
+    private static UnlockedVault SaveAndReopen(UnlockedVault vault, VaultChangeSet changes)
+    {
+        using var destination = new MemoryStream();
+        vault.Save(changes, TestVaults.Writer(), destination);
+        return RecordFixtures.Open(destination.ToArray());
+    }
+
+    private static void AssertLogsEmpty(RecordBody body)
+    {
+        Assert.Empty(body.History);
+        Assert.Empty(body.HistoryUnknownElements);
+        Assert.Empty(body.KeyChanges);
+        Assert.Empty(body.KeyChangesUnknownElements);
     }
 
     private static RecordBody Apply(RecordBody stored, RecordBody edited) => RecordChangeLog.Apply(stored, edited, CardCatalog.Default, Now);

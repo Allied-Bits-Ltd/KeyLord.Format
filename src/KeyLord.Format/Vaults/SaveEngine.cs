@@ -149,12 +149,19 @@ internal sealed partial class SaveEngine
         {
             case AddOperation add:
                 RequireSuitableParent(add.Body.Kind, add.Parent, add.ObjectId);
-                if (add.Body is RecordBody record && RecordChangeLog.HasUndecodableKeyValue(null, record, _catalog))
+                var body = add.Body;
+                if (body is RecordBody record)
                 {
-                    throw Refused(EditRefusal.UndecodableKeyValue, add.ObjectId);
+                    if (RecordChangeLog.HasUndecodableKeyValue(null, record, _catalog))
+                    {
+                        throw Refused(EditRefusal.UndecodableKeyValue, add.ObjectId);
+                    }
+
+                    // A new record starts with empty logs; the caller's are ignored.
+                    body = RecordChangeLog.ForNewRecord(record);
                 }
 
-                AddPending(new Pending(add.ObjectId, null, add.Body.Kind, add.Body, add.Parent));
+                AddPending(new Pending(add.ObjectId, null, body.Kind, body, add.Parent));
                 break;
             case AddAttachmentOperation add:
                 RequireSuitableParent(ObjectKind.Attachment, add.RecordId, add.ObjectId);
@@ -203,15 +210,17 @@ internal sealed partial class SaveEngine
             return;
         }
 
-        // A record edit is compared with the stored version (none for a record added in this change set): new or changed key
-        // values must decode, and the history and key-change log are written here, never taken from the caller.
+        // A record edit is compared with the stored version, never with an earlier edit in this change set, so several updates of
+        // one record log the net change once. A record added in this change set has no stored version: it is written as a new
+        // record, with empty logs. New or changed key values must decode, and the logs are written here, never taken from the
+        // caller.
         var stored = pending.Stored?.Body as RecordBody;
         if (RecordChangeLog.HasUndecodableKeyValue(stored, edited, _catalog))
         {
             throw Refused(EditRefusal.UndecodableKeyValue, id);
         }
 
-        pending.Body = stored is null ? edited : RecordChangeLog.Apply(stored, edited, _catalog, _now);
+        pending.Body = stored is null ? RecordChangeLog.ForNewRecord(edited) : RecordChangeLog.Apply(stored, edited, _catalog, _now);
     }
 
     private void ApplyMove(MoveOperation move)
