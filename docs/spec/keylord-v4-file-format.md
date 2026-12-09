@@ -603,9 +603,9 @@ There are 256 possible shards. Shard `s` (0–255) holds the deleted objects who
 object_id = DerivedId(epoch, "KLDEL4" ‖ u8(s))
 ```
 
-Body: repeatable `0x0001 Entry`, each with `0x0001 ObjectId` ObjectRef, `0x0002 FinalChangeId` ChangeRef, `0x0003 DeletedAt` Timestamp. Entries are sorted by ObjectId. After a re-ID, entries move to the shard of their new first byte.
+Body: repeatable `0x0001 Entry`, each with `0x0001 ObjectId` ObjectRef, `0x0002 FinalChangeId` ChangeRef, `0x0003 DeletedAt` Timestamp. Entries are sorted by ObjectId, strictly increasing, so a shard holds at most one entry per object; a duplicate is an order violation (§4). After a re-ID, entries move to the shard of their new first byte.
 
-**Merging** is a union of the entries. A shard produces a new change only if the union actually adds entries; versions with identical entries converge on the greater one (§10.3). The same holds for ordinary saves (§9.2): a shard to which nothing is added is copied verbatim, never resealed. Entries are never removed; restoring re-creates the object instead (§8.3).
+**Merging** is a union of the entries, keyed by `ObjectId`. When the inputs hold different entries for the same `ObjectId` (in a merge, a repair's salvage, or a re-ID rebuild), the result keeps the one with the greatest (`DeletedAt`, then `FinalChangeId` as raw bytes), independent of input order. "The union adds entries" to a version means the result differs from that version's entries, by an added entry or a replaced one. A shard produces a new change only if the union actually adds entries; versions with identical entries converge on the greater one (§10.3). The same holds for ordinary saves (§9.2): a shard to which nothing is added is copied verbatim, never resealed. Entries are never removed; restoring re-creates the object instead (§8.3).
 
 **A live local object whose `object_id` appears in a merged shard**, or in entries salvaged by a repair (§9.2a, §9.4), is not hidden or left out silently. It gets the same prompt as "tombstone vs concurrent edit" (§10.3), because any member can add entries. Until the user decides, it stays live, and ChangeProtection carries it into the new epoch.
 
@@ -888,7 +888,11 @@ MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for e
 - the header `change_id`, through `MapChange`;
 - **every `ObjectRef` and every `ChangeRef` value anywhere in the plaintext** (a semantic order is never defined in terms of these values, because in-place substitution would scramble it; deleted-set shards are rebuilt, so they are the exception), including unknown elements (§4): `Parent`, `ConflictOf`, `Chunks`, `Ancestors`, deleted-set entries, `Introduced`, and future references.
 
-**How it is applied.** Re-ID is an **in-place substitution** of the 16-byte values. It never re-encodes or reorders the plaintext, so objects written non-canonically by another implementation still map identically on every device.
+**How it is applied.** Re-ID is an **in-place substitution** of the 16-byte values. It never re-encodes or reorders the plaintext, so objects written non-canonically by another implementation still map identically on every device. Plaintext that doesn't fully parse, such as a malformed group (§8.1), is walked by one fixed rule:
+- Refs are found by TLV **type** (`ObjectRef`, `ChangeRef`), not by tag, and only `Container` values are walked; the bytes of any other value are never searched.
+- A container is walked only if its direct children **parse structurally**: each has a complete TLV header, a type byte defined in §4, and a length that fits within the container. Otherwise the whole container is left unchanged, refs inside it included; its siblings and its parent are still walked.
+- Value faults (a fixed-length type with the wrong length, invalid UTF-8, a Bool other than 0 or 1) are not structural: the container is still walked.
+- A ref element whose length isn't 16 is left unchanged.
 
 **Deleted-set shards after re-ID.** Shards are rebuilt from the mapped entries. Each rebuilt shard *s* has:
 - `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `ObjectInfo`) ‖ SHA-256(canonical result `Body`))[0..16]. The result `ObjectInfo` (Lamport, the nil DeviceId, ChangedAt, `Ancestors` in their order) holds no change ID of its own, so it is fully computed before the hash. A rebuilt shard's `ObjectInfo` holds exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt` and `Ancestors` (if any), with no `WriterVersion` and no other element; its hash, like the `Body` hash, is over the complete encoded `0x0001` element, TLV header included; devices whose inputs differ in any way produce different change IDs, never one change ID with two plaintexts;
@@ -1721,3 +1725,10 @@ These settle questions the text left open while planning the implementation. Non
 | Topic | Change | Section |
 |---|---|---|
 | `ChangedAt` | Required in every `ObjectInfo`. A rebuilt shard whose inputs have none takes the new core's `Created` time, so it stays byte-identical on every device | §7.2, §9.4a, §10.3 |
+
+### 2026-12-10: re-ID of unparseable plaintext; duplicate deleted-set entries
+
+| Topic | Change | Section |
+|---|---|---|
+| Re-ID walk | Refs found by type in walked containers only; a container whose direct children don't parse structurally is left unchanged as a whole; value faults aren't structural; refs not 16 bytes long are left unchanged | §9.4a |
+| Deleted-set entries | At most one per `ObjectId`; on conflict the greatest (`DeletedAt`, `FinalChangeId`) wins in merges, salvage and rebuilds; "adds entries" includes a replaced entry | §8.4 |
