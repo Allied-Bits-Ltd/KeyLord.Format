@@ -41,7 +41,7 @@ These rules are what keep vaults from different app versions compatible. A unit 
 - **R7.** Captions, hints, field order, icons and grouping may change freely.
 
 **Secrecy**
-- **R9.** `secret` and `history` belong to the **field ID** in the registry (§5.2), not to a card, so a field is equally protected on every card. They may change only from `false` to `true`, never back. A secret field is never `searchable`.
+- **R9.** `secret` and `history` belong to the **field ID** in the registry (§5.2), not to a card, so a field is equally protected on every card. They may change only from `false` to `true`, never back. A secret field is never `searchable`. **For a `Group` field**, the registry's `secret` flag is derived ("has secret parts") and does not govern search: search and masking are decided per part, by the parts' own `secret` flags (§4.1).
 
 **Versioning**
 - **R8.** `catalogVersion` is an integer that goes up by 1 with every released change. Records store the version that last edited them (`CatalogVersion`), for diagnostics only.
@@ -112,14 +112,14 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 | `blob` | Binary | ≤ 64 KiB | import/export file, hex view |
 | `ssh_key` | Group | parts below | key type, fingerprint and comment shown; public key copyable; "export private key" and "copy as authorized_keys line" |
 | `x509_certificate` | Group | parts below | subject, issuer, validity and fingerprint shown; expiry warning; export as PEM or DER |
-| `pkcs12` | Group | parts below | the contained certificates listed after unlocking with the password; export as a `.pfx` file |
+| `pkcs12` | Group | parts below | the contained certificates listed after unlocking with the password (certificate bags only, parsed in memory, format spec §11.5); export as a `.pfx` file |
 
 **Group formats** define their parts. A part not listed is unknown (format spec §8.1).
 
 | Format | Part ID | Storage | Secret | Required | Content |
 |---|---|---|---|---|---|
 | `ssh_key` | `private_key` | Text | yes | yes | The private key in OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), optionally encrypted with its own passphrase. PEM (PKCS#1, PKCS#8) is accepted on import and converted. |
-| | `public_key` | Text | no | yes | One-line OpenSSH public key (`ssh-ed25519 AAAA… comment`). Stored so it can be shown and searched without decrypting. |
+| | `public_key` | Text | no | yes | One-line OpenSSH public key (`ssh-ed25519 AAAA… comment`). Stored so it can be shown and searched without unlocking the key's own encryption; it is still inside the sealed record. Actions derive the public key from `private_key` where possible and flag a mismatch (format spec §11.5). |
 | | `passphrase` | Text | yes | no | The key's own passphrase, if it is encrypted |
 | | `comment` | Text | no | no | The key comment |
 | `x509_certificate` | `certificate` | Binary | no | yes | The certificate, DER |
@@ -130,6 +130,8 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 | | `password` | Text | yes | no | Its password |
 
 `totp` stays a single Text value: its key URI already carries every parameter.
+
+**Imports and conversions.** A PEM key that is encrypted on import is converted to OpenSSH format re-encrypted with **the same passphrase**, or, if conversion isn't possible, kept as the original bytes. A decrypted copy is never stored silently; storing the key unencrypted needs an explicit user choice. Group fields that are repeatable have `maxCount` 4 unless the card says otherwise.
 
 ### 4.2 Restrictions
 
@@ -160,7 +162,7 @@ Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, *
 | `kl.bank_account` | Bank account | `bank_name`: text · `holder_name`: text · `iban`: text (validator `iban`) · `bic`: text (validator `bic`) · `account_number`: text · `routing_number`: text · `url`: url R · `username`: text · `password`: text S H G |
 | `kl.identity` | Identity document | `document_type`: choice (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text · `document_number`: text · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date · `birth_date`: date · `nationality`: text |
 | `kl.wifi` | Wi-Fi network | `ssid`: text Q · `password`: text S H G · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
-| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S · `ssh_key`: ssh_key S H R |
+| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S · `ssh_key`: ssh_key S H R (`maxCount` 4) |
 | `kl.email_account` | Email account | `email`: email · `username`: text · `password`: text S H G · `incoming_server`: hostname · `incoming_port`: integer (1–65535) · `outgoing_server`: hostname · `outgoing_port`: integer (1–65535) |
 | `kl.license` | Software license | `product`: text · `license_key`: multiline S · `licensed_to`: text · `email`: email · `purchase_date`: date · `order_number`: text |
 | `kl.note` | Secure note | none (the record's Notes is the content) |
@@ -175,7 +177,7 @@ Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, *
 
 Every field ID used by any card, with its single meaning and storage kind (rule R2).
 
-**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts": only the parts the format marks secret are masked, and its non-secret parts may be searched.
+**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts" (rule R9): only the parts the format marks secret are masked, and its non-secret parts may be searched.
 **History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`, `ssh_key`, `certificate`, `pkcs12`.
 
 The S and H flags in §5.1 just repeat these lists (rule R9).
@@ -268,7 +270,7 @@ These rules are restated from format spec §8.1 so that this document stands on 
    - a format changed in a way R4 disallows;
    - an option ID was removed;
    - a registry `secret` or `history` flag changed from `true` to `false`, or a secret field became `searchable`;
-   - a released part of a group format was removed, or changed storage kind, or a part's `secret` flag changed from `true` to `false`;
+   - a released part of a group format was removed, or changed storage kind, or a part's `secret` flag changed from `true` to `false`; secrecy and searchability of group fields are checked **per part**;
    - `catalogVersion` did not increase while the content changed.
 3. Every `captionKey`, `nameKey`, `hintKey` and option `labelKey` exists in the default (English) resources.
 4. The `.ek6` converter's mapping to `kl.classic` (format spec §13) round-trips one fixture of each legacy record shape.
@@ -301,3 +303,12 @@ These rules are restated from format spec §8.1 so that this document stands on 
 | New formats | `ssh_key`, `x509_certificate` and `pkcs12`, with their parts | §4.1 |
 | New cards and fields | Cards `kl.ssh_key` and `kl.certificate`; group fields `ssh_key`, `certificate`, `pkcs12`; `kl.server` gains a repeatable `ssh_key` | §5.1, §5.2, §5.3 |
 | Tests | Test 2 also checks group parts | §7 |
+
+### 2026-12-09: search, imports and limits for group fields
+
+| Topic | Change | Section |
+|---|---|---|
+| Search of group fields | The registry `secret` flag of a group field is derived and does not govern search; search and masking are per part. Test 2 checks secrecy per part. | §3 R9, §5.2, §7 |
+| Public keys | Stored public key is still inside the sealed record; actions derive it from the private key and flag mismatches. | §4.1 |
+| Imports | Encrypted PEM keys keep their passphrase protection; no silent decrypted copies. | §4.1 |
+| Limits | Repeatable group fields have `maxCount` 4. | §4.1, §5.1 |

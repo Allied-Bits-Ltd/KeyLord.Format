@@ -499,7 +499,10 @@ Record Body:
 
 Parts are sorted by raw `PartId` bytes. The catalog format of the field (card catalog §4.1) defines which parts exist, their storage kinds and which are secret. Rules:
 - **Secrecy is per part.** Secret parts are masked, never searched, never logged, and copied with clipboard auto-clear. A part the format doesn't define, or whose storage kind differs from the definition, is treated like an unknown field: masked whatever its kind, read-only, preserved and deletable.
-- **A group is one value.** Repeats, required checks, history and card changes treat the whole group as a single field value. `History` stores the whole previous group.
+- **A group is one value.** Repeats, required checks, history and card changes treat the whole group as a single field value. `History` stores the whole previous group, but a writer adds a history entry for a group only when one of its **secret** parts changes.
+- **Malformed groups.** A `Group` with a duplicate `PartId`, a nested `Group`, more than 16 parts, more than 256 KiB, or a part without exactly one value, and a `Group` inside a `CustomField`, make **that field** an unknown field: masked, read-only, preserved and deletable. The record itself stays valid; only object-level limits quarantine an object (§11.2).
+- **Staying within the object limit.** Before sealing a record that would exceed the object limit (§11.1), a writer drops the record's oldest `HistoryItem`s that hold group values and tells the user. If the record still exceeds the limit, the edit is refused and the app suggests an attachment instead.
+- **Design constraint.** Parts can't hold an `ObjectRef`, so a group format can't point at an attachment or another object. That would need a new value kind and so a new major version (§12).
 - **Empty parts are omitted;** a group with no parts left is omitted (§4).
 - `CustomField` values never use `Group`.
 
@@ -683,7 +686,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 
 1. Validate the header (§3.1).
 2. Parse the key block within the limits of §11.1. Validate the lineage (§6.5). A malformed key block is `Corrupt`; an invalid lineage is `Tampered`. **No private-key operation happens before this step.**
-   - **Cost.** When the trust store holds a pinned lineage digest (§9.3), the reader compares the file's links up to the pinned head against it, and verifies signatures only for the links after the head. A forged suffix therefore fails at its first link. Re-validating a key block already seen, identified by its digest, is rate-limited. Full verification of every link happens only for an unknown vault.
+   - **Cost.** When the trust store holds a pinned lineage digest (§9.3), the reader compares the file's links up to the pinned head against it, and verifies signatures only for the links after the head. A forged suffix therefore fails at its first link. If the digest does not match, the reader verifies the whole lineage in full and only then decides (Known, Extended or Fork); a mismatch alone is never a fork verdict. Re-validating a key block already seen, identified by its digest, is rate-limited. Full verification of every link happens only for an unknown vault.
 3. **Pre-unlock trust check** (§9.3). It gives one of:
    - **Known** (same head);
    - **Extended** (the file's lineage continues the pinned head);
@@ -762,7 +765,7 @@ Other derived-ID objects (Kinds 8 and 9) are written only at ChangeProtection an
 | Item | Purpose |
 |---|---|
 | `fingerprint` | The vault fingerprint (§6.6), and the genesis link it was computed from |
-| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned, plus `LineageDigest` = SHA-256 over the encoded links 1 to the head, used to skip re-verifying them (§9.1 step 2) |
+| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned, plus `LineageDigest` = SHA-256 over the **equality fields** of links 1 to the head (`Epoch`, `CoreDigest`, `EpochVerifyKey`, `PrevCoreDigest`, `ReId`, `IdKeyCommit` of each link, in order), never over signature bytes, because valid signatures for the same link can differ. It is used to skip re-verifying those links (§9.1 step 2). |
 | `last_current` | When this device last confirmed that its head was current: a Known open, or a sync that found no newer key block |
 | `epoch_log` | When each accepted epoch was accepted, for the rate rule |
 | `pgp_material` | Per OpenPGP identity: the newest verified binding and the verified revocations seen |
@@ -1122,7 +1125,13 @@ Sync units that fail AEAD are never stored (§10.1). Internal error details are 
 
 **Persistence and logging**
 - S, KEKs, VDKs and passphrases are never persisted.
-- Secrets are never logged.
+- Secrets are never logged. **No vault content, secret or not, is written to logs or crash reports**: not titles, usernames, URLs, certificate subjects or key comments.
+- **Derived plaintext** (search indexes, search history, previews, titles in recently-used lists, thumbnails, temporary files) is kept **in memory only** and discarded on lock or close. If an implementation persists any of it:
+  - it is sealed like the local pending change set (§9.4a): a device-local keystore key, plus a wrap under the current head's key that is replaced at every head change;
+  - it never contains secret fields or secret parts;
+  - it is rebuilt after re-ID.
+
+  Only object IDs may be persisted in plaintext. Search history is off by default. Plaintext is never written to temporary files or placed where OS indexers can read it. Exports are written only where the user chooses.
 
 **Device-key slots**
 - They are opt-in, with a warning that any process running as the user may use them.
@@ -1137,6 +1146,9 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
 - **Saving attachments:** keep only the final file name; strip path separators, `..`, drive prefixes, `:` streams, reserved device names (`CON`, `NUL`, `COM1`…), and Cc, Cf and bidi characters; never write outside the chosen folder.
 - **Launching:** attachments are never launched directly when they are executable or script types. `MediaType` is ignored when launching.
 - **Labels, titles and hints** are displayed as plain text only.
+- **Key material in group values** (`ssh_key`, `x509_certificate`, `pkcs12`) is parsed **in memory** by the format library's own parsers (for example BouncyCastle's PKCS#12, PKCS#8 and OpenSSH support, or `Pkcs12Info` without loading keys), with explicit limits on KDF work: at most 300,000 iterations for the MAC, 300,000 per key-derivation step and 1,000,000 in total. Values over a limit are not parsed; the field is shown as unreadable. Key material is **never imported into an OS key store or keychain**, not even temporarily. On macOS every .NET PFX import creates a keychain file on disk, and on Windows the default import flags create key containers on disk. Listing a PKCS#12 file's certificates reads only its certificate bags.
+- **Acting on public keys.** Actions that use a public key derive it from the private key where possible (the OpenSSH container carries the public key in clear, even when the key itself is encrypted). If the stored `public_key` part differs, the view flags the mismatch and the action warns before using it. Exports of a certificate together with a private key check that the certificate's public key matches the key.
+- **Exports** write a file only where the user chooses, keep the key's own encryption, and never put the key's passphrase or password into the same file (§15, R22).
 
 ## 12. Versioning
 
@@ -1200,7 +1212,7 @@ The converter is a separate .NET tool. It reads legacy files with SecureBlackbox
 | O6 | Tombstones | Kept indefinitely; compaction into deleted-set shards after 365 days (§8.3, §8.4) |
 | O7 | FIPS | `KdfId = 1` reserved, not implemented |
 | O8 | Conflicts | Both copies kept (deterministic copy IDs); field-level merge possible later |
-| O10 | 256-bit elliptic curves | Not trusted for the chain or for ECDH alone. Epoch keys are composite ML-DSA-65 + ECDSA P-384; ECDH uses P-384/P-521, or P-256 only inside the ML-KEM hybrid; OpenPGP needs RSA ≥ 3,072 or P-384/P-521 (§5, §6.2, §6.4, §15 R21) Not CNSA 2.0; see R21. |
+| O10 | 256-bit elliptic curves | Not trusted for the chain or for ECDH alone. Epoch keys are composite ML-DSA-65 + ECDSA P-384; ECDH uses P-384/P-521, or P-256 only inside the ML-KEM hybrid; OpenPGP needs RSA ≥ 3,072 or P-384/P-521 (§5, §6.2, §6.4, §15 R21). Not CNSA 2.0; see R21. |
 | O9 | Argon2 defaults (new) | m = 262,144 KiB (256 MiB), t = 3, p = 1 for new slots. Writers MUST NOT go below m = 65,536 KiB or t = 3. |
 
 ## 15. Accepted residual risks
@@ -1219,7 +1231,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | R8 | **Metadata** as listed in §11.3. |
 | R9 | **The sync provider controls availability.** It can delay, withhold or replay. §10.6 detects regression, divergence and freezing (eventually), but cannot prevent them. It can also keep a device waiting for the re-ID history indefinitely. No data is lost, but the device's edits stay local, under a visible "not syncing" state, until the user acts. |
 | R10 | **Device-key slots** can be used by any code running as the user unless the OS requires user presence. For WrapAlg 3, the ML-KEM key is a software key protected by the OS keystore, so code running as the user can copy it. |
-| R11 | **Managed memory** cannot guarantee erasure. Copies may reach swap, hibernation files or dumps. |
+| R11 | **Managed memory** cannot guarantee erasure. Copies may reach swap, hibernation files or dumps. Derived plaintext such as search indexes is memory-only or sealed (§11.4), and key material is never routed through OS key stores (§11.5), but in-memory copies still follow this risk. |
 | R12 | **OpenPGP slots are legacy-grade:** v4 keys, SEIPD v1, PKCS#1 v1.5 PKESK. |
 | R13 | **Quantum.** A vault is quantum-resistant, for its content **and** its chain, only if **every** slot is a passphrase slot or a hybrid device slot (WrapAlg 3). The epoch keys are derived from the VDK, so any RSA, plain ECDH (WrapAlg 2), X.509 or OpenPGP slot lets a future quantum computer recover that epoch's VDK from a captured file, and with it read the content and sign the chain; the ML-DSA half then adds nothing. Captured files already exist, for example in provider version history. The app shows per vault whether it is quantum-resistant, warns when a classical recipient is added, and MAY offer a vault policy that refuses classical recipients. Passphrase slots and AES-256 are not affected. Slot type 5 is reserved for a future post-quantum slot type, such as post-quantum certificates. |
 | R14 | **AES-GCM is not key-committing.** That is harmless while all recipients share one VDK. Revisit for any per-recipient key design. |
@@ -1230,6 +1242,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | R19 | **Inverse re-ID mappings are kept for fork switching** (`reid_undo`) back to the last settled epoch (§9.4a). They are encrypted under the current head's key, so they are exposed only to members, who could compute the mappings anyway. |
 | R20 | **Rules that depend on the local clock**: key expiry, the 24-hour future-signature tolerance, `last_current`, `epoch_log`, `reid_undo` settlement, and the 14-day and 180-day device-state checks. A badly wrong clock (a dead CMOS battery, a manual change, unauthenticated NTP) mis-evaluates them. The app warns when the local clock is clearly behind timestamps seen in the vault, for example a head `Created` or a newest `ChangedAt` days in the future. |
 | R21 | **256-bit elliptic curves are treated as weakened.** Public guidance in December 2026 told national-security users to move off every elliptic curve except P-384 and P-521, for reasons it did not state; no break has been published. The format therefore uses P-256 only inside the ML-KEM hybrid, and Ed25519 and X25519 nowhere. P-384, P-521 and RSA ≥ 3,072 are a stopgap: if attacks on them improve, X.509 and OpenPGP slots must move to post-quantum keys as soon as those exist. **Excluded keys:** smart cards and certificates that only support P-256; OpenPGP keys whose primary key is RSA below 3,072 bits or EdDSA (Ed25519, the GnuPG default), even when their encryption subkey would qualify, and OpenPGP keys that only have Curve25519 or P-256 encryption subkeys. **Hardware binding:** with a P-256 hardware key in the hybrid, protection against offline use of the slot rests on the OS keystore's protection of the ML-KEM key, because the P-256 half is considered weak. **Parameters:** the post-quantum algorithms are ML-KEM-768 and ML-DSA-65 (NIST level 3). The format does not claim CNSA 2.0 compliance, which would need ML-KEM-1024 and ML-DSA-87. |
+| R22 | **Exported keys leave the vault's protection.** Exporting a private key, PKCS#12 file or certificate writes a file outside the vault's encryption. The app warns, keeps the key's own encryption, and never writes the key's passphrase or password into the same file. SSH keys stored as content may use any algorithm, including Ed25519; R21 governs only the format's own cryptography, and the app MAY hint that a stored key uses a weakened curve. |
 
 ## 16. Test vectors (to be produced with the reference implementation)
 
@@ -1241,7 +1254,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | T3 | OpenPGP slot (RSA-3072 and ECDH P-384). Negative cases: session-key algorithm ≠ 9, a compressed packet, SED, an extra Literal packet, an unbound encryption subkey **with no expiry**, a subkey whose binding has expired, a revocation that verifies, a revocation that does not verify, a Curve25519 or P-256 ECDH subkey, and an Ed25519 primary key. |
 | T4 | Object sealing, with every input fixed |
 | T5 | A small vault: 2 folders, 3 records (one with a CustomField), an attachment of 2.5 MiB (3 chunks), a tombstone, a deleted-set shard, 2 device states, and a manifest |
-| T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change; groups: an SSH key group with a secret part, an unknown part, a part with the wrong storage kind, parts out of order or duplicated, a group in a `HistoryItem` |
+| T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change. Groups: an SSH key group with a secret part; an unknown part and a part with the wrong storage kind (masked, read-only, preserved); a duplicate `PartId`, parts out of order, a nested group, 17 parts, a part with two values, and a group in a `CustomField` (each makes that field unknown, and the record stays valid); a group in a `HistoryItem`; a record that would exceed 4 MiB through group history (oldest group history dropped). |
 | T6 | Merges: descendant; replay inside and beyond 32 ancestors; tombstone vs concurrent edit (resolution converges on both devices); tombstone vs replayed edit; equal change_id with different bytes; deterministic conflict copy made by two encoders; a far-behind loser flagged as "probably an old version" identically on both sides; a shard more than 32 Lamport behind is still unioned; concurrent Kind 8 label edits give exactly one Kind 8 object; Lamport overflow; an old-epoch descendant claim; a fork from concurrent ChangeProtection; two devices merging the same conflict concurrently converge; the same change_id under old and new key blocks is Equal; a restore after compaction survives the next sync; a malformed member version does not replace a valid record; a forged device state with an extreme Counter; **re-ID:** two devices re-ID independently and converge with no conflicts and no chunk alerts; a device behind by 2 epochs with a removal in the first maps its store and pending edits without duplicates; a device with a missing Kind 9 waits, then takes the remote as its base without losing local-only objects; an ObjectRef and a ChangeRef inside an unknown ignorable element are remapped; a 4.0 and a 4.1 encoder build the same copy; re-ID of a non-canonically written object; Kind 8 label merges identical on two devices; shards rebuilt after re-ID; device-state vectors keep advancing after a re-ID; a copy made before a re-ID is not duplicated after it; switching fork branches after applying the other branch's re-ID |
 | T7 | Negative file cases: a flipped bit in each header, core, link, slot, object-header and manifest field; a reordered, missing or extra object; `object_id` 0 in `Objects`; a recipient hash mismatch; Epoch ≥ 2³²; a hint with bidi or control characters; a `url` with `file:` or `ms-msdt:`; an attachment Name `..\x` or `CON` |
 | T8 | Trust store: Known, Extended (with added and removed identities), Unknown/TOFU, Fork, Rollback (an old signed or linked key block), a removed signer re-keying, a forged slot with a copied SlotId, a trust store with a bad HMAC; Extended blocks: an added or re-added identity, a 4,000-epoch jump, 11 epochs in 30 days, more than 30 days since the last current sync, a changed passphrase on `last_slot`; a stale trust store; a trust store without a keystore still pins; fork default by strict subset; a stripped verified revocation in Kind 8 raises an alert and is repaired, without blocking ChangeProtection; a Kind 9 IdKey that doesn't match its link's `IdKeyCommit` is `Tampered`; a passphrase `SlotId` with a changed salt counts as a new identity; a link and core `ReId` mismatch is `Tampered`; ChangeProtection with quarantined objects, both decryptable and not; a genesis mismatch with an equal head |
@@ -1387,3 +1400,18 @@ Reason: some entities consist of several values that belong together and differ 
 | Field values | New value kind `0x0015 Group`: 1–16 named parts, each holding one value of the existing kinds, with per-part secrecy defined by the catalog format | §8.1 |
 | Order and limits | Parts sorted by raw `PartId` bytes; ≤ 16 parts and ≤ 256 KiB per group | §4, §11.1 |
 | Test vectors | T5a covers groups | §16 |
+
+### 2026-12-09: handling key material and derived plaintext
+
+These add rules for how implementations handle the content that group values introduced, and settle related details. None of them changes the encrypted format.
+
+| Topic | Change | Section |
+|---|---|---|
+| Derived plaintext | Search indexes, search history, previews and similar data are memory-only, or sealed like the pending change set and free of secrets. No vault content in logs or crash reports. | §11.4 |
+| Key material | Parsed in memory with KDF limits; never imported into OS key stores; certificate listing reads certificate bags only. | §11.5 |
+| Public keys | Derived from the private key, or checked against it, before use; mismatches flagged. Certificate/key exports check the pair. | §11.5 |
+| Exports | Keep the key's own encryption; no passphrase in the same file. New residual risk R22. | §11.5, §15 |
+| Malformed groups | Make the field unknown, not the record quarantined. | §8.1 |
+| Group history and size | History entries only when a secret part changes; oldest group history dropped before exceeding the object limit. | §8.1 |
+| Lineage digest | Computed over the link equality fields, not signatures; a mismatch triggers full verification, not a fork verdict. | §9.1, §9.3 |
+| Wording | R11 updated; design constraint on references in groups; O10 punctuation. | §8.1, §14, §15 |
