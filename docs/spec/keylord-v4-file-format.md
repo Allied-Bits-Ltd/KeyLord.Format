@@ -615,7 +615,7 @@ Each device that writes keeps one state object, with the keyed derived ID `Deriv
 
 | Tag | Type | Name |
 |---|---|---|
-| `0x0001` | Int64 | `Counter`: +1 on every save by this device. Accepted jumps are ≤ 2²⁰ per received version, with checked arithmetic. |
+| `0x0001` | Int64 | `Counter`: 0 … 2⁶², +1 on every save by this device, with checked arithmetic. A version with a `Counter` outside that range, or more than 2²⁰ above the highest recorded for that device (in `device_states`, or for its own state in the trust store), is malformed and quarantined (§11.2); with nothing recorded, only the range applies. A writer whose next `Counter` would exceed 2⁶² stays at 2⁶² and raises an integrity alert, because that device's counter no longer shows freshness; it never refuses to save. |
 | `0x0002` | Int64 | `Epoch`: the epoch at save time |
 | `0x0003` | Bytes | `HeadsDigest` = SHA-256 over the sorted pairs (`object_id` ‖ head `change_id`) of all objects except device states, as seen by this device at save time. "All objects" means every object the device writes into the file, including quarantined objects it carries verbatim; device-local side versions (§10.3 row 1) are not included. |
 | `0x0004` | Int64 | `ObjectCount`: the number of objects this device held at save time, excluding the manifest and device states (Kind 6), and counting the same objects as `HeadsDigest` |
@@ -758,6 +758,7 @@ These objects are either owned by the writer or merged by union, so a writer can
   - `Ancestors` = the change ID of the damaged version, then the writer's own last known state change ID, if any.
 
   The new version descends from the damaged one, so every device takes it (§10.3 row 7). The damaged version is never kept as a valid version.
+- **Own device state missing** from the file. The writer writes a new state with `Counter` computed the same way (the trust store and every valid own version seen, plus 1; 1 only when neither exists), `Lamport` = the highest Lamport of any valid version seen for that ID, or 0, plus 1, and `Ancestors` = the writer's own last known state change ID, if any. Deleting a device's state therefore never rolls its counter back.
 - **Deleted-set shard** (quarantined, over the unknown-data limit, or squatted). The writer rebuilds the shard from:
   - the entries of the last valid version of that shard that it holds;
   - every entry of the damaged version that still parses on its own, if the damaged version passed AEAD;
@@ -1068,7 +1069,7 @@ Both repairs are written as new changes. Orphans are shown at the root without b
 ### 10.6 Completeness and freshness
 
 After every sync, a device compares the device-state objects (§8.5):
-- **Regression.** A `Counter` lower than the one recorded in `device_states` raises a regression alert.
+- **Regression.** A `Counter` lower than the one recorded in `device_states` raises a regression alert. A `Counter` equal to the recorded one at the cap (2⁶²) is not a regression.
 - **Divergence.** Two device states whose `Merged` vectors are equal (including each other's counters) have seen the same set of changes. If their `HeadsDigest`s differ, the device raises a divergence alert and fetches all objects again. `HeadsDigest`s are compared only between states with equal vectors.
 - **Freezing.**
   - If another device's state has not advanced for 14 days while this device sees the vault changing, the user is told ("device X has not synced since …").
@@ -1688,3 +1689,10 @@ These settle questions the text left open while planning the implementation. Non
 |---|---|---|
 | Key-block limit | Ignorable elements inside slots of unknown type count too, so every version computes the same total; the rest of their payload is bounded by the key-block limit. R1 updated | §4, §15 |
 | ChangeProtection | Unknown elements of the old `Attribution` are not carried over | §9.4 |
+
+### 2026-12-09: device-state counter bounds
+
+| Topic | Change | Section |
+|---|---|---|
+| `Counter` range | 0 … 2⁶²; out of range or a jump over 2²⁰ above the recorded value is quarantined; a writer at the cap stays there with an alert; equal at the cap is not a regression | §8.5, §10.6 |
+| Missing own state | Written from the trust store and valid own versions, never restarted at 1 when either exists | §9.2a |
