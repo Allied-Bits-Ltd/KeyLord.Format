@@ -18,6 +18,8 @@ public class ReIdTests
 {
     private static readonly byte[] Key = TestBytes.Seq(0x40, 32);
     private static readonly VaultTimestamp Now = new(1_800_000_000_000L);
+    private static readonly VaultTimestamp Created = new(1_750_000_000_000L);
+    private static readonly IReadOnlySet<Id16> NoDerived = new HashSet<Id16>();
     private static readonly Id16 DeviceA = Id16.Parse("aaaaaaaa-0000-4000-8000-000000000001");
     private static readonly Id16 DeviceB = Id16.Parse("bbbbbbbb-0000-4000-8000-000000000002");
 
@@ -263,7 +265,7 @@ public class ReIdTests
         var b = Input(Change(2), 4, DeviceB, 200, Enumerable.Range(0, 20).Select(i => Entry(Obj(0x22, (byte)i), Change((byte)(150 + i)), 2000 + i)).ToArray());
         var originals = a.Entries.Concat(b.Entries).ToDictionary(e => map.MapId(e.ObjectId));
 
-        var result = ShardRebuilder.Rebuild([a, b], [], Now, map);
+        var result = ShardRebuilder.Rebuild([a, b], [], Now, Created, map, NoDerived);
 
         Assert.Equal(originals.Keys.Select(FirstByte).Distinct().Order().ToArray(), result.Select(static r => r.Shard).ToArray());
         Assert.Equal(40, result.Sum(static r => r.Body.Entries.Count));
@@ -294,7 +296,7 @@ public class ReIdTests
             Input(Change(4), 3, DeviceA, 200, Entry(ObjectMappingTo(map, target, 0x13, 0), Change(52), 12)),
         };
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild(inputs, [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild(inputs, [], Now, Created, map, NoDerived));
 
         Assert.Equal(target, shard.Shard);
         Assert.Equal(ExpectedChangeId(map, shard, inputs.Select(i => map.MapChange(i.ChangeId))), shard.ChangeId);
@@ -310,7 +312,7 @@ public class ReIdTests
         var c = Input(Change(3), 5, DeviceB, 1, Entry(ObjectMappingTo(map, target, 0x13, 0), Change(52), 10));
         var d = Input(Change(4), 5, DeviceB, 1, Entry(ObjectMappingTo(map, target, 0x14, 0), Change(53), 10));
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([a, c, d, b], [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([a, c, d, b], [], Now, Created, map, NoDerived));
 
         var cd = new[] { map.MapChange(c.ChangeId), map.MapChange(d.ChangeId) }.OrderDescending().ToArray();
         Assert.Equal(new[] { map.MapChange(b.ChangeId), cd[0], cd[1], map.MapChange(a.ChangeId) }, shard.Ancestors.ToArray());
@@ -325,7 +327,7 @@ public class ReIdTests
             .Select(i => Input(Change((byte)i), i, DeviceA, i, Entry(ObjectMappingTo(map, target, 0x30, i), Change((byte)(100 + i)), i)))
             .ToArray();
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild(inputs, [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild(inputs, [], Now, Created, map, NoDerived));
 
         var expected = inputs.OrderByDescending(static i => i.Lamport).Take(32).Select(i => map.MapChange(i.ChangeId)).ToArray();
         Assert.Equal(expected, shard.Ancestors.ToArray());
@@ -370,7 +372,7 @@ public class ReIdTests
             Input(Change(3), 4, DeviceB, 2000, Entry(ObjectMappingTo(map, target, 0x13, 0), Change(52), 10)),
         };
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild(inputs, [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild(inputs, [], Now, Created, map, NoDerived));
 
         Assert.Equal(10, shard.Lamport);
         Assert.Equal(new VaultTimestamp(2000), shard.ChangedAt);
@@ -382,7 +384,7 @@ public class ReIdTests
         using var map = NewMap();
         var input = Input(Change(1), FormatLimits.MaxLamport, DeviceA, 1, Entry(Obj(0x11, 0), Change(50), 10));
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, Created, map, NoDerived));
 
         Assert.Equal(FormatLimits.MaxLamport, shard.Lamport);
     }
@@ -396,7 +398,7 @@ public class ReIdTests
         var a = Input(Change(1), 3, DeviceA, 100, Entry(x, Change(50), 10));
         var b = Input(Change(2), 4, DeviceB, 200, Entry(y, Change(51), 10));
 
-        var result = ShardRebuilder.Rebuild([a, b], [], Now, map);
+        var result = ShardRebuilder.Rebuild([a, b], [], Now, Created, map, NoDerived);
 
         Assert.Equal(2, result.Count);
         var forX = result.Single(r => r.Shard == FirstByte(map.MapId(x)));
@@ -412,7 +414,7 @@ public class ReIdTests
         using var map = NewMap();
         var added = Entry(Obj(0x11, 0), Change(50), 10);
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([], [added], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([], [added], Now, Created, map, NoDerived));
 
         Assert.Equal(1, shard.Lamport);
         Assert.Empty(shard.Ancestors);
@@ -430,7 +432,7 @@ public class ReIdTests
         var input = Input(Change(1), 3, DeviceA, 9_000_000_000_000L, Entry(ObjectMappingTo(map, target, 0x11, 0), Change(50), 10));
         var added = Entry(ObjectMappingTo(map, target, 0x12, 0), Change(51), 11);
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [added], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [added], Now, Created, map, NoDerived));
 
         Assert.Equal(Now, shard.ChangedAt);
         Assert.Equal(4, shard.Lamport);
@@ -444,7 +446,7 @@ public class ReIdTests
         using var map = NewMap();
         var input = Input(Change(1), 3, DeviceA, 100, Entry(Obj(0x11, 0), Change(50), 10));
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, Created, map, NoDerived));
 
         var info = shard.Info;
         Assert.Equal(ObjectKind.DeletedSetShard, info.Kind);
@@ -474,7 +476,7 @@ public class ReIdTests
                 Input(Change(2), 6, DeviceB, 200, Enumerable.Range(0, 30).Select(i => Entry(Obj(0x12, (byte)i), Change((byte)(i + 30)), i)).ToArray()),
             };
             var added = new[] { Entry(Obj(0x13, 0), Change(99), 5) };
-            var shards = ShardRebuilder.Rebuild(reversed ? inputs.Reverse().ToArray() : inputs, added, Now, map);
+            var shards = ShardRebuilder.Rebuild(reversed ? inputs.Reverse().ToArray() : inputs, added, Now, Created, map, NoDerived);
             return (shards, shards.Select(s => ObjectPlaintextCodec.Encode(s.Info, BodyCodec.Encode(s.Body))).ToArray());
         }
 
@@ -492,7 +494,7 @@ public class ReIdTests
         var e2 = Entry(Obj(0x11, 2), Change(51), 11);
         var valid = Input(Change(1), 6, DeviceA, 1000, e1);
 
-        var input = ShardInput.Damaged(Change(7), valid, [e1 with { DeletedAt = new VaultTimestamp(99) }, e2]);
+        var input = ShardInput.Damaged(Change(7), valid, [e1 with { DeletedAt = new VaultTimestamp(99) }, e2], NoDerived);
 
         Assert.Equal(Change(7), input.ChangeId);
         Assert.Equal(6, input.Lamport);
@@ -506,7 +508,7 @@ public class ReIdTests
     {
         var e2 = Entry(Obj(0x11, 2), Change(51), 11);
 
-        var input = ShardInput.Damaged(Change(7), null, [e2]);
+        var input = ShardInput.Damaged(Change(7), null, [e2], NoDerived);
 
         Assert.Equal(0, input.Lamport);
         Assert.Null(input.ChangedAt);
@@ -520,12 +522,12 @@ public class ReIdTests
         var e1 = Entry(Obj(0x11, 1), Change(50), 10);
         var valid = Input(Change(1), 6, DeviceA, 1000, e1);
 
-        var input = ShardInput.Damaged(Change(7), valid, [e1]);
+        var input = ShardInput.Damaged(Change(7), valid, [e1], NoDerived);
         Assert.Same(valid, input);
 
         using var map = NewMap();
-        var fromDamaged = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, map));
-        var fromValid = Assert.Single(ShardRebuilder.Rebuild([Input(Change(1), 6, DeviceA, 1000, e1)], [], Now, map));
+        var fromDamaged = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, Created, map, NoDerived));
+        var fromValid = Assert.Single(ShardRebuilder.Rebuild([Input(Change(1), 6, DeviceA, 1000, e1)], [], Now, Created, map, NoDerived));
         Assert.Equal(fromValid.ChangeId, fromDamaged.ChangeId);
         Assert.Equal(
             ObjectPlaintextCodec.Encode(fromValid.Info, BodyCodec.Encode(fromValid.Body)),
@@ -540,11 +542,11 @@ public class ReIdTests
         using var map = NewMap();
 
         // Both devices hold the same damaged version (same change ID, same salvage) but different last valid versions.
-        var onX = ShardInput.Damaged(Change(7), Input(Change(1), 4, DeviceA, 1000, e1), [e2]);
-        var onY = ShardInput.Damaged(Change(7), Input(Change(2), 6, DeviceA, 1000, e1), [e2]);
+        var onX = ShardInput.Damaged(Change(7), Input(Change(1), 4, DeviceA, 1000, e1), [e2], NoDerived);
+        var onY = ShardInput.Damaged(Change(7), Input(Change(2), 6, DeviceA, 1000, e1), [e2], NoDerived);
 
-        var x = ShardRebuilder.Rebuild([onX], [], Now, map);
-        var y = ShardRebuilder.Rebuild([onY], [], Now, map);
+        var x = ShardRebuilder.Rebuild([onX], [], Now, Created, map, NoDerived);
+        var y = ShardRebuilder.Rebuild([onY], [], Now, Created, map, NoDerived);
 
         Assert.Equal(x.Select(static s => s.Shard), y.Select(static s => s.Shard));
         for (var i = 0; i < x.Count; i++)
@@ -558,26 +560,58 @@ public class ReIdTests
     }
 
     [Fact]
-    public void Rebuild_DamagedWithoutValidVersion_Lamport1_ChangedAtNow_DamagedIsAncestor()
+    public void Rebuild_DamagedWithoutValidVersion_Lamport1_ChangedAtCoreCreated_DamagedIsAncestor()
     {
         using var map = NewMap();
-        var input = ShardInput.Damaged(Change(7), null, [Entry(Obj(0x11, 2), Change(51), 11)]);
+        var input = ShardInput.Damaged(Change(7), null, [Entry(Obj(0x11, 2), Change(51), 11)], NoDerived);
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [], Now, Created, map, NoDerived));
 
         Assert.Equal(1, shard.Lamport);
-        Assert.Equal(Now, shard.ChangedAt);
+        Assert.Equal(Created, shard.ChangedAt);
         Assert.Equal(new[] { map.MapChange(Change(7)) }, shard.Ancestors.ToArray());
+    }
+
+    [Fact]
+    public void Rebuild_DamagedOnlyInputsOnTwoDevicesAtDifferentTimes_ByteIdentical()
+    {
+        static (Id16[] ChangeIds, byte[][] Plaintexts) Run(VaultTimestamp now)
+        {
+            using var map = NewMap();
+            var input = ShardInput.Damaged(Change(7), null, [Entry(Obj(0x11, 2), Change(51), 11), Entry(Obj(0x11, 3), Change(52), 12)], NoDerived);
+            var shards = ShardRebuilder.Rebuild([input], [], now, Created, map, NoDerived);
+            Assert.All(shards, static s => Assert.Equal(Created, s.ChangedAt));
+            return (shards.Select(static s => s.ChangeId).ToArray(), shards.Select(static s => ObjectPlaintextCodec.Encode(s.Info, BodyCodec.Encode(s.Body))).ToArray());
+        }
+
+        var x = Run(Now);
+        var y = Run(new VaultTimestamp(Now.UnixMilliseconds + 86_400_000L));
+
+        Assert.NotEmpty(x.ChangeIds);
+        Assert.Equal(x.ChangeIds, y.ChangeIds);
+        Assert.Equal(x.Plaintexts, y.Plaintexts);
+    }
+
+    [Fact]
+    public void Damaged_SalvageAddsOnlyDerivedIdEntry_ValidVersionIsInput()
+    {
+        var e1 = Entry(Obj(0x11, 1), Change(50), 10);
+        var derived = Obj(0x11, 9);
+        var valid = Input(Change(1), 6, DeviceA, 1000, e1);
+
+        var input = ShardInput.Damaged(Change(7), valid, [e1, Entry(derived, Change(51), 11)], new HashSet<Id16> { derived });
+
+        Assert.Same(valid, input);
     }
 
     [Fact]
     public void Rebuild_DamagedContributingNothing_NotAnInput()
     {
         using var map = NewMap();
-        var empty = ShardInput.Damaged(Change(7), null, []);
+        var empty = ShardInput.Damaged(Change(7), null, [], NoDerived);
         var other = Input(Change(1), 3, DeviceA, 100, Entry(Obj(0x11, 0), Change(50), 10));
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([empty, other], [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([empty, other], [], Now, Created, map, NoDerived));
 
         Assert.Equal(new[] { map.MapChange(other.ChangeId) }, shard.Ancestors.ToArray());
         Assert.Equal(ExpectedChangeId(map, shard, [map.MapChange(other.ChangeId)]), shard.ChangeId);
@@ -591,7 +625,7 @@ public class ReIdTests
         var onlyDerived = Input(Change(1), 3, DeviceA, 100, Entry(derived, Change(50), 10));
         var normal = Input(Change(2), 4, DeviceA, 100, Entry(Obj(0x11, 0), Change(51), 10));
 
-        var result = ShardRebuilder.Rebuild([onlyDerived, normal], [], Now, map, new HashSet<Id16> { derived });
+        var result = ShardRebuilder.Rebuild([onlyDerived, normal], [], Now, Created, map, new HashSet<Id16> { derived });
 
         var shard = Assert.Single(result);
         Assert.DoesNotContain(shard.Body.Entries, e => e.ObjectId == map.MapId(derived));
@@ -606,7 +640,7 @@ public class ReIdTests
         var a = Input(Change(1), 3, DeviceA, 100, Entry(ObjectMappingTo(map, target, 0x11, 0), Change(50), 10));
         var b = Input(Change(1), 5, DeviceB, 100, Entry(ObjectMappingTo(map, target, 0x12, 0), Change(51), 10));
 
-        var shard = Assert.Single(ShardRebuilder.Rebuild([a, b], [], Now, map));
+        var shard = Assert.Single(ShardRebuilder.Rebuild([a, b], [], Now, Created, map, NoDerived));
 
         Assert.Equal(new[] { map.MapChange(Change(1)) }, shard.Ancestors.ToArray());
         Assert.Equal(6, shard.Lamport);

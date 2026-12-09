@@ -10,7 +10,7 @@ using KeyLord.Format.Tlv;
 /// Rebuilds the deleted-set shards under re-ID. Entries are mapped (<c>ObjectId</c> through <see cref="ReIdMap.MapId"/>,
 /// <c>FinalChangeId</c> through <see cref="ReIdMap.MapChange"/>) and regrouped by the first byte of their new identifier. A
 /// shard is built only for the numbers that receive entries. The result depends only on the inputs, the new entries, the clock
-/// value and the mapping, never on their order.
+/// values and the mapping, never on their order.
 /// </summary>
 internal static class ShardRebuilder
 {
@@ -20,21 +20,30 @@ internal static class ShardRebuilder
     /// Entries added at this ChangeProtection, unmapped (consented deletions of quarantined content objects, chunks of deleted
     /// attachments). They contribute entries but no inputs; an object already listed by an input keeps that input's entry.
     /// </param>
-    /// <param name="now">The time stamp of a rebuilt shard that receives new entries or has no input with a time stamp.</param>
+    /// <param name="now">The time stamp of a rebuilt shard that receives new entries or has no inputs.</param>
+    /// <param name="coreCreated">
+    /// The <c>Created</c> time of the new core: the time stamp of a rebuilt shard whose inputs have none (damaged shards of which
+    /// no valid version is held) and that receives no new entry. Every device holds it, so the rebuild stays byte-identical.
+    /// </param>
     /// <param name="map">The mapping of the re-ID epoch.</param>
-    /// <param name="derivedIds">The old epoch's derived identifiers; entries naming one are ignored. Null ignores none.</param>
+    /// <param name="derivedIds">
+    /// The old epoch's derived identifiers; entries naming one are dropped, so an input that lists only such entries is not an
+    /// input. Required, because every device must drop the same entries to build the same bytes.
+    /// </param>
     /// <returns>The rebuilt shards in ascending shard order.</returns>
     /// <exception cref="ArgumentException">An input is null or its Lamport value is outside 0 to 2^62.</exception>
     internal static IReadOnlyList<RebuiltShard> Rebuild(
         IReadOnlyList<ShardInput> inputs,
         IReadOnlyList<DeletedEntry> newEntries,
         VaultTimestamp now,
+        VaultTimestamp coreCreated,
         ReIdMap map,
-        IReadOnlySet<Id16>? derivedIds = null)
+        IReadOnlySet<Id16> derivedIds)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(newEntries);
         ArgumentNullException.ThrowIfNull(map);
+        ArgumentNullException.ThrowIfNull(derivedIds);
 
         var shards = new SortedDictionary<byte, ShardBuild>();
         ShardBuild For(byte shard)
@@ -91,16 +100,16 @@ internal static class ShardRebuilder
         var result = new List<RebuiltShard>(shards.Count);
         foreach (var (shard, build) in shards)
         {
-            result.Add(build.Finish(shard, now, map));
+            result.Add(build.Finish(shard, now, coreCreated, map));
         }
 
         return result;
     }
 
-    private static DeletedEntry? Mapped(DeletedEntry entry, ReIdMap map, IReadOnlySet<Id16>? derivedIds)
+    private static DeletedEntry? Mapped(DeletedEntry entry, ReIdMap map, IReadOnlySet<Id16> derivedIds)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return derivedIds?.Contains(entry.ObjectId) == true
+        return derivedIds.Contains(entry.ObjectId)
             ? null
             : new DeletedEntry(map.MapId(entry.ObjectId), map.MapChange(entry.FinalChangeId), entry.DeletedAt);
     }
@@ -160,7 +169,7 @@ internal static class ShardRebuilder
             }
         }
 
-        public RebuiltShard Finish(byte shard, VaultTimestamp now, ReIdMap map)
+        public RebuiltShard Finish(byte shard, VaultTimestamp now, VaultTimestamp coreCreated, ReIdMap map)
         {
             long lamport = 1;
             VaultTimestamp? changedAt = null;
@@ -171,9 +180,13 @@ internal static class ShardRebuilder
                 changedAt = Later(changedAt, input.ChangedAt);
             }
 
-            if (_receivesNew || changedAt is null)
+            if (_receivesNew || _inputs.Count == 0)
             {
                 changedAt = now;
+            }
+            else
+            {
+                changedAt ??= coreCreated;
             }
 
             var ancestors = VersionOrder.NewestFirst(_inputs.Select(static i => (i.Value.Lamport, i.Value.DeviceId, i.Key)));

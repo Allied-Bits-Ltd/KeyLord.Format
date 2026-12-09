@@ -23,10 +23,15 @@ internal sealed record ShardInput(Id16 ChangeId, long Lamport, Id16 DeviceId, Va
     /// <param name="damagedChangeId">The change identifier of the damaged version.</param>
     /// <param name="lastValid">The last valid version of that shard the device holds, or null.</param>
     /// <param name="salvaged">The entries of the damaged version that still parse on their own.</param>
+    /// <param name="derivedIds">
+    /// The old epoch's derived identifiers. Salvaged entries naming one are left out: the rebuild drops them anyway, so they
+    /// must not make the damaged shard an input in place of the valid version.
+    /// </param>
     /// <returns>The input. Without a valid version and without salvaged entries it has no entries, so it is not an input of any rebuilt shard.</returns>
-    internal static ShardInput Damaged(Id16 damagedChangeId, ShardInput? lastValid, IReadOnlyList<DeletedEntry> salvaged)
+    internal static ShardInput Damaged(Id16 damagedChangeId, ShardInput? lastValid, IReadOnlyList<DeletedEntry> salvaged, IReadOnlySet<Id16> derivedIds)
     {
         ArgumentNullException.ThrowIfNull(salvaged);
+        ArgumentNullException.ThrowIfNull(derivedIds);
         var entries = new List<DeletedEntry>();
         var listed = new HashSet<Id16>();
         foreach (var entry in lastValid?.Entries ?? [])
@@ -40,7 +45,7 @@ internal sealed record ShardInput(Id16 ChangeId, long Lamport, Id16 DeviceId, Va
         var validCount = entries.Count;
         foreach (var entry in salvaged)
         {
-            if (entry is not null && listed.Add(entry.ObjectId))
+            if (entry is not null && !derivedIds.Contains(entry.ObjectId) && listed.Add(entry.ObjectId))
             {
                 entries.Add(entry);
             }
