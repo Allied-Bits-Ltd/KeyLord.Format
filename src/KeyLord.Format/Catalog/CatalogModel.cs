@@ -69,6 +69,18 @@ public enum FieldFormat
     /// <summary>Opaque bytes.</summary>
     [JsonStringEnumMemberName("blob")]
     Blob,
+
+    /// <summary>An SSH key pair with its passphrase: a group of parts.</summary>
+    [JsonStringEnumMemberName("ssh_key")]
+    SshKey,
+
+    /// <summary>An X.509 certificate, optionally with chain and private key: a group of parts.</summary>
+    [JsonStringEnumMemberName("x509_certificate")]
+    X509Certificate,
+
+    /// <summary>A PKCS#12 bundle with its password: a group of parts.</summary>
+    [JsonStringEnumMemberName("pkcs12")]
+    Pkcs12,
 }
 
 /// <summary>Helpers for <see cref="FieldFormat"/>.</summary>
@@ -86,6 +98,7 @@ public static class FieldFormats
         FieldFormat.Date or FieldFormat.MonthYear or FieldFormat.DateTime => StorageKind.Date,
         FieldFormat.Boolean => StorageKind.Flag,
         FieldFormat.Blob => StorageKind.Binary,
+        FieldFormat.SshKey or FieldFormat.X509Certificate or FieldFormat.Pkcs12 => StorageKind.Group,
         _ => throw new ArgumentOutOfRangeException(nameof(format)),
     };
 
@@ -110,6 +123,9 @@ public static class FieldFormats
         FieldFormat.Choice => "choice",
         FieldFormat.Totp => "totp",
         FieldFormat.Blob => "blob",
+        FieldFormat.SshKey => "ssh_key",
+        FieldFormat.X509Certificate => "x509_certificate",
+        FieldFormat.Pkcs12 => "pkcs12",
         _ => throw new ArgumentOutOfRangeException(nameof(format)),
     };
 
@@ -178,7 +194,11 @@ public sealed record CardFieldDefinition(
     bool Searchable,
     string? Role,
     string? HintKey,
-    FieldRestrictions Restrictions);
+    FieldRestrictions Restrictions)
+{
+    /// <summary>Gets the maximum number of values: the declared <c>maxCount</c>, else 4 for a group format and 16 otherwise.</summary>
+    public int EffectiveMaxCount => Restrictions.MaxCount ?? (GroupFormats.IsGroup(Format) ? 4 : 16);
+}
 
 /// <summary>A card: one kind of record.</summary>
 /// <param name="Id">The card identifier.</param>
@@ -208,4 +228,8 @@ public sealed record FieldRegistryEntry(
     string CaptionKey,
     bool Secret,
     bool History,
-    bool Deprecated);
+    bool Deprecated)
+{
+    /// <summary>Gets the group format of a <see cref="StorageKind.Group"/> field, taken from the cards that use it; <see langword="null"/> when no card uses the field as a group.</summary>
+    public FieldFormat? GroupFormat { get; init; }
+}

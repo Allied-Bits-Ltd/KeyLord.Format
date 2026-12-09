@@ -8,7 +8,7 @@ using Xunit;
 
 public class CompatibilityTests
 {
-    // The golden file is a frozen copy of the first released catalog and is never edited. This guard fails as
+    // The golden file is a frozen copy of the catalog as released and is never edited once a release uses it. This guard fails as
     // soon as the embedded catalog drops or retypes something that was released, or changes without a version bump.
     [Fact]
     public void Compatibility_DefaultAgainstGoldenV1_Clean()
@@ -44,7 +44,7 @@ public class CompatibilityTests
             "RemovedField" => CatalogTestSupport.WithCard(golden, "kl.login", c => c with { Fields = c.Fields.Where(f => f.Id != "totp").ToList() }, 2),
             "StorageChange" => CatalogTestSupport.WithRegistry(golden, "port", e => e with { Storage = StorageKind.Text }, 2),
             "TextToInteger" => CatalogTestSupport.WithField(golden, "kl.login", "username", f => f with { Format = FieldFormat.Integer }, 2),
-            "MultilineToText" => CatalogTestSupport.WithField(golden, "kl.server", "private_key", f => f with { Format = FieldFormat.Text }, 2),
+            "MultilineToText" => CatalogTestSupport.WithField(golden, "kl.server", "key_text", f => f with { Format = FieldFormat.Text }, 2),
             "OptionRemoved" => CatalogTestSupport.WithField(
                 golden, "kl.wifi", "security", f => f with { Restrictions = f.Restrictions with { Options = f.Restrictions.Options!.Where(o => o.Id != "wep").ToList() } }, 2),
             "SecretTrueToFalse" => CatalogTestSupport.WithRegistry(golden, "password", e => e with { Secret = false }, 2),

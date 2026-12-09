@@ -4,6 +4,7 @@ namespace KeyLord.Format.Catalog;
 
 using System.Globalization;
 using System.Text;
+using KeyLord.Format.Objects;
 
 /// <summary>Checks that a catalog stays compatible with the previously released one.</summary>
 public static class CatalogCompatibility
@@ -68,7 +69,14 @@ public static class CatalogCompatibility
         {
             foreach (CardFieldDefinition field in card.Fields)
             {
-                if (field.Searchable && current.Registry.TryGetValue(field.Id, out FieldRegistryEntry? entry) && entry.Secret)
+                if (!field.Searchable || !current.Registry.TryGetValue(field.Id, out FieldRegistryEntry? entry))
+                {
+                    continue;
+                }
+
+                // Secrecy and searchability of a group field are decided per part (see CheckGroupFormats), so the
+                // registry's derived secret flag does not make a searchable group field a violation.
+                if (entry.Storage != StorageKind.Group && entry.Secret)
                 {
                     violations.Add($"Card '{card.Id}' field '{field.Id}' is secret but searchable.");
                 }
@@ -82,6 +90,45 @@ public static class CatalogCompatibility
         else if (current.CatalogVersion == previous.CatalogVersion && Canonical(previous) != Canonical(current))
         {
             violations.Add("The content changed but catalogVersion did not increase.");
+        }
+
+        return violations;
+    }
+
+    /// <summary>Compares the parts of the group formats with the previous release.</summary>
+    /// <param name="previous">The group formats of the previous release.</param>
+    /// <param name="current">The group formats to release.</param>
+    /// <returns>A description of each violation; empty when the change is allowed.</returns>
+    public static IReadOnlyList<string> CheckGroupFormats(
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> previous,
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> current)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(current);
+        List<string> violations = [];
+        foreach ((FieldFormat format, IReadOnlyList<GroupPartDefinition> oldParts) in previous)
+        {
+            string name = FieldFormats.NameOf(format);
+            current.TryGetValue(format, out IReadOnlyList<GroupPartDefinition>? newParts);
+            foreach (GroupPartDefinition old in oldParts)
+            {
+                GroupPartDefinition? now = newParts?.FirstOrDefault(p => string.Equals(p.PartId, old.PartId, StringComparison.Ordinal));
+                if (now is null)
+                {
+                    violations.Add($"Group format '{name}' lost the part '{old.PartId}'.");
+                    continue;
+                }
+
+                if (now.Storage != old.Storage)
+                {
+                    violations.Add($"Group format '{name}' part '{old.PartId}' changed its storage kind.");
+                }
+
+                if (old.Secret && !now.Secret)
+                {
+                    violations.Add($"Group format '{name}' part '{old.PartId}' is no longer secret.");
+                }
+            }
         }
 
         return violations;

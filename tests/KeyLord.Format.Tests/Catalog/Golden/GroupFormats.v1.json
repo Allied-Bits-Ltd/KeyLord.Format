@@ -1,0 +1,80 @@
+{
+  "formats": {
+    "ssh_key": [
+      {
+        "partId": "private_key",
+        "storage": "Text",
+        "secret": true,
+        "required": true,
+        "keyBearing": true
+      },
+      {
+        "partId": "public_key",
+        "storage": "Text",
+        "secret": false,
+        "required": true,
+        "keyBearing": true
+      },
+      {
+        "partId": "passphrase",
+        "storage": "Text",
+        "secret": true,
+        "required": false,
+        "keyBearing": false
+      },
+      {
+        "partId": "comment",
+        "storage": "Text",
+        "secret": false,
+        "required": false,
+        "keyBearing": false
+      }
+    ],
+    "x509_certificate": [
+      {
+        "partId": "certificate",
+        "storage": "Binary",
+        "secret": false,
+        "required": true,
+        "keyBearing": true
+      },
+      {
+        "partId": "chain",
+        "storage": "Binary",
+        "secret": false,
+        "required": false,
+        "keyBearing": true
+      },
+      {
+        "partId": "private_key",
+        "storage": "Binary",
+        "secret": true,
+        "required": false,
+        "keyBearing": true
+      },
+      {
+        "partId": "key_password",
+        "storage": "Text",
+        "secret": true,
+        "required": false,
+        "keyBearing": false
+      }
+    ],
+    "pkcs12": [
+      {
+        "partId": "file",
+        "storage": "Binary",
+        "secret": true,
+        "required": true,
+        "keyBearing": true
+      },
+      {
+        "partId": "password",
+        "storage": "Text",
+        "secret": true,
+        "required": false,
+        "keyBearing": false
+      }
+    ]
+  }
+}

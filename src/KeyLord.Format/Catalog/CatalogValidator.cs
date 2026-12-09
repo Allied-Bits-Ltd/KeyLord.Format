@@ -45,6 +45,12 @@ public static partial class CatalogValidator
                 problems.Add($"Registry field '{entry.Id}' has an unknown storage kind.");
             }
 
+            if (entry.Storage == StorageKind.Group && entry.GroupFormat is FieldFormat groupFormat
+                && entry.Secret != GroupFormats.PartsOf(groupFormat).Any(p => p.Secret))
+            {
+                problems.Add($"Registry field '{entry.Id}' must be secret exactly when its group format has a secret part.");
+            }
+
             if (entry.CaptionKey != "field." + entry.Id)
             {
                 problems.Add($"Registry field '{entry.Id}' must have the caption key 'field.{entry.Id}'.");
@@ -109,12 +115,28 @@ public static partial class CatalogValidator
             }
             else
             {
-                if (formatKnown && FieldFormats.StorageOf(field.Format) != entry.Storage)
+                bool groupFormat = formatKnown && GroupFormats.IsGroup(field.Format);
+                bool groupEntry = entry.Storage == StorageKind.Group;
+                if (groupFormat && !groupEntry)
+                {
+                    problems.Add($"{where} uses a group format but the registry field is not a Group.");
+                }
+                else if (groupEntry && !groupFormat)
+                {
+                    problems.Add($"{where} is a Group in the registry but its format is not a group format.");
+                }
+                else if (formatKnown && FieldFormats.StorageOf(field.Format) != entry.Storage)
                 {
                     problems.Add($"{where} has a format whose storage kind differs from the registry.");
                 }
 
-                if (entry.Secret && field.Searchable)
+                if (groupFormat && groupEntry && entry.GroupFormat != field.Format)
+                {
+                    problems.Add($"{where} uses a group format that differs from the other cards that use the field.");
+                }
+
+                // A group field's secret flag means "has secret parts"; search and masking are decided per part.
+                if (entry.Secret && field.Searchable && !groupEntry)
                 {
                     problems.Add($"{where} is secret and must not be searchable.");
                 }

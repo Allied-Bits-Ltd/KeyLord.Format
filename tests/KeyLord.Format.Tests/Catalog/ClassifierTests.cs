@@ -46,6 +46,17 @@ public class ClassifierTests
     }
 
     [Fact]
+    public void Record_WithLegacyPrivateKeyField_ClassifiedOtherUnknownField()
+    {
+        ClassifiedField field = Classify(Record("kl.server", Text("private_key", "-----BEGIN KEY-----"))).Single();
+
+        Assert.Equal(FieldPlacement.OtherUnknownField, field.Placement);
+        Assert.True(field.Masked);
+        Assert.False(field.Editable);
+        Assert.False(field.Searchable);
+    }
+
+    [Fact]
     public void Classify_KindMismatch_OtherKindMismatch()
     {
         ClassifiedField field = Classify(Record("kl.login", new RecordField("password", new IntegerValue(1)))).Single();

@@ -12,14 +12,16 @@ public class CatalogTests
     [
         "kl.classic", "kl.login", "kl.payment_card", "kl.bank_account", "kl.identity", "kl.wifi", "kl.server",
         "kl.email_account", "kl.license", "kl.note", "kl.crypto_wallet", "kl.api_key", "kl.membership", "kl.database",
+        "kl.ssh_key", "kl.certificate",
     ];
 
     private static readonly string[] SecretIds =
     [
-        "password", "totp", "card_number", "cvv", "pin", "private_key", "license_key", "seed_phrase", "api_secret", "connection_string",
+        "password", "totp", "card_number", "cvv", "pin", "license_key", "seed_phrase", "api_secret", "connection_string",
+        "key_text", "ssh_key", "certificate", "pkcs12",
     ];
 
-    private static readonly string[] HistoryIds = ["password", "pin", "api_secret"];
+    private static readonly string[] HistoryIds = ["password", "pin", "api_secret", "ssh_key", "certificate", "pkcs12", "key_text"];
 
     // Row form: "<card id>|<field>:<format>[:<flags>],..." where the flags are R repeatable, Q required,
     // S secret, H history, G generator.
@@ -31,7 +33,7 @@ public class CatalogTests
         "kl.bank_account|bank_name:text,holder_name:text,iban:text,bic:text,account_number:text,routing_number:text,url:url:R,username:text,password:text:SHG",
         "kl.identity|document_type:choice,full_name:text,document_number:text,issuing_authority:text,issue_date:date,expiry_date:date,birth_date:date,nationality:text",
         "kl.wifi|ssid:text:Q,password:text:SHG,security:choice",
-        "kl.server|hostname:hostname:R,port:integer,protocol:choice,username:text,password:text:SHG,private_key:multiline:S",
+        "kl.server|hostname:hostname:R,port:integer,protocol:choice,username:text,password:text:SHG,ssh_key:ssh_key:SHR,key_text:multiline:SH",
         "kl.email_account|email:email,username:text,password:text:SHG,incoming_server:hostname,incoming_port:integer,outgoing_server:hostname,outgoing_port:integer",
         "kl.license|product:text,license_key:multiline:S,licensed_to:text,email:email,purchase_date:date,order_number:text",
         "kl.note|",
@@ -39,6 +41,22 @@ public class CatalogTests
         "kl.api_key|service:text,url:url:R,key_id:text,api_secret:multiline:SH,expiry_date:date,scopes:multiline",
         "kl.membership|program:text,member_number:text,holder_name:text,pin:text:SH,expiry_date:date,support_phone:phone,url:url:R",
         "kl.database|db_type:choice,hostname:hostname,port:integer,database_name:text,username:text,password:text:SHG,connection_string:multiline:S",
+        "kl.ssh_key|ssh_key:ssh_key:SHQ,hostname:hostname:R,username:text,key_text:multiline:SH",
+        "kl.certificate|certificate:x509_certificate:SH,pkcs12:pkcs12:SH,expiry_date:date,key_text:multiline:SH",
+    };
+
+    public static TheoryData<string, string, StorageKind, bool, bool, bool> PartRows() => new()
+    {
+        { "ssh_key", "private_key", StorageKind.Text, true, true, true },
+        { "ssh_key", "public_key", StorageKind.Text, false, true, true },
+        { "ssh_key", "passphrase", StorageKind.Text, true, false, false },
+        { "ssh_key", "comment", StorageKind.Text, false, false, false },
+        { "x509_certificate", "certificate", StorageKind.Binary, false, true, true },
+        { "x509_certificate", "chain", StorageKind.Binary, false, false, true },
+        { "x509_certificate", "private_key", StorageKind.Binary, true, false, true },
+        { "x509_certificate", "key_password", StorageKind.Text, true, false, false },
+        { "pkcs12", "file", StorageKind.Binary, true, true, true },
+        { "pkcs12", "password", StorageKind.Text, true, false, false },
     };
 
     [Fact]
@@ -51,7 +69,7 @@ public class CatalogTests
     }
 
     [Fact]
-    public void Default_Has14SpecCards()
+    public void Default_HasSpecCards()
     {
         Assert.Equal(CardIds.Order(StringComparer.Ordinal), CardCatalog.Default.Cards.Select(c => c.Id).Order(StringComparer.Ordinal));
         Assert.NotNull(CardCatalog.Default.FindCard("kl.wifi"));
@@ -73,12 +91,16 @@ public class CatalogTests
     {
         IReadOnlyDictionary<string, FieldRegistryEntry> registry = CardCatalog.Default.Registry;
 
-        Assert.Equal(56, registry.Count);
+        Assert.Equal(59, registry.Count);
         string[] dates = ["card_expiry", "issue_date", "expiry_date", "birth_date", "purchase_date"];
         string[] integers = ["port", "incoming_port", "outgoing_port"];
+        string[] groups = ["ssh_key", "certificate", "pkcs12"];
         foreach (FieldRegistryEntry entry in registry.Values)
         {
-            StorageKind expected = dates.Contains(entry.Id) ? StorageKind.Date : integers.Contains(entry.Id) ? StorageKind.Integer : StorageKind.Text;
+            StorageKind expected = dates.Contains(entry.Id) ? StorageKind.Date
+                : integers.Contains(entry.Id) ? StorageKind.Integer
+                : groups.Contains(entry.Id) ? StorageKind.Group
+                : StorageKind.Text;
             Assert.Equal(expected, entry.Storage);
         }
     }
@@ -91,7 +113,7 @@ public class CatalogTests
             ["accounts"] = ["kl.classic", "kl.login", "kl.email_account", "kl.api_key"],
             ["finance"] = ["kl.payment_card", "kl.bank_account", "kl.crypto_wallet"],
             ["identity"] = ["kl.identity", "kl.membership"],
-            ["infrastructure"] = ["kl.wifi", "kl.server", "kl.database"],
+            ["infrastructure"] = ["kl.wifi", "kl.server", "kl.database", "kl.ssh_key", "kl.certificate"],
             ["other"] = ["kl.license", "kl.note"],
         };
 
@@ -101,7 +123,7 @@ public class CatalogTests
             Assert.Equal(ids.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
         }
 
-        Assert.Equal(14, CardCatalog.Default.Cards.Count);
+        Assert.Equal(16, CardCatalog.Default.Cards.Count);
     }
 
     [Theory]
@@ -131,7 +153,7 @@ public class CatalogTests
             Assert.Equal(flags.Contains('G'), field.Generator);
             Assert.Equal(flags.Contains('S'), entry.Secret);
             Assert.Equal(flags.Contains('H'), entry.History);
-            Assert.Equal(!entry.Secret, field.Searchable);
+            Assert.Equal(!entry.Secret || entry.Storage == StorageKind.Group, field.Searchable);
         }
     }
 
@@ -264,8 +286,233 @@ public class CatalogTests
     [InlineData(FieldFormat.Choice, StorageKind.Text)]
     [InlineData(FieldFormat.Totp, StorageKind.Text)]
     [InlineData(FieldFormat.Blob, StorageKind.Binary)]
+    [InlineData(FieldFormat.SshKey, StorageKind.Group)]
+    [InlineData(FieldFormat.X509Certificate, StorageKind.Group)]
+    [InlineData(FieldFormat.Pkcs12, StorageKind.Group)]
     public void StorageOf_MatchesSpecTable(FieldFormat format, StorageKind expected)
     {
         Assert.Equal(expected, FieldFormats.StorageOf(format));
+    }
+
+    [Fact]
+    public void Default_HasSshKeyAndCertificateCards_InInfrastructure()
+    {
+        CardDefinition ssh = CardCatalog.Default.FindCard("kl.ssh_key")!;
+        CardDefinition certificate = CardCatalog.Default.FindCard("kl.certificate")!;
+
+        Assert.Equal("infrastructure", ssh.Category);
+        Assert.Equal("infrastructure", certificate.Category);
+        Assert.True(ssh.Fields.Single(f => f.Id == "ssh_key").Required);
+        Assert.True(ssh.Fields.Single(f => f.Id == "hostname").Repeatable);
+        Assert.All(ssh.Fields.Concat(certificate.Fields).Where(f => f.Id is "ssh_key" or "certificate" or "pkcs12"), f => Assert.True(f.Searchable));
+    }
+
+    [Fact]
+    public void Registry_GroupFields_GroupStorageSecretHistoryAndFormat()
+    {
+        (string Id, FieldFormat Format)[] groups = [("ssh_key", FieldFormat.SshKey), ("certificate", FieldFormat.X509Certificate), ("pkcs12", FieldFormat.Pkcs12)];
+        foreach ((string id, FieldFormat format) in groups)
+        {
+            FieldRegistryEntry entry = CardCatalog.Default.Registry[id];
+            Assert.Equal(StorageKind.Group, entry.Storage);
+            Assert.True(entry.Secret);
+            Assert.True(entry.History);
+            Assert.Equal(format, entry.GroupFormat);
+        }
+
+        Assert.Null(CardCatalog.Default.Registry["password"].GroupFormat);
+        FieldRegistryEntry keyText = CardCatalog.Default.Registry["key_text"];
+        Assert.Equal(StorageKind.Text, keyText.Storage);
+        Assert.True(keyText.Secret);
+        Assert.True(keyText.History);
+    }
+
+    [Fact]
+    public void Server_SshKey_RepeatableMaxCount4()
+    {
+        CardFieldDefinition field = CardCatalog.Default.FindCard("kl.server")!.Fields.Single(f => f.Id == "ssh_key");
+
+        Assert.True(field.Repeatable);
+        Assert.Equal(FieldFormat.SshKey, field.Format);
+        Assert.Equal(4, field.Restrictions.MaxCount);
+        Assert.Equal(4, field.EffectiveMaxCount);
+    }
+
+    [Fact]
+    public void EffectiveMaxCount_DefaultsByGroupOrNot()
+    {
+        CardFieldDefinition hostname = CardCatalog.Default.FindCard("kl.server")!.Fields.Single(f => f.Id == "hostname");
+        CardFieldDefinition group = CardCatalog.Default.FindCard("kl.server")!.Fields.Single(f => f.Id == "ssh_key");
+
+        Assert.Equal(16, hostname.EffectiveMaxCount);
+        Assert.Equal(4, (group with { Restrictions = group.Restrictions with { MaxCount = null } }).EffectiveMaxCount);
+        Assert.Equal(7, (group with { Restrictions = group.Restrictions with { MaxCount = 7 } }).EffectiveMaxCount);
+    }
+
+    [Theory]
+    [InlineData("kl.ssh_key")]
+    [InlineData("kl.certificate")]
+    [InlineData("kl.server")]
+    public void KeyCards_HaveKeyTextMultilineSecretHistory(string cardId)
+    {
+        CardFieldDefinition field = CardCatalog.Default.FindCard(cardId)!.Fields.Single(f => f.Id == "key_text");
+        FieldRegistryEntry entry = CardCatalog.Default.Registry["key_text"];
+
+        Assert.Equal(FieldFormat.Multiline, field.Format);
+        Assert.False(field.Searchable);
+        Assert.False(field.Repeatable);
+        Assert.True(entry.Secret);
+        Assert.True(entry.History);
+    }
+
+    [Fact]
+    public void Registry_HasNoPlainPrivateKey_ServerHasNoPrivateKeyField()
+    {
+        Assert.False(CardCatalog.Default.Registry.ContainsKey("private_key"));
+        Assert.DoesNotContain(CardCatalog.Default.Cards.SelectMany(c => c.Fields), f => f.Id == "private_key");
+    }
+
+    [Theory]
+    [MemberData(nameof(PartRows))]
+    public void GroupFormats_PartsMatchFormatTable(string format, string partId, StorageKind storage, bool secret, bool required, bool keyBearing)
+    {
+        Assert.True(FieldFormats.TryParse(format, out FieldFormat parsed));
+        Assert.True(GroupFormats.IsGroup(parsed));
+
+        GroupPartDefinition part = Assert.Single(GroupFormats.PartsOf(parsed), p => p.PartId == partId);
+
+        Assert.Equal(new GroupPartDefinition(partId, storage, secret, required, keyBearing), part);
+    }
+
+    [Fact]
+    public void GroupFormats_HaveExactlyTheTenTableParts_AndNonGroupFormatsNone()
+    {
+        Assert.Equal(10, GroupFormats.All.Values.Sum(parts => parts.Count));
+        Assert.Equal(3, GroupFormats.All.Count);
+        Assert.False(GroupFormats.IsGroup(FieldFormat.Text));
+        Assert.False(GroupFormats.IsGroup(FieldFormat.Blob));
+        Assert.Empty(GroupFormats.PartsOf(FieldFormat.Text));
+    }
+
+    [Fact]
+    public void Validate_Default_NoErrors()
+    {
+        Assert.Empty(CatalogValidator.Validate(CardCatalog.Default));
+    }
+
+    [Theory]
+    [InlineData("group_format_on_text_field")]
+    [InlineData("cards_disagree_on_group_format")]
+    [InlineData("group_secret_not_derived")]
+    [InlineData("pattern_on_group")]
+    public void Validate_GroupRuleBroken_ReportsError(string mutation)
+    {
+        CardCatalog source = CardCatalog.Default;
+        CardCatalog mutated = mutation switch
+        {
+            "group_format_on_text_field" => CatalogTestSupport.WithField(source, "kl.login", "username", f => f with { Format = FieldFormat.SshKey }),
+            "cards_disagree_on_group_format" => CatalogTestSupport.WithField(source, "kl.server", "ssh_key", f => f with { Format = FieldFormat.Pkcs12 }),
+            "group_secret_not_derived" => CatalogTestSupport.WithRegistry(source, "pkcs12", e => e with { Secret = false }),
+            "pattern_on_group" => CatalogTestSupport.WithField(source, "kl.ssh_key", "ssh_key", f => f with { Restrictions = f.Restrictions with { Pattern = "^a$" } }),
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
+        };
+
+        Assert.NotEmpty(CatalogValidator.Validate(mutated));
+    }
+
+    [Fact]
+    public void Validate_GroupRegistryEntryOnTextFormatField_Reported()
+    {
+        CardCatalog mutated = CatalogTestSupport.WithField(CardCatalog.Default, "kl.certificate", "pkcs12", f => f with { Format = FieldFormat.Multiline });
+
+        Assert.Contains(CatalogValidator.Validate(mutated), p => p.Contains("group", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Validate_SecretGroupFieldSearchable_NotAnError()
+    {
+        Assert.True(CardCatalog.Default.FindCard("kl.ssh_key")!.Fields.Single(f => f.Id == "ssh_key").Searchable);
+        Assert.Empty(CatalogValidator.Validate(CardCatalog.Default));
+    }
+
+    [Fact]
+    public void Load_StorageGroup_Parses()
+    {
+        const string Json = """
+            {
+              "catalogVersion": 1,
+              "registry": [
+                { "id": "keys", "storage": "Group", "captionKey": "field.keys", "secret": true, "history": true, "deprecated": false }
+              ],
+              "cards": [
+                {
+                  "id": "kl.keys", "nameKey": "card.keys.name", "iconKey": null, "category": "other", "deprecated": false,
+                  "fields": [
+                    { "id": "keys", "captionKey": null, "format": "ssh_key", "required": false, "repeatable": false, "generator": false,
+                      "searchable": true, "role": null, "hintKey": null, "restrictions": {} }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        CardCatalog catalog = CatalogTestSupport.LoadText(Json);
+
+        Assert.Equal(StorageKind.Group, catalog.Registry["keys"].Storage);
+        Assert.Equal(FieldFormat.SshKey, catalog.Registry["keys"].GroupFormat);
+        Assert.Empty(CatalogValidator.Validate(catalog));
+    }
+
+    [Fact]
+    public void CheckGroupFormats_CodeMatchesGolden()
+    {
+        Assert.Empty(CatalogCompatibility.CheckGroupFormats(CatalogTestSupport.LoadGoldenGroupFormats(), GroupFormats.All));
+    }
+
+    [Theory]
+    [InlineData("part_removed")]
+    [InlineData("part_storage_changed")]
+    [InlineData("part_secret_true_to_false")]
+    public void CheckGroupFormats_ForbiddenChange_Reported(string mutation)
+    {
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> golden = CatalogTestSupport.LoadGoldenGroupFormats();
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> mutated = mutation switch
+        {
+            "part_removed" => CatalogTestSupport.MutateParts(golden, FieldFormat.SshKey, parts => parts.Where(p => p.PartId != "comment").ToList()),
+            "part_storage_changed" => CatalogTestSupport.MutateParts(golden, FieldFormat.SshKey, parts => parts.Select(p => p.PartId == "comment" ? p with { Storage = StorageKind.Binary } : p).ToList()),
+            "part_secret_true_to_false" => CatalogTestSupport.MutateParts(golden, FieldFormat.SshKey, parts => parts.Select(p => p.PartId == "passphrase" ? p with { Secret = false } : p).ToList()),
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation)),
+        };
+
+        Assert.NotEmpty(CatalogCompatibility.CheckGroupFormats(golden, mutated));
+    }
+
+    [Fact]
+    public void CheckGroupFormats_FormatRemoved_Reported()
+    {
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> golden = CatalogTestSupport.LoadGoldenGroupFormats();
+        Dictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> current = golden.Where(kv => kv.Key != FieldFormat.Pkcs12).ToDictionary(kv => kv.Key, kv => kv.Value);
+
+        Assert.Equal(2, CatalogCompatibility.CheckGroupFormats(golden, current).Count);
+    }
+
+    [Fact]
+    public void CheckGroupFormats_PartAdded_Allowed()
+    {
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> golden = CatalogTestSupport.LoadGoldenGroupFormats();
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> grown = CatalogTestSupport.MutateParts(
+            golden, FieldFormat.Pkcs12, parts => parts.Append(new GroupPartDefinition("note", StorageKind.Text, false, false, false)).ToList());
+
+        Assert.Empty(CatalogCompatibility.CheckGroupFormats(golden, grown));
+    }
+
+    [Fact]
+    public void CheckGroupFormats_PartSecretFalseToTrue_Allowed()
+    {
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> golden = CatalogTestSupport.LoadGoldenGroupFormats();
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> stricter = CatalogTestSupport.MutateParts(
+            golden, FieldFormat.SshKey, parts => parts.Select(p => p.PartId == "comment" ? p with { Secret = true } : p).ToList());
+
+        Assert.Empty(CatalogCompatibility.CheckGroupFormats(golden, stricter));
     }
 }

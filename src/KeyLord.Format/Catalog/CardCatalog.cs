@@ -20,15 +20,31 @@ public sealed class CardCatalog
         IReadOnlyList<CardDefinition> cards)
     {
         CatalogVersion = catalogVersion;
-        RegistryEntries = registryEntries;
         Cards = cards;
 
-        Dictionary<string, FieldRegistryEntry> registry = new(StringComparer.Ordinal);
-        foreach (FieldRegistryEntry entry in registryEntries)
+        // A group field's format comes from the first card that uses it as a group; the validator checks the others agree.
+        Dictionary<string, FieldFormat> groupFormats = new(StringComparer.Ordinal);
+        foreach (CardDefinition card in cards)
         {
+            foreach (CardFieldDefinition field in card.Fields)
+            {
+                if (GroupFormats.IsGroup(field.Format))
+                {
+                    groupFormats.TryAdd(field.Id, field.Format);
+                }
+            }
+        }
+
+        List<FieldRegistryEntry> entries = new(registryEntries.Count);
+        Dictionary<string, FieldRegistryEntry> registry = new(StringComparer.Ordinal);
+        foreach (FieldRegistryEntry source in registryEntries)
+        {
+            FieldRegistryEntry entry = source with { GroupFormat = groupFormats.TryGetValue(source.Id, out FieldFormat format) ? format : null };
+            entries.Add(entry);
             registry.TryAdd(entry.Id, entry);
         }
 
+        RegistryEntries = entries;
         Registry = registry;
 
         _cardsById = new Dictionary<string, CardDefinition>(StringComparer.Ordinal);
@@ -160,6 +176,7 @@ public sealed class CardCatalog
         "Flag" => StorageKind.Flag,
         "Date" => StorageKind.Date,
         "Binary" => StorageKind.Binary,
+        "Group" => StorageKind.Group,
         _ => throw new InvalidDataException("The card catalog names an unknown storage kind."),
     };
 }

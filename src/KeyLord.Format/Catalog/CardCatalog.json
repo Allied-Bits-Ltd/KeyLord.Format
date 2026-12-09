@@ -282,11 +282,35 @@
       "deprecated": false
     },
     {
-      "id": "private_key",
-      "storage": "Text",
-      "captionKey": "field.private_key",
+      "id": "ssh_key",
+      "storage": "Group",
+      "captionKey": "field.ssh_key",
       "secret": true,
-      "history": false,
+      "history": true,
+      "deprecated": false
+    },
+    {
+      "id": "certificate",
+      "storage": "Group",
+      "captionKey": "field.certificate",
+      "secret": true,
+      "history": true,
+      "deprecated": false
+    },
+    {
+      "id": "pkcs12",
+      "storage": "Group",
+      "captionKey": "field.pkcs12",
+      "secret": true,
+      "history": true,
+      "deprecated": false
+    },
+    {
+      "id": "key_text",
+      "storage": "Text",
+      "captionKey": "field.key_text",
+      "secret": true,
+      "history": true,
       "deprecated": false
     },
     {
@@ -1112,7 +1136,21 @@
           "restrictions": {}
         },
         {
-          "id": "private_key",
+          "id": "ssh_key",
+          "captionKey": null,
+          "format": "ssh_key",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {
+            "maxCount": 4
+          }
+        },
+        {
+          "id": "key_text",
           "captionKey": null,
           "format": "multiline",
           "required": false,
@@ -1695,6 +1733,120 @@
         },
         {
           "id": "connection_string",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.ssh_key",
+      "nameKey": "card.ssh_key.name",
+      "iconKey": null,
+      "category": "infrastructure",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "ssh_key",
+          "captionKey": null,
+          "format": "ssh_key",
+          "required": true,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "hostname",
+          "captionKey": null,
+          "format": "hostname",
+          "required": false,
+          "repeatable": true,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "username",
+          "captionKey": null,
+          "format": "text",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": "username",
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "key_text",
+          "captionKey": null,
+          "format": "multiline",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": false,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        }
+      ]
+    },
+    {
+      "id": "kl.certificate",
+      "nameKey": "card.certificate.name",
+      "iconKey": null,
+      "category": "infrastructure",
+      "deprecated": false,
+      "fields": [
+        {
+          "id": "certificate",
+          "captionKey": null,
+          "format": "x509_certificate",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "pkcs12",
+          "captionKey": null,
+          "format": "pkcs12",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "expiry_date",
+          "captionKey": null,
+          "format": "date",
+          "required": false,
+          "repeatable": false,
+          "generator": false,
+          "searchable": true,
+          "role": null,
+          "hintKey": null,
+          "restrictions": {}
+        },
+        {
+          "id": "key_text",
           "captionKey": null,
           "format": "multiline",
           "required": false,

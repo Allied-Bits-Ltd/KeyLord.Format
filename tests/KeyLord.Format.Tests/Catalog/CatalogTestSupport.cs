@@ -2,7 +2,9 @@
 
 namespace KeyLord.Format.Tests.Catalog;
 
+using System.Text.Json;
 using KeyLord.Format.Catalog;
+using KeyLord.Format.Objects;
 
 internal static class CatalogTestSupport
 {
@@ -59,5 +61,38 @@ internal static class CatalogTestSupport
     public static CardCatalog WithRegistry(CardCatalog source, string fieldId, Func<FieldRegistryEntry, FieldRegistryEntry> change, int? version = null)
     {
         return Rebuild(source, version, registry: list => list.Select(e => e.Id == fieldId ? change(e) : e));
+    }
+
+    public static IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> LoadGoldenGroupFormats()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "Catalog", "Golden", "GroupFormats.v1.json");
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
+        Dictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> result = [];
+        foreach (JsonProperty format in document.RootElement.GetProperty("formats").EnumerateObject())
+        {
+            if (!FieldFormats.TryParse(format.Name, out FieldFormat parsed))
+            {
+                throw new InvalidDataException("The golden group formats name an unknown format.");
+            }
+
+            result[parsed] = format.Value.EnumerateArray()
+                .Select(p => new GroupPartDefinition(
+                    p.GetProperty("partId").GetString()!,
+                    Enum.Parse<StorageKind>(p.GetProperty("storage").GetString()!),
+                    p.GetProperty("secret").GetBoolean(),
+                    p.GetProperty("required").GetBoolean(),
+                    p.GetProperty("keyBearing").GetBoolean()))
+                .ToList();
+        }
+
+        return result;
+    }
+
+    public static IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> MutateParts(
+        IReadOnlyDictionary<FieldFormat, IReadOnlyList<GroupPartDefinition>> source,
+        FieldFormat format,
+        Func<IReadOnlyList<GroupPartDefinition>, IReadOnlyList<GroupPartDefinition>> change)
+    {
+        return source.ToDictionary(kv => kv.Key, kv => kv.Key == format ? change(kv.Value) : kv.Value);
     }
 }
