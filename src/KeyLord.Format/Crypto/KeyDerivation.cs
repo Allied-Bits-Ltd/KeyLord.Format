@@ -26,26 +26,33 @@ internal static class KeyDerivation
         return FromVdk(vdk, vaultId, info);
     }
 
-    /// <summary>Derives the seed of the epoch's Ed25519 key pair.</summary>
+    /// <summary>Derives the seed of the epoch's ML-DSA-65 key (FIPS 204 KeyGen seed).</summary>
     /// <param name="vdk">The vault data key.</param>
     /// <param name="vaultId">The vault ID (HKDF salt).</param>
     /// <param name="epoch">The epoch.</param>
     /// <returns>A 32-byte seed. The caller disposes it.</returns>
-    public static SecretBuffer EpochSeed(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 epoch key", epoch);
+    public static SecretBuffer EpochSeed(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 epoch key", epoch, KeyLength);
+
+    /// <summary>Derives the seed of the epoch's ECDSA P-384 key; the private scalar is computed from it by <see cref="EcdsaP384.ScalarFromSeed"/>.</summary>
+    /// <param name="vdk">The vault data key.</param>
+    /// <param name="vaultId">The vault ID (HKDF salt).</param>
+    /// <param name="epoch">The epoch.</param>
+    /// <returns>A 64-byte seed. The caller disposes it.</returns>
+    public static SecretBuffer EpochEcSeed(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 epoch ecdsa", epoch, EcdsaP384.SeedLength);
 
     /// <summary>Derives the key that protects conflict information.</summary>
     /// <param name="vdk">The vault data key.</param>
     /// <param name="vaultId">The vault ID (HKDF salt).</param>
     /// <param name="epoch">The epoch.</param>
     /// <returns>A 32-byte key. The caller disposes it.</returns>
-    public static SecretBuffer ConflictKey(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 conflict", epoch);
+    public static SecretBuffer ConflictKey(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 conflict", epoch, KeyLength);
 
     /// <summary>Derives the key from which derived identifiers are computed.</summary>
     /// <param name="vdk">The vault data key.</param>
     /// <param name="vaultId">The vault ID (HKDF salt).</param>
     /// <param name="epoch">The epoch.</param>
     /// <returns>A 32-byte key. The caller disposes it.</returns>
-    public static SecretBuffer IdKey(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 ids", epoch);
+    public static SecretBuffer IdKey(ReadOnlySpan<byte> vdk, Id16 vaultId, uint epoch) => ForEpoch(vdk, vaultId, "KeyLord v4 ids", epoch, KeyLength);
 
     /// <summary>Derives the key-encryption key of a slot.</summary>
     /// <param name="slotSecret">The slot secret.</param>
@@ -123,18 +130,18 @@ internal static class KeyDerivation
         }
     }
 
-    private static SecretBuffer ForEpoch(ReadOnlySpan<byte> vdk, Id16 vaultId, string prefix, uint epoch)
+    private static SecretBuffer ForEpoch(ReadOnlySpan<byte> vdk, Id16 vaultId, string prefix, uint epoch, int length)
     {
         using var info = new ByteBuilder();
         info.AppendAscii(prefix);
         info.AppendU32(epoch);
-        return FromVdk(vdk, vaultId, info);
+        return FromVdk(vdk, vaultId, info, length);
     }
 
-    private static SecretBuffer FromVdk(ReadOnlySpan<byte> ikm, Id16 vaultId, ByteBuilder info)
+    private static SecretBuffer FromVdk(ReadOnlySpan<byte> ikm, Id16 vaultId, ByteBuilder info, int length = KeyLength)
     {
         Span<byte> salt = stackalloc byte[16];
         vaultId.WriteTo(salt);
-        return Hkdf(ikm, salt, info.AsSpan(), KeyLength);
+        return Hkdf(ikm, salt, info.AsSpan(), length);
     }
 }
