@@ -90,7 +90,7 @@ public class HeaderTests
     [InlineData((ushort)0x0100, 1u)]
     [InlineData((ushort)0x8000, 1u)]
     [InlineData((ushort)0, 0u)]
-    [InlineData((ushort)0, 2_097_153u)]
+    [InlineData((ushort)0, 8_388_609u)]
     public void Header_WriteTo_InvalidValues_Throw(ushort flags, uint keyBlockLength)
     {
         var header = new VaultHeader(0, flags, VaultId, keyBlockLength);
@@ -109,7 +109,7 @@ public class HeaderTests
     [InlineData("HeaderLength31")]
     [InlineData("Reserved1")]
     [InlineData("KeyBlockLength0")]
-    [InlineData("KeyBlockLength2097153")]
+    [InlineData("KeyBlockLength8388609")]
     [InlineData("MagicKLRX")]
     public void Header_Invalid_IsCorrupt(string mutation)
     {
@@ -125,8 +125,8 @@ public class HeaderTests
             case "KeyBlockLength0":
                 BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), 0);
                 break;
-            case "KeyBlockLength2097153":
-                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), 2_097_153);
+            case "KeyBlockLength8388609":
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), 8_388_609);
                 break;
             case "MagicKLRX":
                 bytes[3] = (byte)'X';
@@ -138,12 +138,26 @@ public class HeaderTests
         AssertCategory(FormatError.Corrupt, bytes);
     }
 
-    [Fact]
-    public void Header_KeyBlockLength2097152_Accepted()
+    [Theory]
+    [InlineData(8_388_608u, true)]
+    [InlineData(8_388_609u, false)]
+    public void Header_KeyBlockLengthBound(uint length, bool ok)
     {
         var bytes = Valid();
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), 2_097_152);
-        Assert.Equal(2_097_152u, VaultHeader.Parse(bytes).KeyBlockLength);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), length);
+        if (ok)
+        {
+            var header = VaultHeader.Parse(bytes);
+            Assert.Equal(length, header.KeyBlockLength);
+            var written = new byte[VaultHeader.Length];
+            header.WriteTo(written);
+            Assert.Equal(bytes, written);
+        }
+        else
+        {
+            AssertCategory(FormatError.Corrupt, bytes);
+            Assert.Throws<ArgumentException>(() => new VaultHeader(0, 0, VaultId, length).WriteTo(new byte[VaultHeader.Length]));
+        }
     }
 
     [Fact]

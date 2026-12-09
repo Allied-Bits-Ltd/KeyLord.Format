@@ -225,7 +225,7 @@ internal static class VectorGenerator
         var evk = keys.EpochKey.PublicKey;
         using var signer = EpochKeyPair.Derive(signerVdk, vaultId, epoch - 1);
         var message = LinkMessage.Build(vaultId, epoch, coreDigest, evk, prevCoreDigest, true, idKeyCommit);
-        var signature = signer.Sign(message);
+        var signature = signer.SignDeterministic(message);
         if (!EpochKeyPair.Verify(signer.PublicKey, message, signature))
         {
             throw new InvalidOperationException("The link signature does not verify.");

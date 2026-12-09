@@ -43,7 +43,7 @@ public class KeyBlockBuilderTests
         using var vdk1 = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
         using var vdk2 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
         using var genesis = BuildGenesis(vdk1);
-        using var next = KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: false);
+        using var next = KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: false, Random());
 
         LineageValidator.Validate(VaultId, KeyBlockCodec.Parse(next.KeyBlockBytes, next.Header));
         Assert.Equal(2u, next.Keys.Epoch);
@@ -63,7 +63,7 @@ public class KeyBlockBuilderTests
         using var vdk1 = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
         using var vdk2 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
         using var genesis = BuildGenesis(vdk1);
-        using var next = KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: true);
+        using var next = KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: true, Random());
 
         using var idKey = KeyDerivation.IdKey(vdk2.Span, VaultId, 2);
         var expected = KeyDerivation.IdKeyCommit(idKey.Span);
@@ -97,7 +97,8 @@ public class KeyBlockBuilderTests
             },
             Array.Empty<LineageLink>(),
             previousEpochKey: null,
-            reId: false);
+            reId: false,
+            Random());
 
         Assert.NotNull(seen);
         Assert.Equal(VaultId, seen.VaultId);
@@ -115,13 +116,31 @@ public class KeyBlockBuilderTests
     }
 
     [Fact]
+    public void Builder_LinkSignatureIsHedgedWithSuppliedRandom()
+    {
+        using var vdk = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
+        using var first = BuildGenesis(vdk);
+        using var same = BuildGenesis(vdk);
+        using var other = KeyBlockBuilder.Build(
+            VaultId, 1, Created, vdk, DummySlots, Array.Empty<LineageLink>(), previousEpochKey: null, reId: false, new DeterministicRandom("other"));
+
+        Assert.Equal(first.KeyBlockBytes, same.KeyBlockBytes);
+        var signature = first.KeyBlock.Lineage[0].LinkSignature;
+        var otherSignature = other.KeyBlock.Lineage[0].LinkSignature;
+        Assert.Equal(3405, signature.Length);
+        Assert.Equal(first.KeyBlock.Lineage[0].Identity, other.KeyBlock.Lineage[0].Identity);
+        Assert.NotEqual(signature[..3309], otherSignature[..3309]);
+        Assert.Equal(signature[3309..], otherSignature[3309..]);
+    }
+
+    [Fact]
     public void Builder_Epoch2WithoutPreviousKey_Throws()
     {
         using var vdk1 = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
         using var vdk2 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
         using var genesis = BuildGenesis(vdk1);
         Assert.Throws<ArgumentNullException>(
-            () => KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, null, reId: false));
+            () => KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, null, reId: false, Random()));
     }
 
     [Fact]
@@ -130,9 +149,9 @@ public class KeyBlockBuilderTests
         using var vdk1 = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
         using var vdk2 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
         using var genesis = BuildGenesis(vdk1);
-        using var stranger = EpochKeyPair.FromSeed(TestBytes.Seq(0x90, 32));
+        using var stranger = EpochKeyPair.FromSeeds(TestBytes.Seq(0x90, 32), TestBytes.Seq(0x90, 64));
         Assert.Throws<ArgumentException>(
-            () => KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, stranger, reId: false));
+            () => KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, genesis.KeyBlock.Lineage, stranger, reId: false, Random()));
     }
 
     [Fact]
@@ -142,12 +161,14 @@ public class KeyBlockBuilderTests
         using var vdk3 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
         using var genesis = BuildGenesis(vdk1);
         Assert.Throws<ArgumentException>(
-            () => KeyBlockBuilder.Build(VaultId, 3, Created, vdk3, DummySlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: false));
+            () => KeyBlockBuilder.Build(VaultId, 3, Created, vdk3, DummySlots, genesis.KeyBlock.Lineage, genesis.Keys.EpochKey, reId: false, Random()));
     }
 
     private static IReadOnlyList<Slot> DummySlots(SlotBuildContext context)
         => new Slot[] { PassphraseSlot.Draft(SlotId(1), new byte[32], TestKdf, null).WithWrap(new byte[12], new byte[48]) };
 
     private static BuiltKeyBlock BuildGenesis(SecretBuffer vdk)
-        => KeyBlockBuilder.Build(VaultId, 1, Created, vdk, DummySlots, Array.Empty<LineageLink>(), previousEpochKey: null, reId: false);
+        => KeyBlockBuilder.Build(VaultId, 1, Created, vdk, DummySlots, Array.Empty<LineageLink>(), previousEpochKey: null, reId: false, Random());
+
+    private static DeterministicRandom Random() => new("key block builder");
 }

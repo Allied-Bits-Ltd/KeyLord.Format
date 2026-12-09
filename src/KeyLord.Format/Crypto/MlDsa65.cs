@@ -11,7 +11,13 @@ using Org.BouncyCastle.Security;
 /// <see cref="MLDsaPrivateKeyParameters"/> keeps the expanded private key in arrays of its own,
 /// which this code cannot wipe (the same residual as BouncyCastle's Argon2 buffers). The seed copy handed to BouncyCastle is pinned and wiped;
 /// BouncyCastle 2.7.0 keeps a reference to that array, so <see cref="MLDsaPrivateKeyParameters.GetSeed"/> of a key made here returns zeros.
-/// Signing uses only the expanded key.
+/// Signing uses only the expanded key, which BouncyCastle computes when the key is made.
+/// <para>
+/// Never export these keys through <see cref="MLDsaPrivateKeyParameters.GetSeed"/>, a PKCS#8 encoding
+/// (<c>PrivateKeyInfoFactory</c>) or any other seed-based encoding: the key's preferred format is seed-only, so such an
+/// export emits a zero seed, and importing it again gives a different key whose signatures do not verify. Derive the key
+/// again from its seed instead.
+/// </para>
 /// </remarks>
 internal static class MlDsa65
 {
@@ -37,36 +43,38 @@ internal static class MlDsa65
             throw new ArgumentException("An ML-DSA-65 seed is exactly 32 bytes.", nameof(seed32));
         }
 
+        // BouncyCastle keeps a reference to the copy, and wiping the copy afterwards also wipes that reference. This is
+        // intentional: do not hand BouncyCastle a clone, which would leave an unwiped seed alive for the key's lifetime.
         return EpochKeyPair.WithPrivateKeyCopy(seed32, static copy => MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_65, copy));
     }
 
-    /// <summary>Signs a message with the context string <see cref="Context"/>.</summary>
+    /// <summary>Signs a message, hedged, with the context string <see cref="Context"/>. This is what writers use.</summary>
     /// <param name="key">The private key.</param>
     /// <param name="message">The message.</param>
-    /// <param name="random">
-    /// The random source for hedged signing, which is what writers use. Null selects deterministic signing,
-    /// which is meant only for reproducible test vectors.
-    /// </param>
+    /// <param name="random">The random source of the hedged signature.</param>
     /// <returns>The 3,309-byte signature.</returns>
-    public static byte[] Sign(MLDsaPrivateKeyParameters key, ReadOnlySpan<byte> message, SecureRandom? random)
+    public static byte[] Sign(MLDsaPrivateKeyParameters key, ReadOnlySpan<byte> message, SecureRandom random)
     {
         ArgumentNullException.ThrowIfNull(key);
-        var context = Context.ToArray();
-        MLDsaSigner signer;
-        if (random is null)
-        {
-            signer = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: true);
-            signer.Init(true, new ParametersWithContext(key, context));
-        }
-        else
-        {
-            signer = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: false);
-            signer.Init(true, new ParametersWithContext(new ParametersWithRandom(key, random), context));
-        }
+        ArgumentNullException.ThrowIfNull(random);
+        var signer = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: false);
+        signer.Init(true, new ParametersWithContext(new ParametersWithRandom(key, random), Context.ToArray()));
+        return Generate(signer, message);
+    }
 
-        var messageCopy = message.ToArray();
-        signer.BlockUpdate(messageCopy, 0, messageCopy.Length);
-        return signer.GenerateSignature();
+    /// <summary>
+    /// Signs a message deterministically, with the context string <see cref="Context"/>. Only reproducible test vectors
+    /// use this; writers sign hedged with <see cref="Sign"/>.
+    /// </summary>
+    /// <param name="key">The private key.</param>
+    /// <param name="message">The message.</param>
+    /// <returns>The 3,309-byte signature.</returns>
+    public static byte[] SignDeterministic(MLDsaPrivateKeyParameters key, ReadOnlySpan<byte> message)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        var signer = new MLDsaSigner(MLDsaParameters.ml_dsa_65, deterministic: true);
+        signer.Init(true, new ParametersWithContext(key, Context.ToArray()));
+        return Generate(signer, message);
     }
 
     /// <summary>Verifies a signature made with the context string <see cref="Context"/>. Any malformed input yields false; this method does not throw.</summary>
@@ -96,5 +104,12 @@ internal static class MlDsa65
         {
             return false;
         }
+    }
+
+    private static byte[] Generate(MLDsaSigner signer, ReadOnlySpan<byte> message)
+    {
+        var messageCopy = message.ToArray();
+        signer.BlockUpdate(messageCopy, 0, messageCopy.Length);
+        return signer.GenerateSignature();
     }
 }

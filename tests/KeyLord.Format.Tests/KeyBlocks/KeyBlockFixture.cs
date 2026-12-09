@@ -10,6 +10,10 @@ using KeyLord.Format.Tlv;
 /// <summary>Builds raw key block bytes element by element, so tests control every byte.</summary>
 internal static class KeyBlockFixture
 {
+    public const int EvkLength = 2049;
+
+    public const int SignatureLength = 3405;
+
     public static readonly Id16 VaultId = Id16.Parse("11111111-2222-4333-8444-555555555555");
 
     public static byte[] Element(ushort tag, TlvType type, byte[] value)
@@ -86,7 +90,7 @@ internal static class KeyBlockFixture
     public static byte[] CoreFields(long epoch) => Concat(
         Int(0x0001, epoch),
         Timestamp(0x0002, 1_700_000_000_000),
-        Bytes(0x0003, 32, 0x77));
+        Bytes(0x0003, EvkLength, 0x77));
 
     public static byte[] Core(long epoch, params byte[][] rest) => Container(0x0001, Concat(CoreFields(epoch), Concat(rest)));
 
@@ -95,9 +99,9 @@ internal static class KeyBlockFixture
         Concat(
             Int(0x0001, epoch),
             Bytes(0x0002, 32, 0x02),
-            Bytes(0x0003, 32, 0x03),
+            Bytes(0x0003, EvkLength, 0x03),
             Bytes(0x0004, 32, 0x00),
-            Bytes(0x0005, 64, 0x05),
+            Bytes(0x0005, SignatureLength, 0x05),
             Concat(extra)));
 
     public static byte[] Lineage(params byte[][] links) => Container(0x0002, links);

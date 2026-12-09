@@ -29,8 +29,8 @@ public static class KeyBlockCodec
     internal const ushort LinkIdKeyCommitTag = 0x0007;
 
     private const int DigestLength = 32;
-    private const int KeyLength = 32;
-    private const int SignatureLength = 64;
+    private const int KeyLength = FormatLimits.EpochVerifyKeyLength;
+    private const int SignatureLength = FormatLimits.EpochSignatureLength;
 
     private static readonly TlvSchema CoreSchema = TlvSchema.Of(
         new TlvTagRule(EpochTag, TlvType.Int64, MinCount: 1),
@@ -108,7 +108,7 @@ public static class KeyBlockCodec
     /// <summary>Encodes a canonical Core element, header included.</summary>
     /// <param name="epoch">The epoch, at least 1.</param>
     /// <param name="created">The creation time.</param>
-    /// <param name="evk">The 32-byte epoch verify key.</param>
+    /// <param name="evk">The 2,049-byte epoch verify key.</param>
     /// <param name="slots">1 to 32 wrapped slots with distinct identifiers; they are written sorted by raw identifier.</param>
     /// <param name="reId">Whether this epoch re-IDs the vault; omitted when false.</param>
     /// <param name="idKeyCommit">The 32-byte ID key commitment when <paramref name="reId"/> is true; empty otherwise.</param>
@@ -130,7 +130,7 @@ public static class KeyBlockCodec
 
         if (evk.Length != KeyLength)
         {
-            throw new ArgumentException("The epoch verify key must be 32 bytes.", nameof(evk));
+            throw new ArgumentException("The epoch verify key must be 2,049 bytes.", nameof(evk));
         }
 
         if (slots.Count is 0 or > FormatLimits.MaxSlots)
@@ -188,7 +188,7 @@ public static class KeyBlockCodec
 
         if (lineage.Count > FormatLimits.MaxLinks)
         {
-            throw new ArgumentException("The lineage holds at most 4,096 links.", nameof(lineage));
+            throw new ArgumentException("The lineage holds at most 1,024 links.", nameof(lineage));
         }
 
         if (attribution is not null && (attribution.Tag != AttributionTag || attribution.Type != TlvType.Container))
@@ -206,7 +206,7 @@ public static class KeyBlockCodec
         var encodedTail = TlvEncoder.Encode(tail);
         if ((long)coreElement.Length + encodedTail.Length > FormatLimits.MaxKeyBlockLength)
         {
-            throw new InvalidOperationException("The key block exceeds 2 MiB.");
+            throw new InvalidOperationException("The key block exceeds 8 MiB.");
         }
 
         using var builder = new ByteBuilder(coreElement.Length + encodedTail.Length);

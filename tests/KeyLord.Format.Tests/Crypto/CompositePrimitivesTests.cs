@@ -38,7 +38,7 @@ public class CompositePrimitivesTests
         Assert.NotEqual(first.GetPublicKeyEncoded(), other.GetPublicKeyEncoded());
 
         // The pinned seed copy handed to BouncyCastle is wiped afterwards; the expanded key must still sign.
-        Assert.True(MlDsa65.Verify(first.GetPublicKeyEncoded(), Message, MlDsa65.Sign(first, Message, null)));
+        Assert.True(MlDsa65.Verify(first.GetPublicKeyEncoded(), Message, MlDsa65.SignDeterministic(first, Message)));
         Assert.Throws<ArgumentException>(() => MlDsa65.FromSeed(new byte[31]));
     }
 
@@ -55,8 +55,8 @@ public class CompositePrimitivesTests
     public void MlDsa65_DeterministicSign_SameBytesTwice_3309Bytes()
     {
         var key = MlDsa65.FromSeed(TestBytes.Seq(1, 32));
-        var first = MlDsa65.Sign(key, Message, null);
-        var second = MlDsa65.Sign(key, Message, null);
+        var first = MlDsa65.SignDeterministic(key, Message);
+        var second = MlDsa65.SignDeterministic(key, Message);
 
         Assert.Equal(3309, MlDsa65.SignatureLength);
         Assert.Equal(MlDsa65.SignatureLength, first.Length);
@@ -69,7 +69,7 @@ public class CompositePrimitivesTests
     {
         var key = MlDsa65.FromSeed(TestBytes.Seq(1, 32));
         IRandomSource random = new DeterministicRandom("ML-DSA hedged signing");
-        var deterministic = MlDsa65.Sign(key, Message, null);
+        var deterministic = MlDsa65.SignDeterministic(key, Message);
         var hedged = MlDsa65.Sign(key, Message, random.AsSecureRandom());
 
         Assert.Equal(MlDsa65.SignatureLength, hedged.Length);
@@ -77,6 +77,29 @@ public class CompositePrimitivesTests
         Assert.True(MlDsa65.Verify(key.GetPublicKeyEncoded(), Message, deterministic));
         Assert.True(MlDsa65.Verify(key.GetPublicKeyEncoded(), Message, hedged));
         Assert.False(MlDsa65.Verify(key.GetPublicKeyEncoded(), Encoding.ASCII.GetBytes("another message"), hedged));
+    }
+
+    [Fact]
+    public void MlDsa65_HedgedSign_DrawsFromSuppliedRandom()
+    {
+        var key = MlDsa65.FromSeed(TestBytes.Seq(1, 32));
+        IRandomSource first = new DeterministicRandom("ML-DSA random stream");
+        IRandomSource same = new DeterministicRandom("ML-DSA random stream");
+        IRandomSource other = new DeterministicRandom("another ML-DSA random stream");
+        var a = MlDsa65.Sign(key, Message, first.AsSecureRandom());
+        var b = MlDsa65.Sign(key, Message, same.AsSecureRandom());
+        var c = MlDsa65.Sign(key, Message, other.AsSecureRandom());
+
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, c);
+        Assert.True(MlDsa65.Verify(key.GetPublicKeyEncoded(), Message, c));
+    }
+
+    [Fact]
+    public void MlDsa65_Sign_NullRandom_Throws()
+    {
+        var key = MlDsa65.FromSeed(TestBytes.Seq(1, 32));
+        Assert.Throws<ArgumentNullException>(() => MlDsa65.Sign(key, Message, null!));
     }
 
     [Fact]
@@ -88,7 +111,7 @@ public class CompositePrimitivesTests
         IRandomSource random = new SystemRandomSource();
         using var platform = MLDsa.ImportMLDsaPublicKey(MLDsaAlgorithm.MLDsa65, key.GetPublicKeyEncoded());
 
-        foreach (var signature in new[] { MlDsa65.Sign(key, Message, null), MlDsa65.Sign(key, Message, random.AsSecureRandom()) })
+        foreach (var signature in new[] { MlDsa65.SignDeterministic(key, Message), MlDsa65.Sign(key, Message, random.AsSecureRandom()) })
         {
             Assert.True(platform.VerifyData(Message, signature, "KeyLord v4 epoch link"u8.ToArray()));
             Assert.False(platform.VerifyData(Message, signature, Array.Empty<byte>()));
@@ -121,7 +144,7 @@ public class CompositePrimitivesTests
     {
         var key = MlDsa65.FromSeed(TestBytes.Seq(1, 32));
         var publicKey = key.GetPublicKeyEncoded();
-        var signature = MlDsa65.Sign(key, Message, null);
+        var signature = MlDsa65.SignDeterministic(key, Message);
 
         Assert.False(MlDsa65.Verify(publicKey.AsSpan(1), Message, signature));
         Assert.False(MlDsa65.Verify(publicKey, Message, signature.AsSpan(1)));

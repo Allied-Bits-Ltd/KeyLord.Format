@@ -7,6 +7,7 @@ using Org.BouncyCastle.Asn1.X9;
 using Org.BouncyCastle.Crypto.Digests;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
+using Org.BouncyCastle.Math.EC.Multiplier;
 using BigInteger = Org.BouncyCastle.Math.BigInteger;
 
 /// <summary>The ECDSA P-384 half of a composite epoch signature: SHA-384, RFC 6979 nonces, IEEE P1363 (r || s) encoding.</summary>
@@ -53,7 +54,10 @@ internal static class EcdsaP384
     public static byte[] PublicPoint(BigInteger d)
     {
         CheckScalar(d);
-        return Curve.G.Multiply(d).Normalize().GetEncoded(false);
+
+        // The fixed-point comb is BouncyCastle's base-point multiplier (as in its key generator and signer); it allocates far
+        // less per call than the general multiplier.
+        return new FixedPointCombMultiplier().Multiply(Curve.G, d).Normalize().GetEncoded(false);
     }
 
     /// <summary>Signs SHA-384 of a message with a deterministic nonce (RFC 6979).</summary>

@@ -47,7 +47,7 @@ public class VaultKeysTests
         var epochKey = keys.EpochKey;
         keys.Dispose();
         Assert.Throws<ObjectDisposedException>(() => vdk.Span.ToArray());
-        Assert.Throws<ObjectDisposedException>(() => epochKey.Sign("x"u8.ToArray()));
+        Assert.Throws<ObjectDisposedException>(() => epochKey.Sign("x"u8.ToArray(), new DeterministicRandom("disposed")));
     }
 
     [Fact]

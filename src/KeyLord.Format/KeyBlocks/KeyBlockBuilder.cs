@@ -16,6 +16,7 @@ internal static class KeyBlockBuilder
     /// <param name="previousLinks">The links of epochs 1 to <paramref name="epoch"/> - 1; empty for a genesis.</param>
     /// <param name="previousEpochKey">The key of the previous epoch, which signs the new link; null for a genesis, whose link is self-signed.</param>
     /// <param name="reId">Whether the new epoch re-IDs the vault.</param>
+    /// <param name="random">The random source of the hedged link signature.</param>
     /// <param name="formatMinor">The <c>format_minor</c> of the header.</param>
     /// <param name="flags">The header flags; the attribution flag is not allowed, because no attribution is written.</param>
     /// <returns>The key block, its header and the new epoch's keys. The caller disposes it.</returns>
@@ -30,12 +31,14 @@ internal static class KeyBlockBuilder
         IReadOnlyList<LineageLink> previousLinks,
         EpochKeyPair? previousEpochKey,
         bool reId,
+        IRandomSource random,
         byte formatMinor = 0,
         ushort flags = 0)
     {
         ArgumentNullException.ThrowIfNull(vdk);
         ArgumentNullException.ThrowIfNull(createSlots);
         ArgumentNullException.ThrowIfNull(previousLinks);
+        ArgumentNullException.ThrowIfNull(random);
         if (epoch == 0)
         {
             throw new ArgumentOutOfRangeException(nameof(epoch), "Epochs start at 1.");
@@ -89,7 +92,7 @@ internal static class KeyBlockBuilder
 
             var coreElement = KeyBlockCodec.EncodeCoreElement(epoch, created, evk, slots, reId, idKeyCommit ?? Array.Empty<byte>());
             var coreDigest = CoreDigest.Compute(vaultId, coreElement);
-            var link = LineageLink.Create(vaultId, epoch, coreDigest, evk, prevCoreDigest, reId, idKeyCommit, previousEpochKey ?? keys.EpochKey);
+            var link = LineageLink.Create(vaultId, epoch, coreDigest, evk, prevCoreDigest, reId, idKeyCommit, previousEpochKey ?? keys.EpochKey, random);
 
             var keyBlockBytes = KeyBlockCodec.Encode(coreElement, ordered.Append(link).ToArray(), attribution: null);
             var header = new VaultHeader(formatMinor, flags, vaultId, (uint)keyBlockBytes.Length);

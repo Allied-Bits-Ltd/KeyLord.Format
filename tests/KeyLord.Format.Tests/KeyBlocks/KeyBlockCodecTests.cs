@@ -28,7 +28,7 @@ public class KeyBlockCodecTests
         var block = Parse(SimpleKeyBlock());
         Assert.Equal(1u, block.Core.Epoch);
         Assert.Equal(1_700_000_000_000, block.Core.Created.UnixMilliseconds);
-        Assert.Equal(Enumerable.Repeat((byte)0x77, 32).ToArray(), block.Core.EpochVerifyKey.ToArray());
+        Assert.Equal(Enumerable.Repeat((byte)0x77, 2049).ToArray(), block.Core.EpochVerifyKey.ToArray());
         Assert.False(block.Core.ReId);
         Assert.Null(block.Core.IdKeyCommit);
         var slot = Assert.IsType<PassphraseSlot>(Assert.Single(block.Core.Slots));
@@ -44,7 +44,7 @@ public class KeyBlockCodecTests
         Assert.Equal(48, slot.WrappedVdk.Length);
         var link = Assert.Single(block.Lineage);
         Assert.Equal(1u, link.Epoch);
-        Assert.Equal(64, link.LinkSignature.Length);
+        Assert.Equal(3405, link.LinkSignature.Length);
         Assert.Null(block.Attribution);
         Assert.Empty(block.UnknownElements);
         Assert.Equal(KeyDerivation.KeyBlockId(block.CoreDigest), block.KeyBlockId);
@@ -136,10 +136,75 @@ public class KeyBlockCodecTests
     public void KeyBlock_LineageMissing_IsCorrupt() => AssertCorrupt(Core(1, PassphraseSlotBytes(SlotId(1))));
 
     [Fact]
-    public void KeyBlock_4097Links_IsCorrupt()
+    public void Parse_1024Links_Accepted_1025Corrupt()
     {
-        var links = Enumerable.Range(1, 4097).Select(i => Link(i)).ToArray();
-        AssertCorrupt(Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(links)));
+        var core = Core(1, PassphraseSlotBytes(SlotId(1)));
+        var links = Enumerable.Range(1, 1025).Select(i => Link(i)).ToArray();
+        var accepted = Concat(core, Lineage(links[..1024]));
+        Assert.True(accepted.Length <= 8_388_608);
+        Assert.Equal(1024, Parse(accepted).Lineage.Count);
+        AssertCorrupt(Concat(core, Lineage(links)));
+    }
+
+    [Fact]
+    public void Parse_EvkOf2048Bytes_Corrupt()
+    {
+        var core = Container(
+            0x0001,
+            Int(0x0001, 1),
+            Timestamp(0x0002, 1_700_000_000_000),
+            Bytes(0x0003, 2048, 0x77),
+            PassphraseSlotBytes(SlotId(1)));
+        AssertCorrupt(Concat(core, Lineage(Link(1))));
+    }
+
+    [Fact]
+    public void Parse_LinkSignatureOf64Bytes_Corrupt()
+    {
+        var link = Container(
+            0x0001,
+            Int(0x0001, 1),
+            Bytes(0x0002, 32, 0x02),
+            Bytes(0x0003, EvkLength, 0x03),
+            Bytes(0x0004, 32, 0x00),
+            Bytes(0x0005, 64, 0x05));
+        AssertCorrupt(Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(link)));
+    }
+
+    [Fact]
+    public void Parse_LinkEvkOf32Bytes_Corrupt()
+    {
+        var link = Container(
+            0x0001,
+            Int(0x0001, 1),
+            Bytes(0x0002, 32, 0x02),
+            Bytes(0x0003, 32, 0x03),
+            Bytes(0x0004, 32, 0x00),
+            Bytes(0x0005, SignatureLength, 0x05));
+        AssertCorrupt(Concat(Core(1, PassphraseSlotBytes(SlotId(1))), Lineage(link)));
+    }
+
+    [Fact]
+    public void Encode_1024Links_Within8MiB_1025Throws()
+    {
+        var core = Core(1, PassphraseSlotBytes(SlotId(1)));
+        var links = Enumerable.Range(1, 1025).Select(i => SampleLink((uint)i)).ToArray();
+        var encoded = KeyBlockCodec.Encode(core, links[..1024], null);
+        Assert.True(encoded.Length <= 8_388_608);
+        Assert.Equal(1024, Parse(encoded).Lineage.Count);
+        var ex = Assert.Throws<ArgumentException>(() => KeyBlockCodec.Encode(core, links, null));
+        Assert.Contains("1,024 links", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Encode_Over8MiB_Throws()
+    {
+        var core = Core(1, PassphraseSlotBytes(SlotId(1)), Bytes(0x8001, 8_388_608 - 10_000));
+        var fits = KeyBlockCodec.Encode(core, new[] { SampleLink(1) }, null);
+        Assert.True(fits.Length <= 8_388_608);
+        var oversized = Core(1, PassphraseSlotBytes(SlotId(1)), Bytes(0x8001, 8_388_608));
+        var ex = Assert.Throws<InvalidOperationException>(() => KeyBlockCodec.Encode(oversized, new[] { SampleLink(1) }, null));
+        Assert.Contains("8 MiB", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -449,7 +514,7 @@ public class KeyBlockCodecTests
             0x0001,
             Timestamp(0x0002, 1_700_000_000_000),
             Int(0x0001, 1),
-            Bytes(0x0003, 32, 0x77),
+            Bytes(0x0003, EvkLength, 0x77),
             PassphraseSlotBytes(SlotId(1)));
         var block = Parse(Concat(core, Lineage(Link(1))));
 
@@ -470,7 +535,7 @@ public class KeyBlockCodecTests
         var low = Id16.Parse("01000000-0000-4000-8000-000000000000");
         var high = Id16.Parse("ff000000-0000-4000-8000-000000000000");
         var slots = new Slot[] { Draft(high).WithWrap(Fill(1, 12), Fill(2, 48)), Draft(low).WithWrap(Fill(3, 12), Fill(4, 48)) };
-        var evk = Fill(0x77, 32);
+        var evk = Fill(0x77, EvkLength);
         var created = new VaultTimestamp(1_700_000_000_000);
         var core = KeyBlockCodec.EncodeCoreElement(5, created, evk, slots, false, default);
         var block = Parse(KeyBlockCodec.Encode(core, new[] { SampleLink(1) }, null));
@@ -484,7 +549,7 @@ public class KeyBlockCodecTests
     {
         var slot = Draft(SlotId(1)).WithWrap(Fill(1, 12), Fill(2, 48));
         var commit = Fill(0x5C, 32);
-        var core = KeyBlockCodec.EncodeCoreElement(2, new VaultTimestamp(1), Fill(0x77, 32), new Slot[] { slot }, true, commit);
+        var core = KeyBlockCodec.EncodeCoreElement(2, new VaultTimestamp(1), Fill(0x77, EvkLength), new Slot[] { slot }, true, commit);
         var attribution = Parse(Concat(SimpleKeyBlock(), Attribution()), flags: 1).Attribution;
         var links = new[] { SampleLink(2) with { ReId = true, IdKeyCommit = commit }, SampleLink(1) };
         var encoded = KeyBlockCodec.Encode(core, links, attribution);
@@ -502,7 +567,7 @@ public class KeyBlockCodecTests
     public void LineageLink_Identity_IgnoresSignature()
     {
         var a = SampleLink(1);
-        var b = a with { LinkSignature = Fill(0xEE, 64) };
+        var b = a with { LinkSignature = Fill(0xEE, SignatureLength) };
         var c = a with { PrevCoreDigest = Fill(0x01, 32) };
         Assert.Equal(a.Identity, b.Identity);
         Assert.NotEqual(a.Identity, c.Identity);
@@ -541,7 +606,7 @@ public class KeyBlockCodecTests
     [Fact]
     public void EncodeCoreElement_DraftSlot_Throws()
         => Assert.Throws<InvalidOperationException>(
-            () => KeyBlockCodec.EncodeCoreElement(1, new VaultTimestamp(0), Fill(0x77, 32), new Slot[] { Draft(SlotId(1)) }, false, default));
+            () => KeyBlockCodec.EncodeCoreElement(1, new VaultTimestamp(0), Fill(0x77, EvkLength), new Slot[] { Draft(SlotId(1)) }, false, default));
 
     [Fact]
     public void OpaqueSlotCreate_Type2_RoundTripsThroughParse()
@@ -555,7 +620,7 @@ public class KeyBlockCodecTests
         Assert.False(created.IsMalformed);
         Assert.True(created.IsKnownType);
         var passphrase = Draft(SlotId(1)).WithWrap(Fill(3, 12), Fill(4, 48));
-        var core = KeyBlockCodec.EncodeCoreElement(1, new VaultTimestamp(0), Fill(0x77, 32), new Slot[] { created, passphrase }, false, default);
+        var core = KeyBlockCodec.EncodeCoreElement(1, new VaultTimestamp(0), Fill(0x77, EvkLength), new Slot[] { created, passphrase }, false, default);
         var block = Parse(KeyBlockCodec.Encode(core, new[] { SampleLink(1) }, null));
 
         var parsed = Assert.IsType<OpaqueSlot>(SlotById(block, SlotId(2)));
@@ -565,7 +630,7 @@ public class KeyBlockCodecTests
         Assert.Equal(created.CertSha256!.Value.ToArray(), parsed.CertSha256!.Value.ToArray());
         Assert.Equal(Fill(1, 12), parsed.WrapNonce.ToArray());
         Assert.Equal(Fill(2, 48), parsed.WrappedVdk.ToArray());
-        Assert.Equal(core, KeyBlockCodec.EncodeCoreElement(1, new VaultTimestamp(0), Fill(0x77, 32), block.Core.Slots, false, default));
+        Assert.Equal(core, KeyBlockCodec.EncodeCoreElement(1, new VaultTimestamp(0), Fill(0x77, EvkLength), block.Core.Slots, false, default));
     }
 
     [Fact]
@@ -611,5 +676,5 @@ public class KeyBlockCodecTests
     }
 
     private static LineageLink SampleLink(uint epoch)
-        => new(epoch, Fill(0x02, 32), Fill(0x03, 32), Fill(0x00, 32), Fill(0x05, 64), false, null);
+        => new(epoch, Fill(0x02, 32), Fill(0x03, EvkLength), Fill(0x00, 32), Fill(0x05, SignatureLength), false, null);
 }

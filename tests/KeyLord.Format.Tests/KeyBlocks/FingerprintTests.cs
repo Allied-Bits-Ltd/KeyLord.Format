@@ -32,7 +32,7 @@ public class FingerprintTests
     [Fact]
     public void Fingerprint_UsesSpecArgon2Inputs()
     {
-        var evk = TestBytes.Seq(0x20, 32);
+        var evk = TestBytes.Seq(0x20, 2049);
         var fp = VaultFingerprint.Compute(VaultId, evk);
 
         var password = Concat("KLFP4"u8.ToArray(), VaultId.ToArray(), evk);
@@ -44,6 +44,10 @@ public class FingerprintTests
     }
 
     [Fact]
-    public void Fingerprint_Compute_WrongKeyLength_Throws()
-        => Assert.Throws<ArgumentException>(() => VaultFingerprint.Compute(VaultId, new byte[31]));
+    public void Compute_RequiresEvkOf2049Bytes()
+    {
+        Assert.Throws<ArgumentException>(() => VaultFingerprint.Compute(VaultId, new byte[32]));
+        Assert.Throws<ArgumentException>(() => VaultFingerprint.Compute(VaultId, new byte[2048]));
+        Assert.Throws<ArgumentException>(() => VaultFingerprint.Compute(VaultId, new byte[2050]));
+    }
 }

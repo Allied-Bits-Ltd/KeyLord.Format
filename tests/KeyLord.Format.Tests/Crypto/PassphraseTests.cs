@@ -13,8 +13,8 @@ public class PassphraseTests
     private static readonly KdfParameters TestKdf = new(19_456, 2, 1);
     private static readonly Id16 VaultId = Id16.FromBytes(TestBytes.Seq(0x10, 16));
     private static readonly Id16 SlotId = Id16.FromBytes(TestBytes.Seq(0x20, 16));
-    private static readonly byte[] EvkA = TestBytes.Seq(0x40, 32);
-    private static readonly byte[] EvkB = TestBytes.Seq(0x60, 32);
+    private static readonly byte[] EvkA = TestBytes.Seq(0x40, 2049);
+    private static readonly byte[] EvkB = TestBytes.Seq(0x60, 2049);
 
     public static TheoryData<string> RejectedInputs => new()
     {
@@ -202,6 +202,16 @@ public class PassphraseTests
         using var vdk = SecretBuffer.CopyOf(TestBytes.Seq(1, 32));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             PassphraseSlot.Create(SlotId, "correct horse", null, new KdfParameters(m, t, p), vdk, VaultId, 1, EvkA, new DeterministicRandom("s")));
+    }
+
+    [Fact]
+    public void Create_EvkNot2049Bytes_Throws()
+    {
+        using var vdk = SecretBuffer.CopyOf(TestBytes.Seq(1, 32));
+        Assert.Throws<ArgumentException>(() =>
+            PassphraseSlot.Create(SlotId, "pw", null, TestKdf, vdk, VaultId, 1, TestBytes.Seq(0x40, 32), new DeterministicRandom("s"), null, WriterCheckBypass.KdfMinimum));
+        Assert.Throws<ArgumentException>(() =>
+            PassphraseSlot.Create(SlotId, "pw", null, TestKdf, vdk, VaultId, 1, TestBytes.Seq(0x40, 2048), new DeterministicRandom("s"), null, WriterCheckBypass.KdfMinimum));
     }
 
     [Fact]

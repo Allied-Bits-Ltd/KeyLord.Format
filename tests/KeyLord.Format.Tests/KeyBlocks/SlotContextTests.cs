@@ -17,7 +17,7 @@ public class SlotContextTests
     public void SlotContext_MatchesLayout()
     {
         var slot = Draft(SlotId(1));
-        var evk = Fill(0x77, 32);
+        var evk = Fill(0x77, EvkLength);
         var epoch = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(epoch, 3);
         var expected = SHA256.HashData(Concat(
@@ -36,19 +36,27 @@ public class SlotContextTests
     public void SlotContext_ChangesWithEpochAndEvk()
     {
         var slot = Draft(SlotId(1));
-        var evk = Fill(0x77, 32);
+        var evk = Fill(0x77, EvkLength);
         var baseline = SlotContext.Compute(VaultId, 1, evk, slot);
         Assert.Equal(32, baseline.Length);
         Assert.Equal(baseline, SlotContext.Compute(VaultId, 1, evk, slot.WithWrap(Fill(1, 12), Fill(2, 48))));
         Assert.NotEqual(baseline, SlotContext.Compute(VaultId, 2, evk, slot));
-        Assert.NotEqual(baseline, SlotContext.Compute(VaultId, 1, Fill(0x78, 32), slot));
+        Assert.NotEqual(baseline, SlotContext.Compute(VaultId, 1, Fill(0x78, EvkLength), slot));
         Assert.NotEqual(baseline, SlotContext.Compute(Id16.Parse("11111111-2222-4333-8444-555555555556"), 1, evk, slot));
+    }
+
+    [Fact]
+    public void SlotContext_EvkNot2049Bytes_Throws()
+    {
+        var slot = Draft(SlotId(1));
+        Assert.Throws<ArgumentException>(() => SlotContext.Compute(VaultId, 1, Fill(0x77, 32), slot));
+        Assert.Throws<ArgumentException>(() => SlotContext.Compute(VaultId, 1, Fill(0x77, 2048), slot));
     }
 
     [Fact]
     public void SlotContext_UnknownOrMalformedType_Throws()
     {
-        var evk = Fill(0x77, 32);
+        var evk = Fill(0x77, EvkLength);
         var unknown = OpaqueSlot.Create(SlotId(2), 7, new[] { TlvElement.OfInt64(0x0070, 1) }, Fill(1, 12), Fill(2, 48));
         Assert.Throws<InvalidOperationException>(() => SlotContext.Compute(VaultId, 1, evk, unknown));
 

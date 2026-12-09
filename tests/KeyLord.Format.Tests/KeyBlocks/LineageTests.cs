@@ -182,23 +182,23 @@ public class LineageTests
     {
         var core = CoreFor(1);
         var link = MakeLink(1, Digest(core), ZeroDigest, signerOf: 1);
-        var resigned = link with { LinkSignature = Enumerable.Repeat((byte)0xAB, 64).ToArray() };
+        var resigned = link with { LinkSignature = Enumerable.Repeat((byte)0xAB, 3405).ToArray() };
         var otherDigest = link with { CoreDigest = Enumerable.Repeat((byte)0xCD, 32).ToArray() };
         Assert.Equal(link.Identity, resigned.Identity);
         Assert.NotEqual(link.Identity, otherDigest.Identity);
     }
 
     [Fact]
-    public void LinkMessage_Length125WithoutCommit_157WithCommit()
+    public void LinkMessage_Length2142WithoutCommit_2174WithCommit()
     {
         var digest = TestBytes.Seq(1, 32);
-        var evk = TestBytes.Seq(2, 32);
+        var evk = TestBytes.Seq(2, 2049);
         var prev = TestBytes.Seq(3, 32);
         var commit = TestBytes.Seq(4, 32);
         var plain = LinkMessage.Build(VaultId, 7, digest, evk, prev, false, ReadOnlySpan<byte>.Empty);
         var withCommit = LinkMessage.Build(VaultId, 7, digest, evk, prev, true, commit);
-        Assert.Equal(125, plain.Length);
-        Assert.Equal(157, withCommit.Length);
+        Assert.Equal(2142, plain.Length);
+        Assert.Equal(2174, withCommit.Length);
 
         var expected = Concat(
             "KLLINK4"u8.ToArray(),
@@ -211,15 +211,25 @@ public class LineageTests
             new byte[] { 1 },
             commit);
         Assert.Equal(expected, withCommit);
-        Assert.Equal(0, plain[124]);
+        Assert.Equal(0, plain[2141]);
     }
 
     [Fact]
     public void LinkMessage_CommitPresenceMustMatchReId_Throws()
     {
         var b32 = new byte[32];
-        Assert.Throws<ArgumentException>(() => LinkMessage.Build(VaultId, 1, b32, b32, b32, false, b32));
-        Assert.Throws<ArgumentException>(() => LinkMessage.Build(VaultId, 1, b32, b32, b32, true, ReadOnlySpan<byte>.Empty));
+        var evk = new byte[2049];
+        Assert.Equal(2142, LinkMessage.Build(VaultId, 1, b32, evk, b32, false, ReadOnlySpan<byte>.Empty).Length);
+        Assert.Throws<ArgumentException>(() => LinkMessage.Build(VaultId, 1, b32, evk, b32, false, b32));
+        Assert.Throws<ArgumentException>(() => LinkMessage.Build(VaultId, 1, b32, evk, b32, true, ReadOnlySpan<byte>.Empty));
+    }
+
+    [Fact]
+    public void LinkMessage_EvkNot2049Bytes_Throws()
+    {
+        var b32 = new byte[32];
+        Assert.Throws<ArgumentException>(() => LinkMessage.Build(VaultId, 1, b32, b32, b32, false, ReadOnlySpan<byte>.Empty));
+        Assert.Throws<ArgumentException>(() => LinkMessage.Build(VaultId, 1, b32, new byte[2048], b32, false, ReadOnlySpan<byte>.Empty));
     }
 
     [Fact]
@@ -249,7 +259,7 @@ public class LineageTests
         Bytes(0x0004, link.PrevCoreDigest),
         Bytes(0x0005, link.LinkSignature));
 
-    private static EpochKeyPair Key(uint epoch) => EpochKeyPair.FromSeed(TestBytes.Seq((int)epoch * 32, 32));
+    private static EpochKeyPair Key(uint epoch) => EpochKeyPair.FromSeeds(TestBytes.Seq((int)epoch * 32, 32), TestBytes.Seq((int)epoch * 64, 64));
 
     private static byte[] Evk(uint epoch)
     {
@@ -268,7 +278,7 @@ public class LineageTests
     private static LineageLink MakeLink(uint epoch, byte[] coreDigest, byte[] prev, uint signerOf, uint? evkOf = null, bool reId = false, byte[]? commit = null)
     {
         using var signer = Key(signerOf);
-        return LineageLink.Create(VaultId, epoch, coreDigest, Evk(evkOf ?? epoch), prev, reId, commit, signer);
+        return LineageLink.Create(VaultId, epoch, coreDigest, Evk(evkOf ?? epoch), prev, reId, commit, signer, new DeterministicRandom("link " + epoch));
     }
 
     private static (byte[] Core, LineageLink[] Links) ValidChain(uint n)

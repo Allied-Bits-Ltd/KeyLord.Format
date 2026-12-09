@@ -94,7 +94,8 @@ public static class VaultFile
                     .ToArray(),
                 [],
                 null,
-                reId: false);
+                reId: false,
+                random);
         }
 
         try

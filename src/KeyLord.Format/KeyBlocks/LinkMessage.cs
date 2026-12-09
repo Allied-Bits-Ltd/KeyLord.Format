@@ -6,7 +6,7 @@ namespace KeyLord.Format.KeyBlocks;
 public static class LinkMessage
 {
     private const int DigestLength = 32;
-    private const int KeyLength = 32;
+    private const int KeyLength = FormatLimits.EpochVerifyKeyLength;
 
     /// <summary>
     /// Builds <c>"KLLINK4" || u8(4) || vault_id || u32(Epoch) || CoreDigest || EpochVerifyKey || PrevCoreDigest || u8(ReId) || (IdKeyCommit if ReId)</c>.
@@ -14,11 +14,11 @@ public static class LinkMessage
     /// <param name="vaultId">The vault identifier.</param>
     /// <param name="epoch">The epoch of the link.</param>
     /// <param name="coreDigest">The 32-byte core digest of that epoch.</param>
-    /// <param name="evk">The 32-byte epoch verify key of that epoch.</param>
+    /// <param name="evk">The 2,049-byte epoch verify key of that epoch.</param>
     /// <param name="prevCoreDigest">The 32-byte core digest of the previous epoch; all zero for epoch 1.</param>
     /// <param name="reId">Whether that epoch re-IDs the vault.</param>
     /// <param name="idKeyCommit">The 32-byte ID key commitment when <paramref name="reId"/> is true; empty otherwise.</param>
-    /// <returns>The message: 125 bytes, or 157 with a commitment.</returns>
+    /// <returns>The message: 2,142 bytes, or 2,174 with a commitment.</returns>
     /// <exception cref="ArgumentException">A field has the wrong length.</exception>
     public static byte[] Build(
         Id16 vaultId,
@@ -36,7 +36,7 @@ public static class LinkMessage
 
         if (evk.Length != KeyLength)
         {
-            throw new ArgumentException("The epoch verify key must be 32 bytes.", nameof(evk));
+            throw new ArgumentException("The epoch verify key must be 2,049 bytes.", nameof(evk));
         }
 
         if (prevCoreDigest.Length != DigestLength)
@@ -49,7 +49,7 @@ public static class LinkMessage
             throw new ArgumentException("The ID key commitment is 32 bytes when re-IDing and absent otherwise.", nameof(idKeyCommit));
         }
 
-        using var message = new ByteBuilder(160);
+        using var message = new ByteBuilder(2_174);
         message.AppendAscii("KLLINK4");
         message.AppendU8(VaultHeader.FormatMajor);
         message.AppendId(vaultId);

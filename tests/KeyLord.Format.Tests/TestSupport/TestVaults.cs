@@ -305,7 +305,7 @@ internal sealed class TestVault : IDisposable
         BuiltKeyBlock built;
         using (var vdk1 = NewVdk(random))
         {
-            built = KeyBlockBuilder.Build(vaultId, 1, now, vdk1, CreateSlots, [], null, reId: false, formatMinor: options.FormatMinor);
+            built = KeyBlockBuilder.Build(vaultId, 1, now, vdk1, CreateSlots, [], null, reId: false, random, formatMinor: options.FormatMinor);
         }
 
         var lastEpoch = options.ReIdThirdEpoch ? 3u : options.ReIdSecondEpoch ? 2u : 1u;
@@ -315,7 +315,7 @@ internal sealed class TestVault : IDisposable
             using var previous = built;
             using var vdk = NewVdk(random);
             built = KeyBlockBuilder.Build(
-                vaultId, epoch, now, vdk, CreateSlots, previous.KeyBlock.Lineage, previous.Keys.EpochKey, reId: true, formatMinor: options.FormatMinor);
+                vaultId, epoch, now, vdk, CreateSlots, previous.KeyBlock.Lineage, previous.Keys.EpochKey, reId: true, random, formatMinor: options.FormatMinor);
             using var idKey = built.Keys.IdKey();
             history.Add(new ReIdKeyEntry(epoch, idKey.Span.ToArray()));
         }

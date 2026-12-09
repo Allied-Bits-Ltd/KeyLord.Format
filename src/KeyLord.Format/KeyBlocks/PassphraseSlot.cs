@@ -110,7 +110,7 @@ public sealed class PassphraseSlot : Slot
     /// <param name="vdk">The 32-byte vault data key.</param>
     /// <param name="vaultId">The vault identifier.</param>
     /// <param name="epoch">The epoch of the core that will hold the slot.</param>
-    /// <param name="evk">The 32-byte epoch verify key of that core.</param>
+    /// <param name="evk">The 2,049-byte epoch verify key of that core.</param>
     /// <param name="random">The random source.</param>
     /// <param name="keepSalt">An existing salt to keep (re-wrapping the same passphrase), or null to draw 32 new bytes.</param>
     /// <param name="bypass">Checks to skip; only test vaults and published vectors use anything but <see cref="WriterCheckBypass.None"/>.</param>
@@ -146,9 +146,9 @@ public sealed class PassphraseSlot : Slot
             throw new ArgumentException("The data key must be 32 bytes.", nameof(vdk));
         }
 
-        if (evk.Length != 32)
+        if (evk.Length != FormatLimits.EpochVerifyKeyLength)
         {
-            throw new ArgumentException("The epoch verify key must be 32 bytes.", nameof(evk));
+            throw new ArgumentException("The epoch verify key must be 2,049 bytes.", nameof(evk));
         }
 
         using var material = PassphraseText.ToKeyMaterial(passphrase);
@@ -188,7 +188,7 @@ public sealed class PassphraseSlot : Slot
     /// <param name="passphrase">The passphrase.</param>
     /// <param name="vaultId">The vault identifier.</param>
     /// <param name="epoch">The epoch of the core that holds the slot.</param>
-    /// <param name="evk">The 32-byte epoch verify key of that core.</param>
+    /// <param name="evk">The 2,049-byte epoch verify key of that core.</param>
     /// <returns>The vault data key in a pinned buffer that the caller disposes, or null when the slot cannot be used or the passphrase is wrong.</returns>
     /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
     internal SecretBuffer? TryUnwrapVdk(ReadOnlySpan<char> passphrase, Id16 vaultId, uint epoch, ReadOnlySpan<byte> evk)
@@ -198,7 +198,7 @@ public sealed class PassphraseSlot : Slot
     /// <param name="passphrase">The passphrase.</param>
     /// <param name="vaultId">The vault identifier.</param>
     /// <param name="epoch">The epoch of the core that holds the slot.</param>
-    /// <param name="evk">The 32-byte epoch verify key of that core.</param>
+    /// <param name="evk">The 2,049-byte epoch verify key of that core.</param>
     /// <param name="deriveKey">The key derivation function; it is not called for a slot that cannot be used.</param>
     /// <returns>The vault data key, or null.</returns>
     /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>

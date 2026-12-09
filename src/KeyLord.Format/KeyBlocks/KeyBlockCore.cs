@@ -10,7 +10,7 @@ public sealed class KeyBlockCore
     /// <summary>Initializes a new instance of the <see cref="KeyBlockCore"/> class.</summary>
     /// <param name="epoch">The epoch.</param>
     /// <param name="created">The creation time.</param>
-    /// <param name="epochVerifyKey">The 32-byte Ed25519 public key of the epoch.</param>
+    /// <param name="epochVerifyKey">The 2,049-byte composite public key of the epoch (ML-DSA-65 then P-384).</param>
     /// <param name="slots">The slots, in file order.</param>
     /// <param name="reId">Whether this epoch re-IDs the vault.</param>
     /// <param name="idKeyCommit">The 32-byte ID key commitment, present only when <paramref name="reId"/> is true.</param>
@@ -36,13 +36,13 @@ public sealed class KeyBlockCore
         EncodedElement = encodedElement;
     }
 
-    /// <summary>Gets the epoch, 1 to 2³²−1.</summary>
+    /// <summary>Gets the epoch, 1 to 2^32 - 1.</summary>
     public uint Epoch { get; }
 
     /// <summary>Gets the time the core was created.</summary>
     public VaultTimestamp Created { get; }
 
-    /// <summary>Gets the 32-byte Ed25519 public key of the epoch key.</summary>
+    /// <summary>Gets the 2,049-byte composite public key of the epoch key: the ML-DSA-65 public key followed by the P-384 point.</summary>
     public ReadOnlyMemory<byte> EpochVerifyKey { get; }
 
     /// <summary>Gets the slots, in file order.</summary>

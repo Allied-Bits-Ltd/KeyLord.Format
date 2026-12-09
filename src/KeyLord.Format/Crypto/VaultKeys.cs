@@ -24,7 +24,7 @@ internal sealed class VaultKeys : IDisposable
     /// <summary>Gets the vault data key.</summary>
     internal SecretBuffer Vdk { get; }
 
-    /// <summary>Gets the Ed25519 key pair of the epoch.</summary>
+    /// <summary>Gets the composite (ML-DSA-65 and ECDSA P-384) key pair of the epoch.</summary>
     internal EpochKeyPair EpochKey { get; }
 
     /// <summary>Creates the keys of an epoch from a vault data key and takes ownership of the key.</summary>

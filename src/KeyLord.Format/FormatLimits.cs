@@ -5,14 +5,32 @@ namespace KeyLord.Format;
 /// <summary>The size and count limits of the vault file format.</summary>
 public static class FormatLimits
 {
-    /// <summary>Maximum key block length in bytes.</summary>
-    public const int MaxKeyBlockLength = 2_097_152;
+    /// <summary>Maximum key block length in bytes (8 MiB).</summary>
+    public const int MaxKeyBlockLength = 8_388_608;
 
     /// <summary>Maximum number of key slots.</summary>
     public const int MaxSlots = 32;
 
     /// <summary>Maximum number of links in the key block.</summary>
-    public const int MaxLinks = 4_096;
+    public const int MaxLinks = 1_024;
+
+    /// <summary>
+    /// Length of an <c>EpochVerifyKey</c> in bytes: the ML-DSA-65 public key (1,952 bytes) followed by the P-384 public point,
+    /// SEC1 uncompressed (97 bytes).
+    /// </summary>
+    public const int EpochVerifyKeyLength = 2_049;
+
+    /// <summary>
+    /// Length of an epoch signature (a <c>LinkSignature</c>) in bytes: the ML-DSA-65 signature (3,309 bytes) followed by the
+    /// ECDSA P-384 signature in IEEE P1363 form (96 bytes).
+    /// </summary>
+    public const int EpochSignatureLength = 3_405;
+
+    /// <summary>The highest epoch a vault can reach; a vault at this epoch cannot take another protection change and must be re-founded.</summary>
+    public const int EpochCap = 1_024;
+
+    /// <summary>The epoch from which writers warn and apps show the vault as near the epoch cap.</summary>
+    public const int EpochCapWarning = 950;
 
     /// <summary>Maximum number of objects in a vault.</summary>
     public const int MaxObjects = 500_000;

@@ -70,6 +70,12 @@ public sealed class KeyBlockSummary
     /// <summary>Gets a value indicating whether the current epoch re-IDed the vault.</summary>
     public bool ReId { get; }
 
+    /// <summary>
+    /// Gets a value indicating whether the vault's epoch is near the epoch cap: <see cref="FormatLimits.EpochCapWarning"/> (950)
+    /// or higher. At <see cref="FormatLimits.EpochCap"/> (1,024) no further protection change is possible.
+    /// </summary>
+    public bool IsNearEpochCap => Epoch >= FormatLimits.EpochCapWarning;
+
     /// <summary>Gets a value indicating whether the key block carries an attribution signature.</summary>
     public bool HasAttribution { get; }
 

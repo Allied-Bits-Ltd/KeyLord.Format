@@ -13,7 +13,7 @@ public sealed class VaultFingerprint
 {
     private const int Length = 30;
     private const int GroupLength = 5;
-    private const int KeyLength = 32;
+    private const int KeyLength = FormatLimits.EpochVerifyKeyLength;
 
     private static readonly KdfParameters FingerprintKdf = new(65_536, 3, 1);
 
@@ -47,14 +47,14 @@ public sealed class VaultFingerprint
     /// m = 65,536 KiB, t = 3, p = 1, 30 bytes).
     /// </summary>
     /// <param name="vaultId">The vault identifier.</param>
-    /// <param name="genesisEpochVerifyKey">The 32-byte epoch verify key of epoch 1.</param>
+    /// <param name="genesisEpochVerifyKey">The 2,049-byte epoch verify key of epoch 1.</param>
     /// <returns>The fingerprint.</returns>
-    /// <exception cref="ArgumentException">The key is not 32 bytes.</exception>
+    /// <exception cref="ArgumentException">The key is not 2,049 bytes.</exception>
     public static VaultFingerprint Compute(Id16 vaultId, ReadOnlySpan<byte> genesisEpochVerifyKey)
     {
         if (genesisEpochVerifyKey.Length != KeyLength)
         {
-            throw new ArgumentException("The epoch verify key must be 32 bytes.", nameof(genesisEpochVerifyKey));
+            throw new ArgumentException("The epoch verify key must be 2,049 bytes.", nameof(genesisEpochVerifyKey));
         }
 
         using var password = new ByteBuilder(5 + 16 + KeyLength);
