@@ -328,80 +328,110 @@ public static partial class BodyCodec
     };
 
     /// <summary>
-    /// Decodes a Group. A group that breaks a rule of the format becomes a <see cref="MalformedGroupValue"/> (its field is
-    /// unknown, the record stays valid). Elements that no rule explains (an unknown critical tag, a wrong type) are corrupt.
+    /// Decodes a Group from its own bytes. A group that breaks a rule of the format, or whose contents are faulty in any way,
+    /// becomes a <see cref="MalformedGroupValue"/> (its field is unknown, the record stays valid). Only the header of the
+    /// Group element is checked by the caller.
     /// </summary>
     private static FieldValue DecodeGroup(TlvElement element, bool inCustomField)
     {
-        // Pass 1: the structure. Anything unexplained is corrupt, whatever the group's other faults are.
+        var raw = WithRawBytes(element);
+        if (inCustomField)
+        {
+            return new MalformedGroupValue(MalformedGroupReason.InCustomField, raw);
+        }
+
+        var parsed = ParseGroup(raw, out var fault);
+        if (fault is { } reason)
+        {
+            return new MalformedGroupValue(reason, raw);
+        }
+
+        return parsed!;
+    }
+
+    private static GroupValue? ParseGroup(TlvElement raw, out MalformedGroupReason? fault)
+    {
+        fault = null;
+        if (raw.Value.Length > FormatLimits.MaxGroupLength)
+        {
+            fault = MalformedGroupReason.TooLarge;
+            return null;
+        }
+
+        var top = ParseLevel(raw.Value);
+        if (top is null)
+        {
+            fault = MalformedGroupReason.InvalidContent;
+            return null;
+        }
+
         var groupUnknown = new List<TlvElement>();
-        var parts = new List<TlvElement>();
+        var parts = new List<List<TlvElement>>();
         var groupNested = false;
-        foreach (var child in element.Children)
+        foreach (var child in top)
         {
             if (child.Tag == PartTag)
             {
-                if (child.Type != TlvType.Container)
+                var content = child.Type == TlvType.Container ? ParseLevel(child.Value) : null;
+                if (content is null)
                 {
-                    throw Corrupt();
+                    fault = MalformedGroupReason.InvalidContent;
+                    return null;
                 }
 
-                parts.Add(child);
+                parts.Add(content);
             }
             else if (child.Tag == GroupTag)
             {
                 groupNested = true;
             }
-            else if (child.IsIgnorable)
+            else if (child.IsIgnorable && ContentValid(child, 0))
             {
                 groupUnknown.Add(child);
             }
             else
             {
-                throw Corrupt();
+                fault = MalformedGroupReason.InvalidContent;
+                return null;
             }
         }
 
         foreach (var part in parts)
         {
-            foreach (var child in part.Children)
+            foreach (var child in part)
             {
-                var known = child.Tag == PartIdTag
-                    ? child.Type == TlvType.String
+                var valid = child.Tag == PartIdTag
+                    ? child.Type == TlvType.String && TlvValues.IsValid(child.Type, child.Value.Span)
                     : IsValueTag(child.Tag)
-                        ? child.Type == ValueTypeOf(child.Tag)
-                        : child.Tag == GroupTag ? child.Type == TlvType.Container : child.IsIgnorable;
-                if (!known)
+                        ? child.Type == ValueTypeOf(child.Tag) && TlvValues.IsValid(child.Type, child.Value.Span)
+                        : child.Tag == GroupTag ? child.Type == TlvType.Container : child.IsIgnorable && ContentValid(child, 0);
+                if (!valid)
                 {
-                    throw Corrupt();
+                    fault = MalformedGroupReason.InvalidContent;
+                    return null;
                 }
             }
         }
 
-        MalformedGroupReason? reason = inCustomField ? MalformedGroupReason.InCustomField : FindGroupFault(element, parts, groupNested);
-        if (reason is { } fault)
+        fault = FindGroupFault(parts, groupNested);
+        if (fault is not null)
         {
-            return new MalformedGroupValue(fault, WithRawBytes(element));
+            return null;
         }
 
         return new GroupValue(parts.Select(static part => new GroupPart(
-            First(part.Children, PartIdTag)!.AsString(),
-            DecodeScalar(part.Children.First(static c => IsValueTag(c.Tag)))!)
+            First(part, PartIdTag)!.AsString(),
+            DecodeScalar(part.First(static c => IsValueTag(c.Tag)))!)
         {
-            UnknownElements = part.Children.Where(static c => c.Tag != PartIdTag && !IsValueTag(c.Tag)).Select(static c => c.Detach()).ToArray(),
+            UnknownElements = part.Where(static c => c.Tag != PartIdTag && !IsValueTag(c.Tag)).Select(static c => c.Detach()).ToArray(),
         }).ToArray())
         {
             UnknownElements = groupUnknown.Select(static c => c.Detach()).ToArray(),
         };
     }
 
-    private static MalformedGroupReason? FindGroupFault(TlvElement element, List<TlvElement> parts, bool groupNested)
+    private static MalformedGroupReason? FindGroupFault(List<List<TlvElement>> parts, bool groupNested)
     {
-        if (element.EncodedLength - TlvHeader.Size > FormatLimits.MaxGroupLength)
-        {
-            return MalformedGroupReason.TooLarge;
-        }
-
         if (groupNested)
         {
             return MalformedGroupReason.NestedGroup;
@@ -420,12 +450,12 @@ public static partial class BodyCodec
         var ids = new List<string>(parts.Count);
         foreach (var part in parts)
         {
-            if (part.Children.Any(static c => c.Tag == GroupTag))
+            if (part.Any(static c => c.Tag == GroupTag))
             {
                 return MalformedGroupReason.NestedGroup;
             }
 
-            var idElements = part.Children.Where(static c => c.Tag == PartIdTag).ToArray();
+            var idElements = part.Where(static c => c.Tag == PartIdTag).ToArray();
             if (idElements.Length != 1)
             {
                 return MalformedGroupReason.InvalidPartId;
@@ -437,15 +467,15 @@ public static partial class BodyCodec
                 return MalformedGroupReason.InvalidPartId;
             }
 
-            var values = part.Children.Where(static c => IsValueTag(c.Tag)).ToArray();
+            var values = part.Where(static c => IsValueTag(c.Tag)).ToArray();
             if (values.Length != 1)
             {
                 return MalformedGroupReason.PartValueCount;
             }
 
             var value = values[0];
-            if ((value.Tag == TextTag && value.EncodedLength - TlvHeader.Size > FormatLimits.MaxStringLength)
-                || (value.Tag == BinaryTag && value.EncodedLength - TlvHeader.Size > FormatLimits.MaxBinaryLength))
+            if ((value.Tag == TextTag && value.Value.Length > FormatLimits.MaxStringLength)
+                || (value.Tag == BinaryTag && value.Value.Length > FormatLimits.MaxBinaryLength))
             {
                 return MalformedGroupReason.PartValueTooLarge;
             }
@@ -471,16 +501,93 @@ public static partial class BodyCodec
         return null;
     }
 
-    /// <summary>Returns a detached copy of the element that carries its exact encoding, building the encoding when the element was made in memory.</summary>
-    private static TlvElement WithRawBytes(TlvElement element)
+    /// <summary>Reads one level of elements without entering containers; null when the structure is broken.</summary>
+    private static List<TlvElement>? ParseLevel(ReadOnlyMemory<byte> sequence)
     {
-        if (element.Raw is not null)
+        var result = new List<TlvElement>();
+        try
         {
-            return element.Detach();
+            var reader = new TlvReader(sequence.Span, deferValueChecks: true);
+            while (reader.TryRead(out var header, out var value, out var offset))
+            {
+                var raw = sequence.Slice(offset, TlvHeader.Size + value.Length);
+                result.Add(TlvElement.Decoded(header.Tag, header.Type, raw.Slice(TlvHeader.Size), [], raw));
+            }
+        }
+        catch (VaultFormatException)
+        {
+            return null;
         }
 
-        var bytes = TlvEncoder.Encode([element]);
-        return TlvElement.Decoded(element.Tag, element.Type, bytes.AsMemory(TlvHeader.Size), element.Children, bytes);
+        return result;
+    }
+
+    /// <summary>Checks the value rules of an element and, for a container, of everything inside it, within the depth limit.</summary>
+    private static bool ContentValid(TlvElement element, int depth)
+    {
+        if (!TlvValues.IsValid(element.Type, element.Value.Span))
+        {
+            return false;
+        }
+
+        if (element.Type != TlvType.Container)
+        {
+            return true;
+        }
+
+        if (depth >= FormatLimits.MaxDepth)
+        {
+            return false;
+        }
+
+        var children = ParseLevel(element.Value);
+        return children is not null && children.All(c => ContentValid(c, depth + 1));
+    }
+
+    /// <summary>Returns a detached element that carries its exact encoding and no children, building the encoding when the element was made in memory.</summary>
+    private static TlvElement WithRawBytes(TlvElement element)
+    {
+        var bytes = element.Raw?.ToArray() ?? TlvEncoder.Encode([element]);
+        return TlvElement.Decoded(element.Tag, element.Type, bytes.AsMemory(TlvHeader.Size), [], bytes);
+    }
+
+    /// <summary>
+    /// Counts the ignorable unknown elements inside the well-formed groups of a decoded body; a malformed group counts nothing.
+    /// </summary>
+    internal static long GroupUnknownBytes(ObjectKind kind, IReadOnlyList<TlvElement> bodyChildren)
+    {
+        if (kind != ObjectKind.Record)
+        {
+            return 0;
+        }
+
+        long total = 0;
+        foreach (var field in bodyChildren.Where(static c => c.Tag == FieldTag))
+        {
+            total += GroupUnknownBytes(field);
+        }
+
+        foreach (var item in bodyChildren.Where(static c => c.Tag == HistoryTag).SelectMany(static h => h.Children).Where(static c => c.Tag == HistoryItemTag))
+        {
+            foreach (var field in item.Children.Where(static c => c.Tag == HistoryFieldTag))
+            {
+                total += GroupUnknownBytes(field);
+            }
+        }
+
+        return total;
+    }
+
+    private static long GroupUnknownBytes(TlvElement field)
+    {
+        var group = field.Children.FirstOrDefault(static c => c.Tag == GroupTag);
+        if (group is null || DecodeGroup(group, inCustomField: false) is not GroupValue value)
+        {
+            return 0;
+        }
+
+        return value.UnknownElements.Sum(static e => (long)e.EncodedLength)
+            + value.Parts.Sum(static p => p.UnknownElements.Sum(static e => (long)e.EncodedLength));
     }
 
     private static RecordExpiry DecodeExpiry(TlvElement element)

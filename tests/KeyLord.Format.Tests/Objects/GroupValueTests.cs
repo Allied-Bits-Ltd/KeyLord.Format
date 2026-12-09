@@ -294,6 +294,182 @@ public class GroupValueTests
         Assert.All(new[] { part, partUnknown, history, malformed }, static m => Assert.All(m.ToArray(), static b => Assert.Equal(0, b)));
     }
 
+    [Theory]
+    [MemberData(nameof(FaultClasses))]
+    public void Group_FaultInside_FieldUnknown_RecordValid(string name, MalformedGroupReason reason)
+    {
+        var (children, groupBytes) = FaultRecord(name);
+        var plaintext = EncodePlaintext(children);
+
+        var decoded = ObjectPlaintextCodec.Decode(plaintext);
+        var record = Assert.IsType<RecordBody>(BodyCodec.Decode(ObjectKind.Record, decoded.Body));
+
+        Assert.Equal(0, decoded.UnknownBytes);
+        Assert.Equal("Title", record.Title);
+        var malformed = Assert.IsType<MalformedGroupValue>(name == "custom_field_group" ? record.CustomFields[0].Value : record.Fields[1].Value);
+        Assert.Equal(reason, malformed.Reason);
+        Assert.Equal(groupBytes, malformed.EncodedElement.ToArray());
+        if (name != "custom_field_group")
+        {
+            Assert.Equal(new TextValue("b"), record.Fields[0].Value);
+            Assert.Equal(new TextValue("a"), record.Fields[2].Value);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FaultClasses))]
+    public void Save_RecordWithFaultInsideGroup_BytesReEmittedIdentical(string name, MalformedGroupReason reason)
+    {
+        var (children, groupBytes) = FaultRecord(name);
+        using var tv = TestVaults.Build();
+        var recordId = tv.NewObjectId();
+        tv.Put(tv.SealPlaintext(recordId, EncodePlaintext(children)));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Empty(vault.Quarantined);
+        var stored = Assert.IsType<RecordBody>(vault.Find(recordId)!.Body);
+
+        var changes = vault.BeginChanges();
+        changes.Update(recordId, stored with { Title = "renamed" });
+        using var stream = new MemoryStream();
+        vault.Save(changes, TestVaults.Writer(), stream);
+        using var reopened = Open(stream.ToArray());
+
+        Assert.Empty(reopened.Quarantined);
+        var edited = Assert.IsType<RecordBody>(reopened.Find(recordId)!.Body);
+        Assert.Equal("renamed", edited.Title);
+        var malformed = Assert.IsType<MalformedGroupValue>(name == "custom_field_group" ? edited.CustomFields[0].Value : edited.Fields[1].Value);
+        Assert.Equal(reason, malformed.Reason);
+        Assert.Equal(groupBytes, malformed.EncodedElement.ToArray());
+    }
+
+    [Fact]
+    public void Group_HeaderNotAContainer_IsCorrupt()
+    {
+        var field = TlvElement.OfContainer(0x0022, [Str(0x0001, "key"), Str(GroupTag, "text")]);
+
+        var ex = Assert.Throws<VaultFormatException>(() => ObjectPlaintextCodec.Decode(EncodePlaintext(Common().Append(field).ToList())));
+        Assert.Equal(FormatError.Corrupt, ex.Category);
+    }
+
+    [Fact]
+    public void Group_HeaderLengthExceedsItsContainer_IsCorrupt()
+    {
+        var content = Raw(0x0001, TlvType.Container, Raw(0x0001, TlvType.String, "a"u8.ToArray()));
+        var lying = Raw(GroupTag, TlvType.Container, content);
+        lying[3] = 0xFF;
+        var element = TlvElement.Decoded(GroupTag, TlvType.Container, content, [], lying);
+        var field = TlvElement.OfContainer(0x0022, [Str(0x0001, "key"), element]);
+
+        var ex = Assert.Throws<VaultFormatException>(() => ObjectPlaintextCodec.Decode(EncodePlaintext(Common().Append(field).ToList())));
+        Assert.Equal(FormatError.Corrupt, ex.Category);
+    }
+
+    [Fact]
+    public void Group_WellFormed_UnknownElementsCountTowardUnknownData()
+    {
+        var partUnknown = TlvElement.OfBytes(0x8F01, new byte[40_000]);
+        var groupUnknown = TlvElement.OfBytes(0x8F02, new byte[30_000]);
+        var group = new GroupValue([new GroupPart("a", new TextValue("x")) { UnknownElements = [partUnknown] }]) { UnknownElements = [groupUnknown] };
+        var record = NewRecord([new RecordField("key", group)]) with
+        {
+            History = [new HistoryItem(Stamp, [new RecordField("key", group)])],
+        };
+        var info = new ObjectInfo(ObjectKind.Record, 1, Device, Stamp, [], null, null, null);
+
+        var decoded = ObjectPlaintextCodec.Decode(ObjectPlaintextCodec.Encode(info, BodyCodec.Encode(record)));
+
+        Assert.Equal(2L * (partUnknown.EncodedLength + groupUnknown.EncodedLength), decoded.UnknownBytes);
+        Assert.True(decoded.UnknownBytes > FormatLimits.MaxUnknownBytesPerObject);
+        Assert.False(decoded.IsEditable);
+    }
+
+    [Fact]
+    public void Group_Malformed_UnknownElementsDoNotCount_WellFormedFewAreEditable()
+    {
+        var big = TlvElement.OfBytes(0x8F01, new byte[70_000]);
+        var malformed = Group(
+            Part("a", Str(0x0010, "x"), big),
+            Part("a", Str(0x0010, "y")));
+        var info = new ObjectInfo(ObjectKind.Record, 1, Device, Stamp, [], null, null, null);
+
+        var decoded = ObjectPlaintextCodec.Decode(ObjectPlaintextCodec.Encode(info, Body(Common().Append(Field("key", malformed)))));
+
+        Assert.Equal(0, decoded.UnknownBytes);
+        Assert.True(decoded.IsEditable);
+        var small = new GroupValue([new GroupPart("a", new TextValue("x")) { UnknownElements = [TlvElement.OfBytes(0x8F01, new byte[10])] }]);
+        var ok = ObjectPlaintextCodec.Decode(ObjectPlaintextCodec.Encode(info, BodyCodec.Encode(NewRecord([new RecordField("key", small)]))));
+        Assert.Equal(17, ok.UnknownBytes);
+        Assert.True(ok.IsEditable);
+    }
+
+    public static TheoryData<string, MalformedGroupReason> FaultClasses => new()
+    {
+        { "critical_tag", MalformedGroupReason.InvalidContent },
+        { "wrong_type", MalformedGroupReason.InvalidContent },
+        { "invalid_utf8", MalformedGroupReason.InvalidContent },
+        { "bad_bool", MalformedGroupReason.InvalidContent },
+        { "wrong_fixed_length", MalformedGroupReason.InvalidContent },
+        { "stray_value_tag", MalformedGroupReason.InvalidContent },
+        { "truncated_content", MalformedGroupReason.InvalidContent },
+        { "bad_unknown_content", MalformedGroupReason.InvalidContent },
+        { "custom_field_group", MalformedGroupReason.InCustomField },
+    };
+
+    private static byte[] Raw(ushort tag, TlvType type, byte[] value)
+    {
+        var bytes = new byte[TlvHeader.Size + value.Length];
+        bytes[0] = (byte)(tag & 0xFF);
+        bytes[1] = (byte)(tag >> 8);
+        bytes[2] = (byte)type;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(3), (uint)value.Length);
+        value.CopyTo(bytes, TlvHeader.Size);
+        return bytes;
+    }
+
+    private static byte[] Cat(params byte[][] parts) => parts.SelectMany(static p => p).ToArray();
+
+    private static byte[] RawPart(params byte[][] elements) => Raw(0x0001, TlvType.Container, Cat(elements));
+
+    private static byte[] RawId(string id) => Raw(0x0001, TlvType.String, System.Text.Encoding.ASCII.GetBytes(id));
+
+    /// <summary>Builds record children holding a group with the given fault, and the exact bytes of that group.</summary>
+    private static (List<TlvElement> Children, byte[] GroupBytes) FaultRecord(string name)
+    {
+        var content = name switch
+        {
+            "critical_tag" => RawPart(RawId("a"), Raw(0x0010, TlvType.String, "x"u8.ToArray()), Raw(0x0099, TlvType.Bytes, [1])),
+            "wrong_type" => RawPart(Raw(0x0001, TlvType.Bytes, "a"u8.ToArray()), Raw(0x0010, TlvType.String, "x"u8.ToArray())),
+            "invalid_utf8" or "custom_field_group" => RawPart(RawId("a"), Raw(0x0010, TlvType.String, [0xFF, 0xFE])),
+            "bad_bool" => RawPart(RawId("a"), Raw(0x0012, TlvType.Bool, [2])),
+            "wrong_fixed_length" => RawPart(RawId("a"), Raw(0x0011, TlvType.Int64, new byte[7])),
+            "stray_value_tag" => Cat(RawPart(RawId("a"), Raw(0x0010, TlvType.String, "x"u8.ToArray())), Raw(0x0010, TlvType.String, "x"u8.ToArray())),
+            "truncated_content" => Cat(RawPart(RawId("a"), Raw(0x0010, TlvType.String, "x"u8.ToArray())), [0x01, 0x00, 0x03]),
+            _ => RawPart(RawId("a"), Raw(0x0010, TlvType.String, "x"u8.ToArray()), Raw(0x8F01, TlvType.String, [0xC3, 0x28])),
+        };
+        var groupBytes = Raw(GroupTag, TlvType.Container, content);
+        var group = TlvElement.Decoded(GroupTag, TlvType.Container, content, [], groupBytes);
+        var children = Common();
+        if (name == "custom_field_group")
+        {
+            children.Add(TlvElement.OfContainer(0x0023, [TlvElement.OfBool(0x0002, false), group]));
+        }
+        else
+        {
+            children.Add(TextField("before", "b"));
+            children.Add(Field("key", group));
+            children.Add(TextField("after", "a"));
+        }
+
+        return (children, groupBytes);
+    }
+
+    private static byte[] EncodePlaintext(List<TlvElement> bodyChildren)
+    {
+        var info = new ObjectInfo(ObjectKind.Record, 1, Device, Stamp, [], null, null, null);
+        return ObjectPlaintextCodec.Encode(info, Body(bodyChildren));
+    }
+
     private static TlvElement Str(ushort tag, string value) => TlvElement.OfString(tag, value);
 
     private static TlvElement Part(string id, params TlvElement[] values) => TlvElement.OfContainer(0x0001, values.Prepend(Str(0x0001, id)));

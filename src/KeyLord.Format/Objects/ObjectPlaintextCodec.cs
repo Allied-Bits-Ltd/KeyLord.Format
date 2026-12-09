@@ -35,7 +35,7 @@ public static class ObjectPlaintextCodec
 
     private static readonly TlvSchema RootSchema = TlvSchema.Of(
         new TlvTagRule(InfoTag, TlvType.Container, Children: InfoSchema, MinCount: 1),
-        new TlvTagRule(BodyTag, TlvType.Container, MinCount: 1),
+        new TlvTagRule(BodyTag, TlvType.Container, MinCount: 1) { OpaqueChildren = true },
         new TlvTagRule(Padding.Tag, TlvType.Bytes, MinCount: 1));
 
     /// <summary>Decodes an object plaintext.</summary>
@@ -168,6 +168,19 @@ public static class ObjectPlaintextCodec
         var bodyElement = root.First(static e => e.Tag == BodyTag && e.IsKnown);
 
         var kindValue = infoElement.Single(KindTag)!.AsInt64();
+
+        // The body is parsed here, now that its Kind says which containers are opaque (a Group is read later, by the body codec).
+        IReadOnlyList<TlvElement> parsedBody;
+        try
+        {
+            parsedBody = TlvDecoder.ParseBodyContent(bodyElement.Value, kindValue > 0 ? ObjectSchemas.For((ObjectKind)kindValue) : TlvSchema.Open);
+        }
+        catch (VaultFormatException)
+        {
+            failure = PlaintextFailure.Malformed;
+            return false;
+        }
+
         if (kindValue <= 0)
         {
             failure = PlaintextFailure.InvalidKind;
@@ -182,7 +195,7 @@ public static class ObjectPlaintextCodec
         }
 
         var kind = (ObjectKind)kindValue;
-        if (!TlvDecoder.TryApply(bodyElement.Children, ObjectSchemas.For(kind), out var bodyChildren, out var bodyUnknown))
+        if (!TlvDecoder.TryApply(parsedBody, ObjectSchemas.For(kind), out var bodyChildren, out var bodyUnknown))
         {
             failure = PlaintextFailure.Malformed;
             return false;
@@ -206,7 +219,7 @@ public static class ObjectPlaintextCodec
             info,
             bodyElement.AsKnown(bodyChildren),
             root.Where(static e => !e.IsKnown).Select(static e => e.Detach()).ToArray(),
-            unknownBytes + bodyUnknown);
+            unknownBytes + bodyUnknown + BodyCodec.GroupUnknownBytes(kind, bodyChildren));
         failure = PlaintextFailure.None;
         return true;
     }

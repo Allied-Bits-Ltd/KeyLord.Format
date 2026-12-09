@@ -84,4 +84,7 @@ public enum MalformedGroupReason
 
     /// <summary>The group is in a custom field, which never holds a group.</summary>
     InCustomField,
+
+    /// <summary>The contents of the group are faulty: an unknown critical tag, a wrong type, a broken value or a broken structure.</summary>
+    InvalidContent,
 }

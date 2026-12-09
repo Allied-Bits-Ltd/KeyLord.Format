@@ -27,4 +27,10 @@ public sealed record TlvTagRule(
     /// (the fixed lengths, Bool values and strings are not checked yet); the owner then validates them with <see cref="TlvDecoder.TryApply"/>.
     /// </summary>
     public bool LenientChildren { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the contents of the container are left unparsed: the element keeps its bytes and has
+    /// no children, and a fault inside it can never fail the structure around it. The owner reads the contents itself.
+    /// </summary>
+    public bool OpaqueChildren { get; init; }
 }

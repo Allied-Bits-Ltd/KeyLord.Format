@@ -90,6 +90,13 @@ public static class TlvDecoder
         return true;
     }
 
+    /// <summary>Parses the content of an object body against the schema of its Kind, strictly; opaque containers are not entered.</summary>
+    /// <param name="content">The encoded children of the body element.</param>
+    /// <param name="schema">The schema whose rules tell which containers are opaque.</param>
+    /// <returns>The elements, not yet validated.</returns>
+    internal static IReadOnlyList<TlvElement> ParseBodyContent(ReadOnlyMemory<byte> content, TlvSchema schema)
+        => ParseSequence(content, 1, schema, deferValues: false);
+
     private static List<TlvElement> ParseSequence(ReadOnlyMemory<byte> sequence, int depth, TlvSchema schema, bool deferValues)
     {
         var result = new List<TlvElement>();
@@ -110,7 +117,7 @@ public static class TlvDecoder
             }
 
             IReadOnlyList<TlvElement> children = Array.Empty<TlvElement>();
-            if (header.Type == TlvType.Container)
+            if (header.Type == TlvType.Container && !(rule?.OpaqueChildren ?? false))
             {
                 if (depth + 1 > FormatLimits.MaxDepth)
                 {
