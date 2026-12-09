@@ -131,6 +131,8 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 
 `totp` stays a single Text value: its key URI already carries every parameter.
 
+**Accepted inputs.** Besides the stored forms in the table, the editor and imports accept PuTTY private keys (`.ppk`), RFC 4716 public keys, `authorized_keys` lines (options removed), PEM certificates and PKCS#7 chains, and convert them (format spec §8.1). A key value that doesn't decode goes to a plain secret text field with a note.
+
 **Imports and conversions.** A PEM key that is encrypted on import is converted to OpenSSH format re-encrypted with **the same passphrase**, or, if conversion isn't possible, kept as the original PEM bytes. Libraries that can't write encrypted OpenSSH keys (BouncyCastle 2.7.0 writes only unencrypted ones) make keeping the original bytes the usual path. A decrypted copy is never stored silently; storing the key unencrypted needs an explicit user choice. Group fields that are repeatable have `maxCount` 4 unless the card says otherwise.
 
 ### 4.2 Restrictions
@@ -322,3 +324,9 @@ These rules are restated from format spec §8.1 so that this document stands on 
 ### 2026-12-09: catalog version 1 not yet released
 
 Catalog version 1 had not been released when the group formats and key cards were added, so it stays version 1. Any golden copy of version 1 made before that is replaced, not kept as a released version (§7 test 2 compares only with released catalogs).
+
+### 2026-12-09: accepted key inputs
+
+| Topic | Change | Section |
+|---|---|---|
+| Accepted inputs | PuTTY, RFC 4716, `authorized_keys`, PEM and PKCS#7 inputs are converted; undecodable values go to a plain secret text field | §4.1 |
