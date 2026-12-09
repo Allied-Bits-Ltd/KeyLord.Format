@@ -139,7 +139,7 @@ Rules:
 
   A deleted-set entry stored in the wrong shard (its `ObjectId`'s first byte is not the shard number) is treated the same way.
 - **Bounds.** Before reading a value, the reader checks its length against the bytes left in the enclosing container and against the per-tag limit (§11.1). Reads are exact, and trailing bytes are an error. Containers nest at most 8 levels deep.
-- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container. In the key block, **every** ignorable element at the root and in links, known or not, counts toward a limit of **64 KiB in total**, measured as complete encodings with their TLV headers; 4.0 defines no ignorable elements there. A key block over the limit is `UnsupportedVersion` when the header's `format_minor` is higher than the reader knows, otherwise `Corrupt`. **Exception:** the manifest and the writer's own device state (Kind 6) are regenerated from scratch on every save, so unknown elements inside them are not preserved. Any future element added to those two MUST therefore be something a writer can recompute (§12). Preservation is subject to all three of these:
+- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container. In the key block, **every** ignorable element **anywhere** in it, known or not, counts toward a limit of **64 KiB in total**, measured as complete encodings with their TLV headers: at the root, in `Core` and in each `Slot`, in the `Lineage` container itself and in each link, and in `Attribution`. An ignorable element nested inside another counts once, as part of the outermost one. 4.0 defines no ignorable elements in the key block. The type-specific elements of a slot whose type the reader doesn't know (§6.2) are not ignorable elements and don't count; the slot limit and the key-block limit bound them. A key block over the limit is `UnsupportedVersion` when the header's `format_minor` is higher than the reader knows, otherwise `Corrupt`. **Exception:** the manifest and the writer's own device state (Kind 6) are regenerated from scratch on every save, so unknown elements inside them are not preserved. Any future element added to those two MUST therefore be something a writer can recompute (§12). Preservation is subject to all three of these:
   - **(a)** Ignorable elements MUST NOT carry secrets or security-relevant state. Anything a future version wants to make secret or security-relevant must use a construct that 4.0 already understands, such as `CustomField` (§8.1).
   - **(b)** A reader that finds more than 64 KiB of unknown bytes in an object keeps them, but **refuses to edit that object**. It tells the user to use a newer app, so a newer app's data is never destroyed. The limit stops a member from hiding bulk data in objects that older apps would carry forward unseen. The limit applies to deleted-set shards too, but a writer never refuses to extend a shard: a shard over the limit is repaired as described in §9.2a, which drops the unknown data with an alert.
   - **(c)** The app provides a "hidden data" view that lists unknown elements per object and lets the user purge them.
@@ -854,7 +854,7 @@ Any change to the slot set is a ChangeProtection: adding or removing a recipient
 2. **Build the new epoch.**
    - Refuse if `epoch` is already 1,024; the vault must be re-founded (§9.8).
    - Generate a **fresh** VDK (never a reused one); `epoch + 1`.
-   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`. The new core is built from scratch, so the old core's unknown elements are not carried over. The key-block root's and the links' unknown ignorable elements are carried over only within **64 KiB in total**, and only if the new key block stays within its limit; otherwise they are dropped with an alert. ChangeProtection never fails because of carried unknown data. These elements aren't signed, so they are listed in the hidden-data view (§4) and ChangeProtection offers to purge them. The header keeps its `format_minor` and informational flags, with bit 0 set only if an attribution is written.
+   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`. The new core is built from scratch, so the old core's unknown elements are not carried over. Unknown ignorable elements at the key-block root, in the `Lineage` container, in links and in `Attribution` are carried over only within **64 KiB in total** (those in the old `Core` and its slots are not, because the core is rebuilt), and only if the new key block stays within its limit; otherwise they are dropped with an alert. ChangeProtection never fails because of carried unknown data. These elements aren't signed, so they are listed in the hidden-data view (§4) and ChangeProtection offers to purge them. The header keeps its `format_minor` and informational flags, with bit 0 set only if an attribution is written.
    - Append a link signed with the **current** epoch key, which is held in memory from the unlock.
 3. **Reseal every object** under the new epoch and `keyblock_id`.
    - **Derived IDs.** Objects of Kinds 5, 6, 8 and 9 get their new epoch's derived IDs, and the old IDs are simply dropped from the file. The new epoch-recipients object (Kind 8) is a new object: Lamport 1, no `Ancestors`, a random `change_id`. The re-ID key history (Kind 9) is resealed with its `change_id` and content unchanged when the new epoch doesn't re-ID; when it does, it gets a new version with Lamport = old + 1, `Ancestors` = [the mapped old `change_id`], a random `change_id`, and the new entry.
@@ -1234,7 +1234,7 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
 
   New **derived-ID** Kinds (singletons that are re-derived every epoch and never copied or tombstoned) need a new major version, because a 4.0 app would rename, copy and cascade them like content.
 
-  New ignorable elements at the key-block root and in links stay within the 64 KiB key-block limit in total (§4).
+  New ignorable elements anywhere in the key block stay within the 64 KiB key-block limit in total (§4).
 
   A minor version never adds, drops or changes `ObjectInfo` elements in deterministic changes (unions, rebuilt shards, Kind 8 merges, conflict copies); elements carried from an input, such as the loser's `ObjectInfo` in a conflict copy, are kept unchanged. Devices on different minor versions therefore build them identically.
 
@@ -1675,3 +1675,9 @@ These settle questions the text left open while planning the implementation. Non
 | Topic | Change | Section |
 |---|---|---|
 | Restores | §8.3 matches §10.3: deleted descendants are re-created, each with its own `RestoredFrom`; live children are re-parented | §8.3 |
+
+### 2026-12-09: scope of the key-block unknown-data limit
+
+| Topic | Change | Section |
+|---|---|---|
+| Key-block limit | The 64 KiB limit counts ignorable elements anywhere in the key block (root, `Core`, slots, the `Lineage` container, links, `Attribution`), outermost element only; opaque elements of unknown slot types don't count. ChangeProtection carries those outside `Core` within the limit | §4, §9.4, §12 |
