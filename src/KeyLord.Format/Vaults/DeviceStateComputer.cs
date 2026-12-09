@@ -10,8 +10,14 @@ internal static class DeviceStateComputer
 {
     /// <summary>Computes the device state a save writes.</summary>
     /// <remarks>
+    /// <para>
+    /// The state is regenerated from scratch: elements this reader does not know, in the body, in <c>Merged</c> entries and in
+    /// introduced pairs, are not carried over, because only values a writer can recompute belong in its own state.
+    /// </para>
+    /// <para>
     /// Quarantined states of other devices are counted in the object count and the heads digest like every other object: their
     /// Kind is unknown, so they cannot be told from objects of another Kind.
+    /// </para>
     /// </remarks>
     /// <param name="previous">The device's state before the save, or null when it has none yet.</param>
     /// <param name="epoch">The current epoch.</param>
@@ -26,8 +32,8 @@ internal static class DeviceStateComputer
     /// <param name="deviceLabel">The device label, or null.</param>
     /// <returns>
     /// The new state: the counter advanced by one (or 1), the epoch, the save time, the heads digest and object count without
-    /// device states, <c>Merged</c> and unknown elements carried from <paramref name="previous"/>, at most 2,048 introduced
-    /// pairs with <c>IntroducedTruncated</c> set when more were given, and the device label.
+    /// device states, the <c>Merged</c> entries of <paramref name="previous"/> without unknown elements, at most 2,048
+    /// introduced pairs with <c>IntroducedTruncated</c> set when more were given, and the device label; no unknown elements.
     /// </returns>
     /// <exception cref="ArgumentException">Two heads share an object identifier.</exception>
     /// <exception cref="OverflowException">The counter cannot advance.</exception>
@@ -51,20 +57,12 @@ internal static class DeviceStateComputer
         var objectCount = heads.LongCount(static h => h.Kind != ObjectKind.DeviceState);
         var counter = previous is null ? 1 : checked(previous.Counter + 1);
         var truncated = introducedThisSave.Count > FormatLimits.MaxIntroducedPairs;
-        var introduced = truncated ? introducedThisSave.Take(FormatLimits.MaxIntroducedPairs).ToArray() : introducedThisSave.ToArray();
+        var introduced = introducedThisSave
+            .Take(FormatLimits.MaxIntroducedPairs)
+            .Select(static p => new IntroducedPair(p.Object, p.Change))
+            .ToArray();
+        var merged = previous?.Merged.Select(static m => new MergedEntry(m.DeviceId, m.Counter)).ToArray() ?? [];
 
-        return new DeviceStateBody(
-            counter,
-            epoch,
-            digest,
-            objectCount,
-            now,
-            previous?.Merged.ToArray() ?? [],
-            introduced,
-            truncated,
-            deviceLabel)
-        {
-            UnknownElements = previous?.UnknownElements.ToArray() ?? [],
-        };
+        return new DeviceStateBody(counter, epoch, digest, objectCount, now, merged, introduced, truncated, deviceLabel);
     }
 }

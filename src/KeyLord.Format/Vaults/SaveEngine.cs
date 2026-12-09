@@ -33,9 +33,12 @@ internal sealed partial class SaveEngine
     private readonly Dictionary<Id16, Pending> _pending = [];
     private readonly List<Id16> _order = [];
     private readonly Dictionary<Id16, VaultObject> _removedChunks = [];
+    private readonly Dictionary<Id16, QuarantinedObject> _removedQuarantined = [];
     private readonly List<RepairNotice> _repairs = [];
     private readonly HashSet<Id16> _repaired = [];
     private readonly SortedSet<Id16> _liveInSalvagedEntries = [];
+    private readonly Id16 _ownStateId;
+    private IReadOnlySet<Id16>? _derivedIds;
 
     private SaveEngine(UnlockedVault vault, WriterIdentity writer, SaveOptions options)
     {
@@ -49,6 +52,7 @@ internal sealed partial class SaveEngine
         _now = VaultTimestamp.FromDateTimeOffset(_clock);
         _sealed = vault.SealedInOrder.ToDictionary(static s => s.ObjectId);
         _quarantined = vault.Quarantined.Select(static q => q.ObjectId).ToHashSet();
+        _ownStateId = DerivedIds.DeviceState(_keys, writer.DeviceId);
         _stored = new Dictionary<Id16, VaultObject>(vault.Objects.Count);
         foreach (var stored in vault.Objects)
         {
@@ -59,7 +63,10 @@ internal sealed partial class SaveEngine
             }
 
             _stored.Add(stored.ObjectId, stored);
-            if (stored.Info.Parent is { } parent)
+
+            // The object at this device's state identifier is never part of the tree here: whatever sits there is replaced
+            // by the device state, so a cascade must not reach it.
+            if (stored.Info.Parent is { } parent && stored.ObjectId != _ownStateId)
             {
                 AddChild(parent, stored.ObjectId);
             }
@@ -116,6 +123,12 @@ internal sealed partial class SaveEngine
         return engine.Finish(changes.VaultName);
     }
 
+    /// <summary>
+    /// Gets the identifiers derived from the current epoch that this device can compute; computed on first use, because it
+    /// costs a few hundred HMACs.
+    /// </summary>
+    private IReadOnlySet<Id16> DerivedIdentifiers => _derivedIds ??= DerivedIdSet.For(_keys, _vault, _writer.DeviceId);
+
     private static EditRefusedException Refused(EditRefusal reason, Id16 objectId) => new(reason, objectId);
 
     private static byte FirstByte(Id16 id)
@@ -149,6 +162,9 @@ internal sealed partial class SaveEngine
                 break;
             case ReplaceContentOperation replace:
                 ApplyReplace(replace);
+                break;
+            case DeleteQuarantinedOperation deleteQuarantined:
+                ApplyDeleteQuarantined(deleteQuarantined.ObjectId);
                 break;
             default:
                 throw new InvalidOperationException("Unknown change.");
@@ -291,6 +307,36 @@ internal sealed partial class SaveEngine
         Edit(id).Content = replace.Content;
     }
 
+    /// <summary>
+    /// Removes a quarantined content object with the user's consent; it goes into the deleted set. Nothing below it is deleted,
+    /// except the decoded chunks whose parent it is, which leave the file and go into the deleted set too.
+    /// </summary>
+    private void ApplyDeleteQuarantined(Id16 id)
+    {
+        // Derived identifiers are never entered in the deleted set, whatever sits at them.
+        if (DerivedIdentifiers.Contains(id))
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
+        }
+
+        if (!_quarantined.Contains(id) || _removedQuarantined.ContainsKey(id))
+        {
+            throw Refused(EditRefusal.UnknownObject, id);
+        }
+
+        _removedQuarantined.Add(id, _vault.Quarantined.First(q => q.ObjectId == id));
+        if (_children.TryGetValue(id, out var below))
+        {
+            foreach (var child in below.ToArray())
+            {
+                if (!_removedChunks.ContainsKey(child) && _stored.TryGetValue(child, out var chunk) && chunk.Kind == ObjectKind.AttachmentChunk)
+                {
+                    RemoveChunk(chunk);
+                }
+            }
+        }
+    }
+
     private SaveResult Finish(string? vaultName)
     {
         var introduced = new List<IntroducedPair>();
@@ -317,22 +363,13 @@ internal sealed partial class SaveEngine
             changed.Add(shard.ObjectId, shard);
         }
 
-        var stateId = DerivedIds.DeviceState(_keys, _writer.DeviceId);
-        if (_quarantined.Contains(stateId))
-        {
-            throw Refused(EditRefusal.QuarantinedObject, stateId);
-        }
-
-        // An object of another Kind at this device's state identifier (its ObjectInfo names another device, so open kept it)
-        // must not be overwritten by a device state: an object keeps its Kind.
-        if (_stored.TryGetValue(stateId, out var occupant) && occupant.Kind != ObjectKind.DeviceState)
-        {
-            throw Refused(EditRefusal.KindChange, stateId);
-        }
+        // The device state is regenerated below. When it is damaged (quarantined, over the unknown-data limit, or replaced by an
+        // object of another Kind), it is repaired rather than refused.
+        var stateId = _ownStateId;
 
         // The file after the save: unchanged objects (quarantined ones included) as stored, then the new versions.
         var sealedAfter = new Dictionary<Id16, SealedObject>(_sealed);
-        foreach (var id in _removedChunks.Keys)
+        foreach (var id in _removedChunks.Keys.Concat(_removedQuarantined.Keys))
         {
             sealedAfter.Remove(id);
         }
@@ -359,13 +396,7 @@ internal sealed partial class SaveEngine
             .Where(s => s.ObjectId != stateId)
             .Select(s => (s.ObjectId, s.ChangeId, kinds.TryGetValue(s.ObjectId, out var kind) ? kind : default))
             .ToArray();
-        var previousState = _stored.GetValueOrDefault(stateId);
-        var previousBody = previousState?.Body as DeviceStateBody;
-        var state = DeviceStateComputer.Next(previousBody, _keys.Epoch, _now, heads, introduced, _writer.DeviceLabel) with
-        {
-            Merged = ComputeMerged(previousBody),
-        };
-        var stateObject = Seal(previousState, stateId, ObjectKind.DeviceState, state, previousState?.Info.Parent);
+        var stateObject = BuildOwnState(heads, introduced);
         changed[stateId] = stateObject;
         sealedAfter[stateId] = stateObject.Sealed;
 
@@ -397,7 +428,9 @@ internal sealed partial class SaveEngine
             Repairs = _repairs.ToArray(),
             LiveObjectsInSalvagedEntries = _liveInSalvagedEntries.ToArray(),
         };
-        var quarantinedAfter = _vault.Quarantined.Where(q => !_repaired.Contains(q.ObjectId)).ToArray();
+        var quarantinedAfter = _vault.Quarantined
+            .Where(q => !_repaired.Contains(q.ObjectId) && !_removedQuarantined.ContainsKey(q.ObjectId))
+            .ToArray();
         return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report, quarantinedAfter);
     }
 
@@ -444,13 +477,14 @@ internal sealed partial class SaveEngine
     /// </summary>
     private MergedEntry[] ComputeMerged(DeviceStateBody? previous)
     {
+        // Unknown elements of the entries are not carried: the state is regenerated from scratch.
         var merged = new Dictionary<Id16, MergedEntry>();
         foreach (var entry in previous?.Merged ?? [])
         {
-            merged[entry.DeviceId] = entry;
+            merged[entry.DeviceId] = new MergedEntry(entry.DeviceId, entry.Counter);
         }
 
-        HashSet<Id16>? deleted = null;
+        DeletedSetView? deleted = null;
         foreach (var other in _stored.Values)
         {
             if (other.Body is not DeviceStateBody state || other.Info.DeviceId == _writer.DeviceId)
@@ -465,7 +499,7 @@ internal sealed partial class SaveEngine
                 continue;
             }
 
-            deleted ??= DeletedIds();
+            deleted ??= new DeletedSetView(_stored.Values, DerivedIdentifiers);
             if (state.IntroducedTruncated || state.Introduced.All(p => Holds(p, deleted)))
             {
                 merged[device] = known is null ? new MergedEntry(device, state.Counter) : known with { Counter = state.Counter };
@@ -493,16 +527,11 @@ internal sealed partial class SaveEngine
         return merged.Values.OrderBy(static m => m.DeviceId).ToArray();
     }
 
-    private HashSet<Id16> DeletedIds()
-        => _stored.Values
-            .Select(static o => o.Body)
-            .OfType<DeletedSetShardBody>()
-            .SelectMany(static s => s.Entries)
-            .Select(static e => e.ObjectId)
-            .ToHashSet();
-
-    /// <summary>Tells whether this device holds a change: as the head or an ancestor of the object, or the object as deleted.</summary>
-    private bool Holds(IntroducedPair pair, HashSet<Id16> deleted)
+    /// <summary>
+    /// Tells whether this device holds a change: as the head or an ancestor of the object, or the object as deleted. A
+    /// deleted-set entry for a derived identifier does not count.
+    /// </summary>
+    private bool Holds(IntroducedPair pair, DeletedSetView deleted)
     {
         if (_stored.TryGetValue(pair.Object, out var stored))
         {
@@ -581,7 +610,18 @@ internal sealed partial class SaveEngine
     {
         if (_quarantined.Contains(id))
         {
-            throw Refused(EditRefusal.QuarantinedObject, id);
+            // Only a quarantined content object refuses as quarantined; one at a derived identifier is not editable at all.
+            throw Refused(
+                _removedQuarantined.ContainsKey(id) ? EditRefusal.UnknownObject
+                : DerivedIdentifiers.Contains(id) ? EditRefusal.NotEditableKind
+                : EditRefusal.QuarantinedObject,
+                id);
+        }
+
+        // Whatever sits at this device's state identifier is replaced by the device state.
+        if (id == _ownStateId)
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
         }
 
         return LiveKind(id) ?? throw Refused(EditRefusal.UnknownObject, id);
@@ -589,6 +629,11 @@ internal sealed partial class SaveEngine
 
     private ObjectKind? LiveKind(Id16 id)
     {
+        if (id == _ownStateId)
+        {
+            return null;
+        }
+
         ObjectKind kind;
         if (_pending.TryGetValue(id, out var pending))
         {

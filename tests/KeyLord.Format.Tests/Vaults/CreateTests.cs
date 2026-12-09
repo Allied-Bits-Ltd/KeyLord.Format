@@ -321,7 +321,7 @@ public class CreateTests
         var previous = first with
         {
             Counter = 41,
-            Merged = [new MergedEntry(other, 7)],
+            Merged = [new MergedEntry(other, 7) { UnknownElements = [unknown] }],
             UnknownElements = [unknown],
         };
         var introduced = Enumerable.Range(0, 2_049).Select(static i => new IntroducedPair(Id(10_000 + i), Id(20_000 + i))).ToArray();
@@ -334,11 +334,12 @@ public class CreateTests
         Assert.Equal(1L, next.ObjectCount);
         Assert.Equal(HeadsDigest.Compute([heads[0]]), next.HeadsDigest.ToArray());
         Assert.Equal([new MergedEntry(other, 7)], next.Merged);
+        Assert.Empty(next.Merged[0].UnknownElements);
         Assert.Equal(2_048, next.Introduced.Count);
         Assert.Equal(introduced.Take(2_048), next.Introduced);
         Assert.True(next.IntroducedTruncated);
         Assert.Null(next.DeviceLabel);
-        Assert.Equal([unknown], next.UnknownElements);
+        Assert.Empty(next.UnknownElements);
 
         var exactly = DeviceStateComputer.Next(null, 1, Now, [], introduced.Take(2_048).ToArray(), null);
         Assert.Equal(2_048, exactly.Introduced.Count);

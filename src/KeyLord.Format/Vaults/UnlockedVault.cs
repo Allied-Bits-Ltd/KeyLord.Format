@@ -41,6 +41,7 @@ public sealed class UnlockedVault : IDisposable
     private Manifest _manifest;
     private Dictionary<Id16, VaultObject> _byId;
     private HashSet<Id16> _sealedIds;
+    private (Id16 DeviceId, DeletedSetView View)? _deletedSetView;
     private bool _disposed;
     private volatile bool _lineageVerified;
 
@@ -317,6 +318,28 @@ public sealed class UnlockedVault : IDisposable
         }
     }
 
+    /// <summary>
+    /// Tells whether the deleted set holds an object: a valid deleted-set shard lists it and it is not an identifier derived
+    /// from the epoch. An entry that names a derived identifier (a shard, the epoch recipients, the re-ID key history, or the
+    /// state of a known device) is ignored, though it stays in its shard. Sync code applies deleted-set entries through this
+    /// method.
+    /// </summary>
+    /// <param name="objectId">The object identifier.</param>
+    /// <param name="ownDeviceId">The device of the caller; its state identifier is derived too.</param>
+    /// <returns>True when the object is in the deleted set.</returns>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public bool DeletedSetContains(Id16 objectId, Id16 ownDeviceId)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_deletedSetView is not { } cached || cached.DeviceId != ownDeviceId)
+        {
+            cached = (ownDeviceId, new DeletedSetView(_objects, DerivedIdSet.For(_keys, this, ownDeviceId)));
+            _deletedSetView = cached;
+        }
+
+        return cached.View.Contains(objectId);
+    }
+
     /// <summary>Tells whether the file holds an object with the given identifier, decoded or quarantined.</summary>
     /// <param name="id">The object identifier.</param>
     /// <returns>True if the identifier is taken.</returns>
@@ -343,6 +366,7 @@ public sealed class UnlockedVault : IDisposable
         _objects = [];
         _byId = [];
         _deviceStates = [];
+        _deletedSetView = null;
         _quarantined = [];
         _recipients = [];
         _tree = BuildTree([]);
@@ -412,6 +436,7 @@ public sealed class UnlockedVault : IDisposable
         _byId = result.Objects.ToDictionary(static o => o.ObjectId);
         _sealedIds = result.SealedInOrder.Select(static s => s.ObjectId).ToHashSet();
         _deviceStates = StatesOf(result.Objects);
+        _deletedSetView = null;
         changes.MarkSaved();
     }
 }

@@ -6,7 +6,10 @@ using System.Security.Cryptography;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
 
-/// <content>Deleted-set shards: verbatim copies, extensions and the repair of damaged shards.</content>
+/// <content>
+/// The device-owned objects: the writer's own device state, regenerated at every save and repaired when damaged, and the
+/// deleted-set shards (verbatim copies, extensions and the repair of damaged shards).
+/// </content>
 internal sealed partial class SaveEngine
 {
     /// <summary>Returns the Lamport value after <paramref name="basis"/>, held at the maximum once it is reached.</summary>
@@ -21,15 +24,17 @@ internal sealed partial class SaveEngine
     private List<VaultObject> BuildShards()
     {
         var added = new SortedDictionary<byte, List<DeletedEntry>>();
-        foreach (var chunk in _removedChunks.Values)
+        var removed = _removedChunks.Values.Select(static c => (c.ObjectId, c.ChangeId))
+            .Concat(_removedQuarantined.Values.Select(static q => (q.ObjectId, q.ChangeId)));
+        foreach (var (objectId, changeId) in removed)
         {
-            var shard = FirstByte(chunk.ObjectId);
+            var shard = FirstByte(objectId);
             if (!added.TryGetValue(shard, out var list))
             {
                 added[shard] = list = [];
             }
 
-            list.Add(new DeletedEntry(chunk.ObjectId, chunk.ChangeId, _now));
+            list.Add(new DeletedEntry(objectId, changeId, _now));
         }
 
         var damaged = FindDamagedShards();
@@ -48,6 +53,110 @@ internal sealed partial class SaveEngine
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Builds this device's own state, regenerated from scratch: no unknown element of an earlier version is carried. When the
+    /// object at the state identifier is quarantined, holds more than 64 KiB of unknown data, or is an object of another Kind,
+    /// the state is repaired instead of refusing the save: its counter and Lamport value come only from valid versions and the
+    /// trust store, and it descends from the damaged version through its ancestors.
+    /// </summary>
+    /// <param name="heads">The heads of every object after the save, the state itself excluded.</param>
+    /// <param name="introduced">The changes this save introduced.</param>
+    /// <returns>The new version of the state.</returns>
+    private VaultObject BuildOwnState(IReadOnlyList<(Id16 ObjectId, Id16 ChangeId, ObjectKind Kind)> heads, IReadOnlyList<IntroducedPair> introduced)
+    {
+        var id = _ownStateId;
+        var stored = _stored.GetValueOrDefault(id);
+        var seen = _options.HighestSeenLamport?.Invoke(id);
+        RepairCause? cause = null;
+        Id16 damagedChange = default;
+        DeviceStateBody? previous = null;
+        long validCounter = 0;
+        long validLamport = 0;
+        if (_quarantined.Contains(id))
+        {
+            // Nothing of a quarantined version is used except its change identifier: a member may have set any value in it.
+            var quarantined = _vault.Quarantined.First(q => q.ObjectId == id);
+            cause = QuarantinedCause(quarantined, ObjectKind.DeviceState);
+            damagedChange = quarantined.ChangeId;
+        }
+        else if (stored is not null && stored.Body is not DeviceStateBody)
+        {
+            // A valid object of another Kind: open cannot tell it from a legitimate object, because it does not know this device.
+            cause = RepairCause.OtherKind;
+            damagedChange = stored.ChangeId;
+            validLamport = stored.Info.Lamport;
+        }
+        else if (stored?.Body is DeviceStateBody body)
+        {
+            previous = body;
+            if (stored.UnknownBytes > FormatLimits.MaxUnknownBytesPerObject)
+            {
+                // Valid, so its values count.
+                cause = RepairCause.UnknownDataTooLarge;
+                damagedChange = stored.ChangeId;
+                validCounter = body.Counter;
+                validLamport = stored.Info.Lamport;
+            }
+        }
+
+        var state = DeviceStateComputer.Next(previous, _keys.Epoch, _now, heads, introduced, _writer.DeviceLabel) with
+        {
+            Merged = ComputeMerged(previous),
+        };
+        long lamport;
+        IReadOnlyList<Id16> ancestors;
+        if (cause is { } repairCause)
+        {
+            state = state with { Counter = checked(Math.Max(_options.OwnLastCounter ?? 0, validCounter) + 1) };
+            lamport = NextLamport(Math.Max(seen ?? 0, validLamport));
+            var list = new List<Id16> { damagedChange };
+            if (_options.OwnLastStateChangeId is { } lastKnown && lastKnown != damagedChange)
+            {
+                list.Add(lastKnown);
+            }
+
+            ancestors = list;
+            _repairs.Add(new RepairNotice(id, RepairTarget.OwnDeviceState, repairCause));
+            _repaired.Add(id);
+        }
+        else if (stored is not null)
+        {
+            lamport = NextLamport(Math.Max(stored.Info.Lamport, seen ?? 0));
+            ancestors = new[] { stored.ChangeId }.Concat(stored.Info.Ancestors).Take(FormatLimits.MaxAncestors).ToArray();
+        }
+        else
+        {
+            lamport = NextLamport(seen ?? 0);
+            ancestors = [];
+        }
+
+        // Sealed directly, with a fresh header: the state is never an edit of what sat at the identifier, so a squatter of
+        // another Kind is replaced without a Kind change of a valid predecessor, and no unknown element is carried.
+        var info = new ObjectInfo(ObjectKind.DeviceState, lamport, _writer.DeviceId, _now, ancestors, null, _writer.WriterVersion, null);
+        return VaultAssembler.SealVersion(_keys, _keyBlockId, id, Id16.Random(_random), info, state, [], _random);
+    }
+
+    /// <summary>
+    /// Returns why a quarantined object at a device-owned identifier is repaired: <see cref="RepairCause.OtherKind"/> when it
+    /// authenticated and its Kind is readable and not <paramref name="expected"/>, otherwise <see cref="RepairCause.Quarantined"/>.
+    /// </summary>
+    private RepairCause QuarantinedCause(QuarantinedObject quarantined, ObjectKind expected)
+    {
+        if (!quarantined.AuthenticationPassed || !quarantined.Sealed.TryUnseal(_keys, out var plaintext))
+        {
+            return RepairCause.Quarantined;
+        }
+
+        try
+        {
+            return ShardSalvage.Kind(plaintext) is { } kind && kind != (long)expected ? RepairCause.OtherKind : RepairCause.Quarantined;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
     }
 
     /// <summary>

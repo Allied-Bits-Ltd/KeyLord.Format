@@ -103,6 +103,23 @@ public sealed class VaultChangeSet
     /// <exception cref="InvalidOperationException">The change set has already been saved.</exception>
     public void Delete(Id16 objectId) => Append(new DeleteOperation(objectId));
 
+    /// <summary>
+    /// Removes a quarantined content object with the user's consent. The save drops it from the file and records it in its
+    /// deleted-set shard (its identifier, its change identifier and the save time), because a tombstone would need its Kind.
+    /// Nothing below it is deleted: folders and records under it stay as orphans. Attachment chunks whose <c>Parent</c> is the
+    /// object leave the file and go into the deleted set too. Other devices that hold a valid version of the object will be
+    /// asked whether to keep it.
+    /// </summary>
+    /// <remarks>
+    /// The save refuses an identifier that is not that of a quarantined object (<see cref="EditRefusal.UnknownObject"/>), and
+    /// an identifier derived from the epoch, whatever the Kind of the object there (<see cref="EditRefusal.NotEditableKind"/>):
+    /// the writer's own device state and the deleted-set shards are repaired by every save, and other objects at derived
+    /// identifiers stay until the next change of protection drops them.
+    /// </remarks>
+    /// <param name="objectId">The quarantined object.</param>
+    /// <exception cref="InvalidOperationException">The change set has already been saved.</exception>
+    public void DeleteQuarantined(Id16 objectId) => Append(new DeleteQuarantinedOperation(objectId));
+
     /// <summary>Adds an attachment to a record. The content is read during the save.</summary>
     /// <param name="recordId">The record.</param>
     /// <param name="name">The file name; at most 255 characters.</param>
@@ -176,6 +193,9 @@ internal sealed record MoveOperation(Id16 ObjectId, Id16? NewParent) : ChangeOpe
 
 /// <summary>Deletes an object and its descendants.</summary>
 internal sealed record DeleteOperation(Id16 ObjectId) : ChangeOperation(ObjectId);
+
+/// <summary>Removes a quarantined content object and records it in the deleted set.</summary>
+internal sealed record DeleteQuarantinedOperation(Id16 ObjectId) : ChangeOperation(ObjectId);
 
 /// <summary>Adds an attachment.</summary>
 internal sealed record AddAttachmentOperation(Id16 ObjectId, Id16 RecordId, string Name, AttachmentContent Content, string? MediaType)

@@ -327,21 +327,246 @@ public class SaveTests
     }
 
     [Fact]
-    public void Save_RecordAtWritersDeviceStateId_RefusedAsKindChange()
+    public void Save_QuarantinedContentObjectUpdate_StillRefused()
+    {
+        using var tv = TestVaults.Build();
+        var folder = tv.Add(tv.Info(ObjectKind.Folder), Folder("f"));
+        var quarantined = tv.NewObjectId();
+        PlantAeadFailed(tv, quarantined, tv.Info(ObjectKind.Record), NewRecord("q"));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(quarantined, Assert.Single(vault.Quarantined).ObjectId);
+
+        var update = vault.BeginChanges();
+        update.Update(quarantined, NewRecord("r"));
+        AssertRefused(EditRefusal.QuarantinedObject, quarantined, vault, update);
+
+        var move = vault.BeginChanges();
+        move.Move(quarantined, folder);
+        AssertRefused(EditRefusal.QuarantinedObject, quarantined, vault, move);
+
+        var delete = vault.BeginChanges();
+        delete.Delete(quarantined);
+        AssertRefused(EditRefusal.QuarantinedObject, quarantined, vault, delete);
+    }
+
+    [Fact]
+    public void Save_DeleteQuarantined_RemovedAndRecordedInDeletedSet()
+    {
+        using var tv = TestVaults.Build();
+        var quarantined = IdStartingWith(0x42, 7);
+        var change = tv.NewChangeId();
+        tv.Put(tv.SealPlaintext(quarantined, new byte[] { 1, 2, 3, 4 }, change));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(quarantined, Assert.Single(vault.Quarantined).ObjectId);
+        Assert.False(vault.DeletedSetContains(quarantined, TestVaults.DeviceId));
+
+        var changes = vault.BeginChanges();
+        changes.DeleteQuarantined(quarantined);
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        var shardId = DerivedIds.DeletedShard(vault.Keys, 0x42);
+        Assert.Empty(vault.Quarantined);
+        Assert.Empty(report.Repairs);
+        Assert.Contains(report.Written, w => w.ObjectId == shardId);
+        Assert.DoesNotContain(report.Written, w => w.ObjectId == quarantined);
+        Assert.DoesNotContain(report.Seen, w => w.ObjectId == quarantined);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        Assert.DoesNotContain(reopened.SealedInOrder, s => s.ObjectId == quarantined);
+        Assert.Equal(new[] { new DeletedEntry(quarantined, change, Now) }, Assert.IsType<DeletedSetShardBody>(reopened.Find(shardId)!.Body).Entries);
+        Assert.True(reopened.DeletedSetContains(quarantined, TestVaults.DeviceId));
+        Assert.DoesNotContain(OwnState(reopened).Introduced, p => p.Object == quarantined || p.Object == shardId);
+    }
+
+    [Fact]
+    public void Save_DeleteQuarantinedFolder_ChildrenKeptAsOrphansAtRoot()
+    {
+        using var tv = TestVaults.Build();
+        var folder = tv.NewObjectId();
+        var change = PlantAeadFailed(tv, folder, tv.Info(ObjectKind.Folder), Folder("q"));
+        var record = tv.Add(tv.Info(ObjectKind.Record, parent: folder), NewRecord("r"));
+        var sub = tv.Add(tv.Info(ObjectKind.Folder, parent: folder), Folder("sub"));
+        var below = tv.Add(tv.Info(ObjectKind.Record, parent: sub), NewRecord("below"));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(folder, Assert.Single(vault.Quarantined).ObjectId);
+        var before = new[] { record, sub, below }.ToDictionary(id => id, id => SealedBytes(vault, id));
+
+        var changes = vault.BeginChanges();
+        changes.DeleteQuarantined(folder);
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        foreach (var id in before.Keys)
+        {
+            Assert.DoesNotContain(report.Written, w => w.ObjectId == id);
+        }
+
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        Assert.Null(reopened.Find(folder));
+        foreach (var (id, sealedBytes) in before)
+        {
+            Assert.Equal(sealedBytes, SealedBytes(reopened, id));
+        }
+
+        Assert.Null(reopened.Tree.EffectiveParent(record));
+        Assert.Null(reopened.Tree.EffectiveParent(sub));
+        Assert.Equal(sub, reopened.Tree.EffectiveParent(below));
+        Assert.Equal(folder, reopened.Find(record)!.Info.Parent);
+        Assert.True(reopened.DeletedSetContains(folder, TestVaults.DeviceId));
+        var shard = Assert.IsType<DeletedSetShardBody>(reopened.Find(DerivedIds.DeletedShard(reopened.Keys, folder.ToArray()[0]))!.Body);
+        Assert.Contains(new DeletedEntry(folder, change, Now), shard.Entries);
+    }
+
+    [Fact]
+    public void Save_DeleteQuarantinedAttachment_ChunksInDeletedSet()
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var (attachment, chunks, _) = AddAttachment(tv, record, FormatLimits.ChunkSize + 10);
+        var attachmentChange = PlantAeadFailed(
+            tv,
+            attachment,
+            tv.Info(ObjectKind.Attachment, parent: record),
+            Assert.IsType<AttachmentBody>(BodyOf(tv, attachment)));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(attachment, Assert.Single(vault.Quarantined).ObjectId);
+        var chunkChanges = chunks.ToDictionary(id => id, id => vault.Find(id)!.ChangeId);
+        var recordBytes = SealedBytes(vault, record);
+
+        var changes = vault.BeginChanges();
+        changes.DeleteQuarantined(attachment);
+        using var reopened = Open(SaveBytes(vault, changes));
+
+        Assert.Empty(reopened.Quarantined);
+        Assert.Null(reopened.Find(attachment));
+        Assert.Equal(recordBytes, SealedBytes(reopened, record));
+        Assert.True(reopened.DeletedSetContains(attachment, TestVaults.DeviceId));
+        Assert.Contains(new DeletedEntry(attachment, attachmentChange, Now), ShardEntries(reopened, attachment));
+        foreach (var (chunk, chunkChange) in chunkChanges)
+        {
+            Assert.Null(reopened.Find(chunk));
+            Assert.DoesNotContain(reopened.SealedInOrder, s => s.ObjectId == chunk);
+            Assert.Contains(new DeletedEntry(chunk, chunkChange, Now), ShardEntries(reopened, chunk));
+        }
+    }
+
+    [Theory]
+    [InlineData("shard")]
+    [InlineData("own_state")]
+    [InlineData("kind9_id")]
+    [InlineData("other_device_state")]
+    [InlineData("merged_entry_device_state")]
+    public void Save_DeleteQuarantined_DerivedId_RefusedNotEditableKind(string which)
+    {
+        using var tv = TestVaults.Build();
+        var thirdDevice = Id16.Parse("d0d0d0d0-0000-4000-8000-000000000003");
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        var otherState = new DeviceStateBody(2, 1, new byte[32], 0, Now, [new MergedEntry(thirdDevice, 1)], [], false, null);
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), otherState));
+        tv.RefreshDeviceState();
+        var target = which switch
+        {
+            "shard" => DerivedIds.DeletedShard(tv.Keys, 0x42),
+            "own_state" => tv.DeviceStateId,
+            "kind9_id" => tv.ReIdHistoryId,
+            "other_device_state" => otherStateId,
+            "merged_entry_device_state" => DerivedIds.DeviceState(tv.Keys, thirdDevice),
+            _ => throw new ArgumentOutOfRangeException(nameof(which)),
+        };
+        if (which != "other_device_state")
+        {
+            tv.Put(tv.SealPlaintext(target, new byte[] { 1, 2, 3, 4 }));
+        }
+
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(which != "other_device_state", vault.Quarantined.Any(q => q.ObjectId == target));
+        var file = SealedBytes(vault, target);
+
+        var changes = vault.BeginChanges();
+        changes.DeleteQuarantined(target);
+        AssertRefused(EditRefusal.NotEditableKind, target, vault, changes);
+        Assert.Equal(file, SealedBytes(vault, target));
+    }
+
+    [Fact]
+    public void Save_DeleteQuarantined_IdNotQuarantined_RefusedUnknownObject()
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+
+        var live = vault.BeginChanges();
+        live.DeleteQuarantined(record);
+        AssertRefused(EditRefusal.UnknownObject, record, vault, live);
+
+        var absent = IdStartingWith(0xab, 1);
+        var missing = vault.BeginChanges();
+        missing.DeleteQuarantined(absent);
+        AssertRefused(EditRefusal.UnknownObject, absent, vault, missing);
+    }
+
+    [Fact]
+    public void Save_RestoredFromCarriedByUpdateMoveAndTombstone()
+    {
+        using var tv = TestVaults.Build();
+        var folder = tv.Add(tv.Info(ObjectKind.Folder), Folder("f"));
+        var restoredFrom = TlvElement.OfId(0x8009, TlvType.ChangeRef, IdStartingWith(0x55, 1));
+        var record = tv.Add(tv.Info(ObjectKind.Record) with { UnknownElements = [restoredFrom] }, NewRecord("r"));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+
+        var update = vault.BeginChanges();
+        update.Update(record, (RecordBody)vault.Find(record)!.Body with { Title = "edited" });
+        using var updated = Open(SaveBytes(vault, update));
+        AssertRestoredFrom(updated);
+
+        var move = updated.BeginChanges();
+        move.Move(record, folder);
+        using var moved = Open(SaveBytes(updated, move));
+        AssertRestoredFrom(moved);
+        Assert.Equal(folder, moved.Find(record)!.Info.Parent);
+
+        var delete = moved.BeginChanges();
+        delete.Delete(folder);
+        using var deleted = Open(SaveBytes(moved, delete));
+        AssertRestoredFrom(deleted);
+        Assert.Equal(ObjectKind.Tombstone, deleted.Find(record)!.Kind);
+
+        void AssertRestoredFrom(UnlockedVault v)
+        {
+            var element = Assert.Single(PlaintextOf(v, record).Info.UnknownElements);
+            Assert.Equal(restoredFrom.Tag, element.Tag);
+            Assert.Equal(restoredFrom.Type, element.Type);
+            Assert.Equal(restoredFrom.Value.ToArray(), element.Value.ToArray());
+        }
+    }
+
+    [Fact]
+    public void Save_ObjectAtOwnStateId_NotEditableAndNotAParent()
     {
         using var tv = TestVaults.Build();
         var stateId = tv.DeviceStateId;
         tv.RefreshDeviceState();
-        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.Record, deviceId: OtherDevice), NewRecord("planted")));
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.Folder, deviceId: OtherDevice), Folder("planted")));
         using var vault = Open(tv.ToBytes());
-        Assert.Equal(ObjectKind.Record, vault.Find(stateId)!.Kind);
+        Assert.Equal(ObjectKind.Folder, vault.Find(stateId)!.Kind);
 
-        using var destination = new MemoryStream();
-        var ex = Assert.Throws<EditRefusedException>(() => vault.Save(vault.BeginChanges(), TestVaults.Writer(), destination));
-        Assert.Equal(EditRefusal.KindChange, ex.Reason);
-        Assert.Equal(stateId, ex.ObjectId);
-        Assert.Equal(0, destination.Length);
-        Assert.Equal(ObjectKind.Record, vault.Find(stateId)!.Kind);
+        var update = vault.BeginChanges();
+        update.Update(stateId, Folder("edited"));
+        AssertRefused(EditRefusal.NotEditableKind, stateId, vault, update);
+
+        var delete = vault.BeginChanges();
+        delete.Delete(stateId);
+        AssertRefused(EditRefusal.NotEditableKind, stateId, vault, delete);
+
+        var add = vault.BeginChanges();
+        var child = add.AddRecord(NewRecord("child"), stateId);
+        AssertRefused(EditRefusal.UnsuitableParent, child, vault, add);
     }
 
     [Fact]
@@ -1216,6 +1441,24 @@ public class SaveTests
         var ex = Assert.Throws<EditRefusedException>(() => vault.Save(changes, TestVaults.Writer(), destination));
         Assert.Equal(reason, ex.Reason);
         Assert.Equal(0, destination.Length);
+    }
+
+    private static void AssertRefused(EditRefusal reason, Id16 objectId, UnlockedVault vault, VaultChangeSet changes)
+    {
+        using var destination = new MemoryStream();
+        var ex = Assert.Throws<EditRefusedException>(() => vault.Save(changes, TestVaults.Writer(), destination));
+        Assert.Equal(reason, ex.Reason);
+        Assert.Equal(objectId, ex.ObjectId);
+        Assert.Equal(0, destination.Length);
+    }
+
+    private static Id16 PlantAeadFailed(TestVault tv, Id16 objectId, ObjectInfo info, IObjectBody body)
+    {
+        var changeId = tv.NewChangeId();
+        var bytes = tv.Seal(objectId, info, body, changeId: changeId).Bytes.ToArray();
+        bytes[SealedObject.PrefixLength + 3] ^= 0x01;
+        tv.Put(SealedObject.Parse(bytes));
+        return changeId;
     }
 
     private static int PrefixLength(byte[] file) => 32 + (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(28));

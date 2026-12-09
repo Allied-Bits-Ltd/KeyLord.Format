@@ -518,6 +518,310 @@ public class RepairTests
         Assert.Contains(state.Introduced, p => p.Object == attachment);
     }
 
+    [Fact]
+    public void Save_OwnStateQuarantined_Repaired_CounterFromTrustStore_AncestorsDamagedThenLastKnown()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        var damaged = PlantAeadFailed(tv, stateId, tv.Info(ObjectKind.DeviceState, lamport: 900), StateBody(500));
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(stateId, Assert.Single(vault.Quarantined).ObjectId);
+        var lastKnown = IdStartingWith(0x77, 2);
+        var options = new SaveOptions(HighestSeenLamport: id => id == stateId ? 4 : null) { OwnLastCounter = 7, OwnLastStateChangeId = lastKnown };
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+        Assert.Equal(new[] { new RepairNotice(stateId, RepairTarget.OwnDeviceState, RepairCause.Quarantined) }, report.Repairs);
+        Assert.Contains(report.Written, w => w.ObjectId == stateId);
+        Assert.Empty(vault.Quarantined);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(ObjectKind.DeviceState, state.Kind);
+        Assert.Equal(8, Assert.IsType<DeviceStateBody>(state.Body).Counter);
+        Assert.Equal(new[] { damaged, lastKnown }, state.Info.Ancestors);
+        Assert.Equal(5, state.Info.Lamport);
+        Assert.Equal(TestVaults.DeviceId, state.Info.DeviceId);
+        Assert.Equal(Now, state.Info.ChangedAt);
+    }
+
+    [Fact]
+    public void Save_OwnStateQuarantinedWithHugeCounter_DamagedCounterNeverUsed()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        var damaged = tv.NewChangeId();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState, lamport: 1_000, deviceId: OtherDevice), StateBody(1L << 40), changeId: damaged));
+        using var vault = Open(tv.ToBytes());
+        var quarantined = Assert.Single(vault.Quarantined);
+        Assert.Equal(stateId, quarantined.ObjectId);
+        Assert.True(quarantined.AuthenticationPassed);
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: new SaveOptions { OwnLastCounter = 5, OwnLastStateChangeId = damaged });
+
+        Assert.Equal(new[] { new RepairNotice(stateId, RepairTarget.OwnDeviceState, RepairCause.Quarantined) }, report.Repairs);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(6, Assert.IsType<DeviceStateBody>(state.Body).Counter);
+        Assert.Equal(1, state.Info.Lamport);
+        Assert.Equal(new[] { damaged }, state.Info.Ancestors);
+    }
+
+    [Theory]
+    [InlineData(5L, 9L, 10L)]
+    [InlineData(12L, 9L, 13L)]
+    public void Save_OwnStateOver64KiBUnknown_CounterIsMaxOfTrustStoreAndValidVersionPlusOne(long trustStore, long decoded, long expected)
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), StateBody(decoded) with { UnknownElements = [TlvElement.OfBytes(0x8100, new byte[70_000])] }));
+        using var vault = Open(tv.ToBytes());
+        Assert.True(vault.Find(stateId)!.UnknownBytes > FormatLimits.MaxUnknownBytesPerObject);
+
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges(), options: new SaveOptions { OwnLastCounter = trustStore }));
+
+        Assert.Equal(expected, Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Counter);
+    }
+
+    [Fact]
+    public void Save_OwnStateSquattedByRecord_RepairedReported_ReopensClean()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        var folder = tv.Add(tv.Info(ObjectKind.Folder), Folder("f"));
+        tv.RefreshDeviceState();
+        var squatter = tv.NewChangeId();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.Record, parent: folder, lamport: 6, deviceId: OtherDevice), NewRecord("planted"), changeId: squatter));
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(ObjectKind.Record, vault.Find(stateId)!.Kind);
+        Assert.Empty(vault.Quarantined);
+
+        // Deleting the folder must not reach the squatter, whose Parent names it.
+        var changes = vault.BeginChanges();
+        changes.Delete(folder);
+        var (bytes, report) = SaveWithReport(vault, changes, options: new SaveOptions { OwnLastCounter = 3 });
+
+        Assert.Equal(new[] { new RepairNotice(stateId, RepairTarget.OwnDeviceState, RepairCause.OtherKind) }, report.Repairs);
+        Assert.Equal(ObjectKind.DeviceState, vault.Find(stateId)!.Kind);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(ObjectKind.DeviceState, state.Kind);
+        Assert.Equal(4, Assert.IsType<DeviceStateBody>(state.Body).Counter);
+        Assert.Equal(new[] { squatter }, state.Info.Ancestors);
+        Assert.Equal(7, state.Info.Lamport);
+        Assert.Null(state.Info.Parent);
+        Assert.Equal(ObjectKind.Tombstone, reopened.Find(folder)!.Kind);
+        Assert.Equal(TestVaults.DeviceId, Assert.Single(reopened.DeviceStates).DeviceId);
+
+        var (_, again) = SaveWithReport(reopened, reopened.BeginChanges());
+        Assert.Empty(again.Repairs);
+        Assert.Equal(5, Assert.Single(reopened.DeviceStates).State.Counter);
+    }
+
+    [Fact]
+    public void Save_OwnStateSquattedByQuarantinedRecord_RepairedCauseOtherKind()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        var squatter = tv.NewChangeId();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.Record, lamport: 50), NewRecord("planted"), changeId: squatter));
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(stateId, Assert.Single(vault.Quarantined).ObjectId);
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges());
+
+        Assert.Equal(new[] { new RepairNotice(stateId, RepairTarget.OwnDeviceState, RepairCause.OtherKind) }, report.Repairs);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(1, Assert.IsType<DeviceStateBody>(state.Body).Counter);
+        Assert.Equal(1, state.Info.Lamport);
+        Assert.Equal(new[] { squatter }, state.Info.Ancestors);
+    }
+
+    [Fact]
+    public void Save_OwnStateOver64KiBUnknown_RegeneratedWithoutUnknowns_Reported()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        var body = StateBody(9) with
+        {
+            Merged = [new MergedEntry(OtherDevice, 2) { UnknownElements = [TlvElement.OfBytes(0x8101, new byte[] { 1 })] }],
+            UnknownElements = [TlvElement.OfBytes(0x8100, new byte[70_000])],
+        };
+        var info = tv.Info(ObjectKind.DeviceState, lamport: 4) with { UnknownElements = [TlvElement.OfBytes(0x8102, new byte[] { 2 })] };
+        var stored = tv.NewChangeId();
+        tv.Put(tv.Seal(stateId, info, body, [TlvElement.OfBytes(0x8200, new byte[] { 3 })], changeId: stored));
+        using var vault = Open(tv.ToBytes());
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: new SaveOptions { DeviceStateGoneSince = _ => TestVaults.Now });
+
+        Assert.Equal(new[] { new RepairNotice(stateId, RepairTarget.OwnDeviceState, RepairCause.UnknownDataTooLarge) }, report.Repairs);
+        using var reopened = Open(bytes);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(0, state.UnknownBytes);
+        Assert.Empty(state.UnknownRootElements);
+        Assert.Empty(state.Info.UnknownElements);
+        var regenerated = Assert.IsType<DeviceStateBody>(state.Body);
+        Assert.Empty(regenerated.UnknownElements);
+        var merged = Assert.Single(regenerated.Merged);
+        Assert.Equal((OtherDevice, 2L), (merged.DeviceId, merged.Counter));
+        Assert.Empty(merged.UnknownElements);
+        Assert.Equal(10, regenerated.Counter);
+        Assert.Equal(5, state.Info.Lamport);
+        Assert.Equal(new[] { stored }, state.Info.Ancestors);
+    }
+
+    [Fact]
+    public void Save_OwnState_UnknownElementsNotPreservedOnOrdinarySave()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        var body = StateBody(4) with
+        {
+            Merged = [new MergedEntry(OtherDevice, 2) { UnknownElements = [TlvElement.OfBytes(0x8101, new byte[] { 1 })] }],
+            Introduced = [new IntroducedPair(IdStartingWith(0x10, 1), IdStartingWith(0x99, 1)) { UnknownElements = [TlvElement.OfBytes(0x8103, new byte[] { 4 })] }],
+            UnknownElements = [TlvElement.OfBytes(0x8100, new byte[] { 5, 5 })],
+        };
+        var info = tv.Info(ObjectKind.DeviceState, lamport: 4) with { UnknownElements = [TlvElement.OfBytes(0x8102, new byte[] { 2 })] };
+        tv.Put(tv.Seal(stateId, info, body, [TlvElement.OfBytes(0x8200, new byte[] { 3 })]));
+        using var vault = Open(tv.ToBytes());
+        var before = vault.Find(stateId)!;
+        Assert.True(before.UnknownBytes is > 0 and <= FormatLimits.MaxUnknownBytesPerObject);
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: new SaveOptions { DeviceStateGoneSince = _ => TestVaults.Now });
+
+        Assert.Empty(report.Repairs);
+        using var reopened = Open(bytes);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(0, state.UnknownBytes);
+        Assert.Empty(state.UnknownRootElements);
+        Assert.Empty(state.Info.UnknownElements);
+        var next = Assert.IsType<DeviceStateBody>(state.Body);
+        Assert.Empty(next.UnknownElements);
+        Assert.Equal(5, next.Counter);
+        Assert.Equal((OtherDevice, 2L), (Assert.Single(next.Merged).DeviceId, next.Merged[0].Counter));
+        Assert.Empty(next.Merged[0].UnknownElements);
+        Assert.Empty(next.Introduced);
+        Assert.Equal(new[] { before.ChangeId }, state.Info.Ancestors);
+        Assert.Equal(5, state.Info.Lamport);
+    }
+
+    [Fact]
+    public void Save_OwnStateAtMaxLamport_SavedWithoutRefusal()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState, lamport: FormatLimits.MaxLamport), StateBody(3)));
+        using var vault = Open(tv.ToBytes());
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges());
+
+        Assert.Empty(report.Repairs);
+        using var reopened = Open(bytes);
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(FormatLimits.MaxLamport, state.Info.Lamport);
+        Assert.Equal(4, Assert.IsType<DeviceStateBody>(state.Body).Counter);
+    }
+
+    [Fact]
+    public void Save_RepairedOwnState_NotInIntroduced()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        PlantAeadFailed(tv, stateId, tv.Info(ObjectKind.DeviceState), StateBody(2));
+        using var vault = Open(tv.ToBytes());
+
+        var changes = vault.BeginChanges();
+        var record = changes.AddRecord(NewRecord("new"), null);
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        Assert.Single(report.Repairs);
+        using var reopened = Open(bytes);
+        var introduced = Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Introduced;
+        Assert.Equal(new[] { record }, introduced.Select(static p => p.Object).ToArray());
+    }
+
+    [Fact]
+    public void DeletedSetContains_EntryForDerivedId_IgnoredButKeptInShard()
+    {
+        using var tv = TestVaults.Build();
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), StateBody(2)));
+        var shard = otherStateId.ToArray()[0];
+        var plain = IdStartingWith(shard, 5);
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var chunk = IdStartingWith(shard, 9);
+        var (attachment, _) = AddAttachment(tv, record, chunk);
+        var shardId = DerivedIds.DeletedShard(tv.Keys, shard);
+        var planted = new DeletedEntry(otherStateId, IdStartingWith(0x99, 1), Earlier);
+        var ordinary = new DeletedEntry(plain, IdStartingWith(0x99, 2), Earlier);
+        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard), new DeletedSetShardBody(new[] { planted, ordinary }.OrderBy(static e => e.ObjectId).ToArray())));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+
+        Assert.False(vault.DeletedSetContains(otherStateId, TestVaults.DeviceId));
+        Assert.True(vault.DeletedSetContains(plain, TestVaults.DeviceId));
+        Assert.False(vault.DeletedSetContains(chunk, TestVaults.DeviceId));
+        Assert.NotNull(vault.Find(otherStateId));
+
+        var changes = vault.BeginChanges();
+        changes.Delete(attachment);
+        using var reopened = Open(SaveBytes(vault, changes));
+
+        Assert.Contains(planted, Entries(reopened, shardId));
+        Assert.Contains(ordinary, Entries(reopened, shardId));
+        Assert.True(reopened.DeletedSetContains(chunk, TestVaults.DeviceId));
+        Assert.False(reopened.DeletedSetContains(otherStateId, TestVaults.DeviceId));
+    }
+
+    [Fact]
+    public void Save_MergedNotAdvancedByDeletedSetEntryForDerivedId()
+    {
+        using var tv = TestVaults.Build();
+        var derived = tv.ReIdHistoryId;
+        var plain = IdStartingWith(derived.ToArray()[0], 0x33);
+        var derivedChange = IdStartingWith(0x99, 1);
+        var plainChange = IdStartingWith(0x99, 2);
+        var shardId = DerivedIds.DeletedShard(tv.Keys, derived.ToArray()[0]);
+        var entries = new[] { new DeletedEntry(derived, derivedChange, Earlier), new DeletedEntry(plain, plainChange, Earlier) };
+        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard), new DeletedSetShardBody(entries.OrderBy(static e => e.ObjectId).ToArray())));
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), StateBody(3) with { Introduced = [new IntroducedPair(derived, derivedChange)] }));
+        var thirdDevice = Id16.Parse("d0d0d0d0-0000-4000-8000-000000000003");
+        var thirdStateId = DerivedIds.DeviceState(tv.Keys, thirdDevice);
+        tv.Put(tv.Seal(thirdStateId, tv.Info(ObjectKind.DeviceState, deviceId: thirdDevice), StateBody(2) with { Introduced = [new IntroducedPair(plain, plainChange)] }));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Null(vault.Find(derived));
+
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges()));
+
+        var merged = reopened.DeviceStates.Single(static s => s.DeviceId == TestVaults.DeviceId).State.Merged;
+        Assert.Equal(new[] { (thirdDevice, 2L) }, merged.Select(static m => (m.DeviceId, m.Counter)).ToArray());
+    }
+
+    private static Id16 PlantAeadFailed(TestVault tv, Id16 objectId, ObjectInfo info, IObjectBody body)
+    {
+        var changeId = tv.NewChangeId();
+        var bytes = tv.Seal(objectId, info, body, changeId: changeId).Bytes.ToArray();
+        bytes[SealedObject.PrefixLength + 3] ^= 0x01;
+        tv.Put(SealedObject.Parse(bytes));
+        return changeId;
+    }
+
+    private static DeviceStateBody StateBody(long counter) => new(counter, 1, new byte[32], 0, Now, [], [], false, null);
+
     private static Id16 PlantAeadFailedShard(TestVault tv, Id16 shardId, Id16 entryId)
     {
         var changeId = tv.NewChangeId();
