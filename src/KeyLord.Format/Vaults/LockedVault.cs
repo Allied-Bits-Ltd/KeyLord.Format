@@ -73,6 +73,16 @@ public sealed class LockedVault
     public KeyBlockSummary KeyBlock { get; }
 
     /// <summary>
+    /// Gets or sets a function that returns the highest device-state <c>Counter</c> the caller's trust store records for a
+    /// device: its <c>device_states</c> entry, or for the caller's own device its own recorded counter; null when nothing is
+    /// recorded. The application supplies it from its trust store before unlocking; the library keeps no trust store. A device
+    /// state whose <c>Counter</c> is more than 2^20 above the recorded value is quarantined
+    /// (<see cref="QuarantineReason.InvalidCounter"/>). When this property is null, or the function returns null, only the range
+    /// 0 to 2^62 is checked.
+    /// </summary>
+    public Func<Id16, long?>? RecordedDeviceCounter { get; set; }
+
+    /// <summary>
     /// Unlocks the vault with a passphrase slot and reads the rest of the file: the manifest and every object, with all file
     /// consistency checks. Objects that authenticate but fail a later check are quarantined.
     /// </summary>
@@ -185,7 +195,12 @@ public sealed class LockedVault
     }
 
     /// <summary>Decodes one authenticated object. The result shares no memory with <paramref name="plaintext"/>, which the caller wipes.</summary>
-    private static QuarantineReason? DecodeObject(SealedObject sealedObject, byte[] plaintext, DerivedIdChecker checker, out VaultObject? result)
+    private static QuarantineReason? DecodeObject(
+        SealedObject sealedObject,
+        byte[] plaintext,
+        DerivedIdChecker checker,
+        Func<Id16, long?>? recordedCounter,
+        out VaultObject? result)
     {
         result = null;
         ObjectPlaintext? decoded;
@@ -210,6 +225,11 @@ public sealed class LockedVault
             || checker.IsForeignAtDerivedId(sealedObject.ObjectId, info))
         {
             return QuarantineReason.InvalidObjectId;
+        }
+
+        if (body is DeviceStateBody state && !DeviceStateComputer.IsCounterAcceptable(state.Counter, recordedCounter?.Invoke(info.DeviceId)))
+        {
+            return QuarantineReason.InvalidCounter;
         }
 
         if (body is DeletedSetShardBody shard && shard.Entries.Select(static e => e.ObjectId).Distinct().Count() != shard.Entries.Count)
@@ -359,7 +379,7 @@ public sealed class LockedVault
             VaultObject? decoded;
             try
             {
-                reason = DecodeObject(sealedObject, plaintext, checker, out decoded);
+                reason = DecodeObject(sealedObject, plaintext, checker, RecordedDeviceCounter, out decoded);
             }
             finally
             {

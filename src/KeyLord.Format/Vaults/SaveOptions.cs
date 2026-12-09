@@ -28,16 +28,17 @@ public sealed record SaveOptions(
     public Func<byte, HeldShardVersion?>? LastValidShard { get; init; }
 
     /// <summary>
-    /// Gets the highest <c>Counter</c> of this device's own state that the trust store records; null when it records none. A
-    /// save that repairs the device's own state (quarantined, over the unknown-data limit, or held by an object of another Kind)
-    /// writes a <c>Counter</c> above both this value and that of any valid version of the state in the file. The <c>Counter</c>
-    /// of a quarantined version is never used.
+    /// Gets the highest <c>Counter</c> of this device's own state that the trust store records; null when it records none.
+    /// Every save writes a <c>Counter</c> one above the higher of this value and the counter of the valid version of the state in
+    /// the file, so a removed or rolled-back state never lowers it; at 2^62 it stays there and
+    /// <see cref="SaveReport.OwnCounterAtCap"/> is set. The <c>Counter</c> of a quarantined version is never used.
     /// </summary>
     public long? OwnLastCounter { get; init; }
 
     /// <summary>
     /// Gets the change identifier of the last version of this device's own state that the trust store records; null when it
-    /// records none. A repaired state names it in its ancestors, after the damaged version.
+    /// records none. A repaired state names it in its ancestors, after the damaged version; a state written because the file
+    /// holds none names it as its only ancestor.
     /// </summary>
     public Id16? OwnLastStateChangeId { get; init; }
 }

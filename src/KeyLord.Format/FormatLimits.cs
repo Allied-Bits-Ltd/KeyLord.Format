@@ -98,6 +98,12 @@ public static class FormatLimits
     /// <summary>Maximum Lamport clock value.</summary>
     public const long MaxLamport = 4_611_686_018_427_387_904L;
 
+    /// <summary>Maximum <c>Counter</c> of a device state.</summary>
+    public const long MaxDeviceCounter = 4_611_686_018_427_387_904L;
+
+    /// <summary>The largest amount by which a device state's <c>Counter</c> may exceed the highest one recorded for that device.</summary>
+    public const long MaxDeviceCounterJump = 1_048_576;
+
     /// <summary>Maximum epoch number.</summary>
     public const long MaxEpoch = 4_294_967_295L;
 

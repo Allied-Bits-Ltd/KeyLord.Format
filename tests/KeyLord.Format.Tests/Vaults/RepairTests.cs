@@ -752,6 +752,172 @@ public class RepairTests
         Assert.Equal(new[] { record }, introduced.Select(static p => p.Object).ToArray());
     }
 
+    [Theory]
+    [InlineData(9223372036854775807L)]
+    [InlineData(4611686018427387905L)]
+    [InlineData(-1L)]
+    public void Open_DeviceStateCounterOutOfRange_Quarantined(long counter)
+    {
+        using var tv = TestVaults.Build();
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), StateBody(counter)));
+        tv.RefreshDeviceState();
+
+        using var vault = Open(tv.ToBytes());
+
+        var quarantined = Assert.Single(vault.Quarantined);
+        Assert.Equal(otherStateId, quarantined.ObjectId);
+        Assert.Equal(QuarantineReason.InvalidCounter, quarantined.Reason);
+        Assert.Null(vault.Find(otherStateId));
+    }
+
+    [Fact]
+    public void Save_OwnStateCounterMaxInt64_QuarantinedAndRepaired_SaveSucceeds()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), StateBody(long.MaxValue)));
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(QuarantineReason.InvalidCounter, Assert.Single(vault.Quarantined).Reason);
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: new SaveOptions { OwnLastCounter = 12 });
+
+        Assert.Equal(new[] { new RepairNotice(stateId, RepairTarget.OwnDeviceState, RepairCause.Quarantined) }, report.Repairs);
+        Assert.False(report.OwnCounterAtCap);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        Assert.Equal(13, Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Counter);
+    }
+
+    [Theory]
+    [InlineData(1048676L, false)]
+    [InlineData(1048677L, true)]
+    public void Open_DeviceStateCounterJumpOverRecorded_QuarantinedAbove2Pow20(long counter, bool quarantined)
+    {
+        using var tv = TestVaults.Build();
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), StateBody(counter)));
+        tv.RefreshDeviceState();
+        var file = tv.ToBytes();
+
+        using var vault = Open(file, device => device == OtherDevice ? 100 : null);
+
+        Assert.Equal(quarantined, vault.Quarantined.Any(q => q.ObjectId == otherStateId && q.Reason == QuarantineReason.InvalidCounter));
+        Assert.Equal(!quarantined, vault.Find(otherStateId) is not null);
+        using var unrecorded = Open(file);
+        Assert.Empty(unrecorded.Quarantined);
+    }
+
+    [Fact]
+    public void Open_NoRecordedCounter_OnlyRangeChecked()
+    {
+        using var tv = TestVaults.Build();
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), StateBody(FormatLimits.MaxLamport)));
+        tv.RefreshDeviceState();
+
+        using var vault = Open(tv.ToBytes(), static _ => null);
+
+        Assert.Empty(vault.Quarantined);
+        Assert.Equal(FormatLimits.MaxLamport, vault.DeviceStates.Single(static s => s.DeviceId == OtherDevice).State.Counter);
+    }
+
+    [Fact]
+    public void Open_OwnStateJumpOverRecordedOwnCounter_QuarantinedThenRepaired()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), StateBody(5 + (1L << 20) + 1)));
+        using var vault = Open(tv.ToBytes(), static device => device == TestVaults.DeviceId ? 5 : null);
+        Assert.Equal(QuarantineReason.InvalidCounter, Assert.Single(vault.Quarantined).Reason);
+
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges(), options: new SaveOptions { OwnLastCounter = 5 }));
+
+        Assert.Equal(6, Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Counter);
+    }
+
+    [Theory]
+    [InlineData("stored")]
+    [InlineData("trustStore")]
+    public void Save_OwnCounterAtCap_StaysAtCapWithAlert(string source)
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), StateBody(source == "stored" ? FormatLimits.MaxLamport : 3)));
+        using var vault = Open(tv.ToBytes());
+        var options = new SaveOptions { OwnLastCounter = source == "stored" ? null : FormatLimits.MaxLamport };
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+        Assert.True(report.OwnCounterAtCap);
+        Assert.Empty(report.Repairs);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        Assert.Equal(FormatLimits.MaxLamport, Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Counter);
+    }
+
+    [Fact]
+    public void Save_OwnCounterBelowCap_NoAlert()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), StateBody(FormatLimits.MaxLamport - 1)));
+        using var vault = Open(tv.ToBytes());
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges());
+
+        Assert.False(report.OwnCounterAtCap);
+        using var reopened = Open(bytes);
+        Assert.Equal(FormatLimits.MaxLamport, Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Counter);
+    }
+
+    [Fact]
+    public void Save_OwnStateMissing_ContinuesFromOwnLastCounter_AncestorsLastKnown()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        tv.Remove(stateId);
+        var file = tv.ToBytes();
+        var lastKnown = IdStartingWith(0x77, 3);
+        var options = new SaveOptions(HighestSeenLamport: id => id == stateId ? 4 : null) { OwnLastCounter = 7, OwnLastStateChangeId = lastKnown };
+
+        using var vault = Open(file);
+        Assert.Null(vault.Find(stateId));
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges(), options: options));
+        var state = reopened.Find(stateId)!;
+        Assert.Equal(8, Assert.IsType<DeviceStateBody>(state.Body).Counter);
+        Assert.Equal(new[] { lastKnown }, state.Info.Ancestors);
+        Assert.Equal(5, state.Info.Lamport);
+
+        using var fresh = Open(file);
+        using var first = Open(SaveBytes(fresh, fresh.BeginChanges()));
+        var firstState = first.Find(stateId)!;
+        Assert.Equal(1, Assert.IsType<DeviceStateBody>(firstState.Body).Counter);
+        Assert.Empty(firstState.Info.Ancestors);
+        Assert.Equal(1, firstState.Info.Lamport);
+    }
+
+    [Fact]
+    public void Save_OwnStateRolledBack_CounterNotLowered()
+    {
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        tv.RefreshDeviceState();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), StateBody(5)));
+        using var vault = Open(tv.ToBytes());
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: new SaveOptions { OwnLastCounter = 10 });
+
+        Assert.Empty(report.Repairs);
+        using var reopened = Open(bytes);
+        Assert.Equal(11, Assert.IsType<DeviceStateBody>(reopened.Find(stateId)!.Body).Counter);
+    }
+
     [Fact]
     public void DeletedSetContains_EntryForDerivedId_IgnoredButKeptInShard()
     {
@@ -901,9 +1067,10 @@ public class RepairTests
         return attachmentId;
     }
 
-    private static UnlockedVault Open(byte[] file)
+    private static UnlockedVault Open(byte[] file, Func<Id16, long?>? recordedCounter = null)
     {
         var locked = VaultFile.ReadLocked(new MemoryStream(file), TestVaults.Context("repair tests"));
+        locked.RecordedDeviceCounter = recordedCounter;
         return locked.UnlockWithPassphrase(locked.KeyBlock.Slots.First(static s => s.IsUsable).SlotId, TestVaults.Passphrase, CachedKdf);
     }
 

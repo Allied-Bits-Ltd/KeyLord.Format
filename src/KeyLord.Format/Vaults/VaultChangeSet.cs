@@ -111,10 +111,13 @@ public sealed class VaultChangeSet
     /// asked whether to keep it.
     /// </summary>
     /// <remarks>
-    /// The save refuses an identifier that is not that of a quarantined object (<see cref="EditRefusal.UnknownObject"/>), and
-    /// an identifier derived from the epoch, whatever the Kind of the object there (<see cref="EditRefusal.NotEditableKind"/>):
-    /// the writer's own device state and the deleted-set shards are repaired by every save, and other objects at derived
-    /// identifiers stay until the next change of protection drops them.
+    /// The save first refuses an identifier derived from the epoch, whatever sits there and whether or not it is quarantined
+    /// (<see cref="EditRefusal.NotEditableKind"/>): the writer's own device state and the deleted-set shards are repaired by
+    /// every save, and other objects at derived identifiers stay until the next change of protection drops them. It then
+    /// refuses an identifier that is not that of a quarantined object (<see cref="EditRefusal.UnknownObject"/>), and a
+    /// quarantined object whose Kind is still readable and is not a content Kind: a tombstone or a Kind 5, 6, 8 or 9 object
+    /// (<see cref="EditRefusal.NotEditableKind"/>). Folders, records, attachments, chunks, unknown Kinds and objects whose Kind
+    /// cannot be read may be removed.
     /// </remarks>
     /// <param name="objectId">The quarantined object.</param>
     /// <exception cref="InvalidOperationException">The change set has already been saved.</exception>

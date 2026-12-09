@@ -492,6 +492,43 @@ public class SaveTests
         Assert.Equal(file, SealedBytes(vault, target));
     }
 
+    [Theory]
+    [InlineData(4L, true)]
+    [InlineData(5L, true)]
+    [InlineData(6L, true)]
+    [InlineData(8L, true)]
+    [InlineData(9L, true)]
+    [InlineData(2L, false)]
+    [InlineData(7L, false)]
+    public void Save_DeleteQuarantined_ReadableNonContentKind_RefusedNotEditableKind(long kind, bool refused)
+    {
+        using var tv = TestVaults.Build();
+        var quarantined = tv.NewObjectId();
+        var plaintext = ObjectPlaintextCodec.Encode(
+            tv.Info((ObjectKind)kind),
+            TlvElement.OfContainer(0x0002, [TlvElement.OfBytes(0x0001, new byte[] { 1 })]));
+        tv.Put(tv.SealPlaintext(quarantined, plaintext));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var entry = Assert.Single(vault.Quarantined);
+        Assert.Equal(quarantined, entry.ObjectId);
+        Assert.True(entry.AuthenticationPassed);
+
+        var changes = vault.BeginChanges();
+        changes.DeleteQuarantined(quarantined);
+        if (refused)
+        {
+            AssertRefused(EditRefusal.NotEditableKind, quarantined, vault, changes);
+            Assert.Single(vault.Quarantined);
+        }
+        else
+        {
+            using var reopened = Open(SaveBytes(vault, changes));
+            Assert.Empty(reopened.Quarantined);
+            Assert.True(reopened.DeletedSetContains(quarantined, TestVaults.DeviceId));
+        }
+    }
+
     [Fact]
     public void Save_DeleteQuarantined_IdNotQuarantined_RefusedUnknownObject()
     {

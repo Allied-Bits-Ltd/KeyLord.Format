@@ -56,7 +56,9 @@ internal sealed partial class SaveEngine
     }
 
     /// <summary>
-    /// Builds this device's own state, regenerated from scratch: no unknown element of an earlier version is carried. When the
+    /// Builds this device's own state, regenerated from scratch. Its counter is one more than the highest of the trust store's
+    /// counter and the counter of the valid version in the file, held at 2^62 with an alert; when the file holds no state, the
+    /// new one names the last known state change as its ancestor: no unknown element of an earlier version is carried. When the
     /// object at the state identifier is quarantined, holds more than 64 KiB of unknown data, or is an object of another Kind,
     /// the state is repaired instead of refusing the save: its counter and Lamport value come only from valid versions and the
     /// trust store, and it descends from the damaged version through its ancestors.
@@ -72,7 +74,6 @@ internal sealed partial class SaveEngine
         RepairCause? cause = null;
         Id16 damagedChange = default;
         DeviceStateBody? previous = null;
-        long validCounter = 0;
         long validLamport = 0;
         if (_quarantined.Contains(id))
         {
@@ -96,20 +97,23 @@ internal sealed partial class SaveEngine
                 // Valid, so its values count.
                 cause = RepairCause.UnknownDataTooLarge;
                 damagedChange = stored.ChangeId;
-                validCounter = body.Counter;
                 validLamport = stored.Info.Lamport;
             }
         }
 
+        // The counter continues from the highest of the trust store and the valid version in the file, so that neither a removed
+        // nor a rolled-back state lowers it. Open has bounded a valid version's counter to 0..2^62; at 2^62 it stays there.
+        var basis = Math.Max(_options.OwnLastCounter ?? 0, previous?.Counter ?? 0);
+        _ownCounterAtCap = basis >= FormatLimits.MaxDeviceCounter;
         var state = DeviceStateComputer.Next(previous, _keys.Epoch, _now, heads, introduced, _writer.DeviceLabel) with
         {
+            Counter = DeviceStateComputer.NextCounter(basis),
             Merged = ComputeMerged(previous),
         };
         long lamport;
         IReadOnlyList<Id16> ancestors;
         if (cause is { } repairCause)
         {
-            state = state with { Counter = checked(Math.Max(_options.OwnLastCounter ?? 0, validCounter) + 1) };
             lamport = NextLamport(Math.Max(seen ?? 0, validLamport));
             var list = new List<Id16> { damagedChange };
             if (_options.OwnLastStateChangeId is { } lastKnown && lastKnown != damagedChange)
@@ -128,8 +132,9 @@ internal sealed partial class SaveEngine
         }
         else
         {
+            // No state in the file: it is written anew and descends from the last one this device knows of.
             lamport = NextLamport(seen ?? 0);
-            ancestors = [];
+            ancestors = _options.OwnLastStateChangeId is { } lastKnown ? [lastKnown] : [];
         }
 
         // Sealed directly, with a fresh header: the state is never an edit of what sat at the identifier, so a squatter of
@@ -143,15 +148,19 @@ internal sealed partial class SaveEngine
     /// authenticated and its Kind is readable and not <paramref name="expected"/>, otherwise <see cref="RepairCause.Quarantined"/>.
     /// </summary>
     private RepairCause QuarantinedCause(QuarantinedObject quarantined, ObjectKind expected)
+        => ReadableKind(quarantined) is { } kind && kind != expected ? RepairCause.OtherKind : RepairCause.Quarantined;
+
+    /// <summary>Returns the Kind of a quarantined object when it authenticated and its ObjectInfo still names one; otherwise null.</summary>
+    private ObjectKind? ReadableKind(QuarantinedObject quarantined)
     {
         if (!quarantined.AuthenticationPassed || !quarantined.Sealed.TryUnseal(_keys, out var plaintext))
         {
-            return RepairCause.Quarantined;
+            return null;
         }
 
         try
         {
-            return ShardSalvage.Kind(plaintext) is { } kind && kind != (long)expected ? RepairCause.OtherKind : RepairCause.Quarantined;
+            return ShardSalvage.Kind(plaintext) is { } kind ? (ObjectKind)kind : null;
         }
         finally
         {

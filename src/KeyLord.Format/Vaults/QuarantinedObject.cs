@@ -32,4 +32,10 @@ public enum QuarantineReason
 
     /// <summary>The object identifier lacks the version-4 bits, or is not the derived identifier its Kind requires.</summary>
     InvalidObjectId,
+
+    /// <summary>
+    /// The <c>Counter</c> of a device state is outside 0 to 2^62, or more than 2^20 above the highest counter recorded for that
+    /// device (<see cref="LockedVault.RecordedDeviceCounter"/>).
+    /// </summary>
+    InvalidCounter,
 }

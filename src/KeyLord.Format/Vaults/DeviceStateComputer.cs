@@ -8,6 +8,23 @@ using KeyLord.Format.Objects.Bodies;
 /// <summary>The rules for the writing device's own device state: the single implementation that creation and saving share.</summary>
 internal static class DeviceStateComputer
 {
+    /// <summary>Returns the counter after <paramref name="basis"/>: one more, held at 2^62 once that is reached.</summary>
+    /// <param name="basis">The highest counter known for the device; a negative value counts as 0.</param>
+    /// <returns>The next counter.</returns>
+    internal static long NextCounter(long basis)
+        => basis >= FormatLimits.MaxDeviceCounter ? FormatLimits.MaxDeviceCounter : Math.Max(basis, 0) + 1;
+
+    /// <summary>
+    /// Tells whether a device state's <c>Counter</c> is acceptable: within 0 to 2^62 and, when a counter is recorded for the
+    /// device, at most 2^20 above it.
+    /// </summary>
+    /// <param name="counter">The counter of the state.</param>
+    /// <param name="recorded">The highest counter recorded for the device, or null.</param>
+    /// <returns>True when the state is not malformed by its counter.</returns>
+    internal static bool IsCounterAcceptable(long counter, long? recorded)
+        => counter is >= 0 and <= FormatLimits.MaxDeviceCounter
+            && (recorded is not { } r || counter - FormatLimits.MaxDeviceCounterJump <= r);
+
     /// <summary>Computes the device state a save writes.</summary>
     /// <remarks>
     /// <para>
@@ -36,7 +53,6 @@ internal static class DeviceStateComputer
     /// introduced pairs with <c>IntroducedTruncated</c> set when more were given, and the device label; no unknown elements.
     /// </returns>
     /// <exception cref="ArgumentException">Two heads share an object identifier.</exception>
-    /// <exception cref="OverflowException">The counter cannot advance.</exception>
     internal static DeviceStateBody Next(
         DeviceStateBody? previous,
         uint epoch,
@@ -55,7 +71,7 @@ internal static class DeviceStateComputer
         var heads = headsAfterSave.ToArray();
         var digest = HeadsDigest.Compute(heads);
         var objectCount = heads.LongCount(static h => h.Kind != ObjectKind.DeviceState);
-        var counter = previous is null ? 1 : checked(previous.Counter + 1);
+        var counter = previous is null ? 1 : NextCounter(previous.Counter);
         var truncated = introducedThisSave.Count > FormatLimits.MaxIntroducedPairs;
         var introduced = introducedThisSave
             .Take(FormatLimits.MaxIntroducedPairs)

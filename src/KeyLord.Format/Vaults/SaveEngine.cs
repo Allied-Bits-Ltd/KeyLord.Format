@@ -39,6 +39,7 @@ internal sealed partial class SaveEngine
     private readonly SortedSet<Id16> _liveInSalvagedEntries = [];
     private readonly Id16 _ownStateId;
     private IReadOnlySet<Id16>? _derivedIds;
+    private bool _ownCounterAtCap;
 
     private SaveEngine(UnlockedVault vault, WriterIdentity writer, SaveOptions options)
     {
@@ -324,7 +325,15 @@ internal sealed partial class SaveEngine
             throw Refused(EditRefusal.UnknownObject, id);
         }
 
-        _removedQuarantined.Add(id, _vault.Quarantined.First(q => q.ObjectId == id));
+        // Only content objects: a readable Kind of a tombstone or a derived-ID Kind is refused. An unreadable Kind is allowed.
+        var quarantined = _vault.Quarantined.First(q => q.ObjectId == id);
+        if (ReadableKind(quarantined) is ObjectKind.Tombstone or ObjectKind.DeletedSetShard or ObjectKind.DeviceState
+            or ObjectKind.EpochRecipients or ObjectKind.ReIdKeyHistory)
+        {
+            throw Refused(EditRefusal.NotEditableKind, id);
+        }
+
+        _removedQuarantined.Add(id, quarantined);
         if (_children.TryGetValue(id, out var below))
         {
             foreach (var child in below.ToArray())
@@ -426,6 +435,7 @@ internal sealed partial class SaveEngine
         {
             DevicesNoticedAbsent = _devicesNoticedAbsent.Order().ToArray(),
             Repairs = _repairs.ToArray(),
+            OwnCounterAtCap = _ownCounterAtCap,
             LiveObjectsInSalvagedEntries = _liveInSalvagedEntries.ToArray(),
         };
         var quarantinedAfter = _vault.Quarantined

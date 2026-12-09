@@ -32,6 +32,12 @@ public sealed record SaveReport(
     /// </summary>
     public IReadOnlyList<Id16> DevicesNoticedAbsent { get; init; } = [];
 
+    /// <summary>
+    /// Gets a value indicating whether this device's counter could not advance because it reached 2^62: the state was written
+    /// with the counter at 2^62. This is an integrity alert: the counter of this device no longer shows freshness.
+    /// </summary>
+    public bool OwnCounterAtCap { get; init; }
+
     /// <summary>Gets the live objects that salvaged deleted-set entries name.</summary>
     public IReadOnlyList<Id16> LiveObjectsInSalvagedEntries { get; init; } = [];
 }
