@@ -8,11 +8,13 @@ using KeyLord.Format.Objects.Bodies;
 
 /// <summary>
 /// The changed-key check a device makes when it takes a newer version of a record: either a descendant of its own version or the
-/// winner of a conflict. Key-bearing parts are compared by fingerprint, so a comment-only edit of a public-key line or a
-/// re-encoded certificate marks nothing; a byte difference in the <c>key_text</c> field also marks a changed key. For a
-/// descendant, the key-change log is also checked: the entries appended since the device's own version must lead from each of
-/// its fingerprints to the newer one, and none of the entries it had may be missing other than the oldest, dropped at the cap of
-/// 64. The check is a pure function; nothing it computes is stored.
+/// winner of a conflict. Key-bearing parts are compared by fingerprint, value pair by value pair as the writer pairs them, so a
+/// comment-only edit of a public-key line or a re-encoded certificate marks nothing; a byte difference in the <c>key_text</c>
+/// field also marks a changed key. For a descendant, the key-change log is also checked, per field and key-bearing part, as a
+/// multiset replay with no pairing: the entries appended since the device's own version, replayed in appended order over the
+/// multiset of the held version's fingerprints, must each apply and must end at the newer version's multiset; and none of the
+/// entries the device had may be missing other than the oldest, dropped at the cap of 64. The check is a pure function that runs
+/// in time linear in the entries; nothing it computes is stored.
 /// </summary>
 public static class KeyChangeAudit
 {
@@ -31,7 +33,7 @@ public static class KeyChangeAudit
         ArgumentNullException.ThrowIfNull(newer);
         ArgumentNullException.ThrowIfNull(catalog);
         var changedParts = new List<ChangedKeyPart>();
-        var checks = new List<(string FieldId, string PartId, byte[]? From, byte[]? To)>();
+        var checks = new List<(string FieldId, string PartId, List<byte[]> Held, List<byte[]> Newer)>();
         foreach (var fieldId in held.Fields.Concat(newer.Fields).Select(static f => f.FieldId).Distinct(StringComparer.Ordinal))
         {
             var heldValues = ValuesOf(held, fieldId);
@@ -48,7 +50,14 @@ public static class KeyChangeAudit
                 continue;
             }
 
-            var checkable = heldValues.Length <= MaxCount(catalog, held, fieldId) && newerValues.Length <= MaxCount(catalog, newer, fieldId);
+            if (heldValues.Length <= MaxCount(catalog, held, fieldId) && newerValues.Length <= MaxCount(catalog, newer, fieldId))
+            {
+                foreach (var part in KeyFingerprint.KeyBearingParts(format))
+                {
+                    checks.Add((fieldId, part.PartId, Fingerprints(format, part, heldValues), Fingerprints(format, part, newerValues)));
+                }
+            }
+
             foreach (var (heldIndex, newerIndex) in KeyValueMatcher.Pair(format, heldValues, newerValues))
             {
                 var heldValue = heldIndex is { } h ? heldValues[h] : null;
@@ -61,11 +70,6 @@ public static class KeyChangeAudit
                     {
                         changedParts.Add(new ChangedKeyPart(fieldId, newerIndex ?? heldIndex!.Value, part.PartId));
                     }
-
-                    if (checkable)
-                    {
-                        checks.Add((fieldId, part.PartId, before, after));
-                    }
                 }
             }
         }
@@ -76,13 +80,13 @@ public static class KeyChangeAudit
 
     /// <summary>
     /// Checks the key-change log of a descendant: <paramref name="held"/>'s entries must still be there (other than the oldest,
-    /// dropped because <paramref name="newer"/> holds 64), and the entries appended after them must hold a path for every check.
+    /// dropped because <paramref name="newer"/> holds 64), and the entries appended after them must replay every check.
     /// When the cap removed all of <paramref name="held"/>'s entries, continuity cannot be judged and the log passes.
     /// </summary>
     private static bool LogIsContinuous(
         IReadOnlyList<KeyChange> held,
         IReadOnlyList<KeyChange> newer,
-        List<(string FieldId, string PartId, byte[]? From, byte[]? To)> checks)
+        List<(string FieldId, string PartId, List<byte[]> Held, List<byte[]> Newer)> checks)
     {
         if (KeptHeldEntries(held, newer) is not { } kept)
         {
@@ -95,10 +99,9 @@ public static class KeyChangeAudit
         }
 
         var remaining = newer.Skip(kept).ToArray();
-        var consumed = new bool[remaining.Length];
-        foreach (var (fieldId, partId, from, to) in checks)
+        foreach (var (fieldId, partId, heldFingerprints, newerFingerprints) in checks)
         {
-            if (!FollowPath(remaining, consumed, fieldId, partId, from, to))
+            if (!Replay(remaining, fieldId, partId, heldFingerprints, newerFingerprints))
             {
                 return false;
             }
@@ -144,73 +147,73 @@ public static class KeyChangeAudit
     }
 
     /// <summary>
-    /// Follows the fixed path procedure for one key-bearing part of one value pair: from <paramref name="from"/>, repeatedly
-    /// consume the latest-appended remaining entry for the field and part, after the last one consumed, whose old fingerprint
-    /// equals the current one and from which <paramref name="to"/> is still reachable through later remaining entries.
+    /// Replays the entries for one field and part, in appended order and each exactly once, over the multiset of the held
+    /// fingerprints: an entry without an old fingerprint adds its new one; any other entry removes one occurrence of its old
+    /// fingerprint, which must be present, and adds its new one unless it has none. The replay holds when every entry applies and
+    /// the result equals the multiset of the newer fingerprints.
     /// </summary>
-    private static bool FollowPath(KeyChange[] remaining, bool[] consumed, string fieldId, string partId, byte[]? from, byte[]? to)
+    private static bool Replay(KeyChange[] remaining, string fieldId, string partId, List<byte[]> held, List<byte[]> newer)
     {
-        var current = from;
-        var position = -1;
-        while (!SameFingerprint(current, to))
+        var multiset = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var fingerprint in held)
         {
-            var reachable = Reachability(remaining, consumed, fieldId, partId, to);
-            var next = -1;
-            for (var j = remaining.Length - 1; j > position; j--)
+            Add(multiset, Convert.ToHexString(fingerprint), 1);
+        }
+
+        foreach (var entry in remaining)
+        {
+            if (!IsFor(entry, fieldId, partId))
             {
-                if (reachable[j] && SameFingerprint(Old(remaining[j]), current))
-                {
-                    next = j;
-                    break;
-                }
+                continue;
             }
 
-            if (next < 0)
+            if (entry.OldFingerprint is { } old)
+            {
+                var key = Convert.ToHexString(old.Span);
+                if (!multiset.TryGetValue(key, out var count) || count == 0)
+                {
+                    return false;
+                }
+
+                Add(multiset, key, -1);
+            }
+
+            if (entry.NewFingerprint is { } added)
+            {
+                Add(multiset, Convert.ToHexString(added.Span), 1);
+            }
+        }
+
+        foreach (var fingerprint in newer)
+        {
+            var key = Convert.ToHexString(fingerprint);
+            if (!multiset.TryGetValue(key, out var count) || count == 0)
             {
                 return false;
             }
 
-            consumed[next] = true;
-            current = New(remaining[next]);
-            position = next;
+            Add(multiset, key, -1);
         }
 
-        return true;
+        return multiset.Values.All(static c => c == 0);
     }
 
-    /// <summary>
-    /// For each remaining entry for the field and part, tells whether the target is reachable from it: its new fingerprint is the
-    /// target, or a later remaining entry starts at its new fingerprint and reaches the target. Consumed entries and entries for
-    /// other parts are never reachable.
-    /// </summary>
-    private static bool[] Reachability(KeyChange[] remaining, bool[] consumed, string fieldId, string partId, byte[]? target)
+    private static void Add(Dictionary<string, int> multiset, string key, int delta) =>
+        multiset[key] = multiset.GetValueOrDefault(key) + delta;
+
+    /// <summary>The fingerprints of a key-bearing part over all values of a field that hold it, as a list (a multiset).</summary>
+    private static List<byte[]> Fingerprints(FieldFormat format, GroupPartDefinition part, FieldValue[] values)
     {
-        var reachable = new bool[remaining.Length];
-        for (var j = remaining.Length - 1; j >= 0; j--)
+        var result = new List<byte[]>(values.Length);
+        foreach (var value in values)
         {
-            if (consumed[j] || !IsFor(remaining[j], fieldId, partId))
+            if (KeyFingerprint.Of(format, part, value) is { } fingerprint)
             {
-                continue;
-            }
-
-            var end = New(remaining[j]);
-            if (SameFingerprint(end, target))
-            {
-                reachable[j] = true;
-                continue;
-            }
-
-            for (var k = j + 1; k < remaining.Length; k++)
-            {
-                if (reachable[k] && SameFingerprint(Old(remaining[k]), end))
-                {
-                    reachable[j] = true;
-                    break;
-                }
+                result.Add(fingerprint);
             }
         }
 
-        return reachable;
+        return result;
     }
 
     /// <summary>Marks every position at which the ordered <c>key_text</c> value lists differ byte for byte.</summary>
@@ -241,10 +244,6 @@ public static class KeyChangeAudit
     private static bool IsFor(KeyChange entry, string fieldId, string partId) =>
         string.Equals(entry.FieldId, fieldId, StringComparison.Ordinal) && string.Equals(entry.PartId, partId, StringComparison.Ordinal);
 
-    private static byte[]? Old(KeyChange entry) => entry.OldFingerprint?.ToArray();
-
-    private static byte[]? New(KeyChange entry) => entry.NewFingerprint?.ToArray();
-
     private static bool SameFingerprint(ReadOnlyMemory<byte>? a, ReadOnlyMemory<byte>? b) =>
         a is null ? b is null : b is not null && a.Value.Span.SequenceEqual(b.Value.Span);
 
@@ -266,8 +265,8 @@ public static class KeyChangeAudit
 /// value with key-bearing parts was added or removed, or the <c>key_text</c> values differ.
 /// </param>
 /// <param name="Alert">
-/// Whether an integrity alert is due: only for a descendant, when the key-change log does not lead to the newer fingerprints or
-/// lacks entries of the held version that the cap did not drop.
+/// Whether an integrity alert is due: only for a descendant, when the appended key-change entries do not replay to the newer
+/// fingerprints, or when the log lacks entries of the held version that the cap did not drop.
 /// </param>
 /// <param name="ChangedParts">The changed parts, in field order, then value pair order, then part order.</param>
 public sealed record KeyChangeVerdict(bool ChangedKey, bool Alert, IReadOnlyList<ChangedKeyPart> ChangedParts);

@@ -163,10 +163,23 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
-    public void Audit_DeadEndEntrySkipped_ReachabilityRequired_NoAlert()
+    public void Audit_DeadEndEntryCannotApply_Alert()
     {
+        // Replayed in order, 1->2 and 2->3 leave {3}; the last entry, 1->9, then finds no 1 to remove.
         var held = Record(Server, [Pk(1)]);
         var newer = Record(Server, [Pk(3)], Kc(1, 2), Kc(2, 3), Kc(1, 9));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_ReplayRemovedThenChanged_AtoAbsentBtoC_Holds()
+    {
+        var held = Record(Server, [Pk(1), Pk(2)]);
+        var newer = Record(Server, [Pk(3)], Kc(1, null), Kc(2, 3));
 
         var verdict = Descendant(held, newer);
 
@@ -175,16 +188,85 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
-    public void Audit_LatestAppendedChosen_NotFirstMatch_NoAlert()
+    public void Audit_ReplayChangedThenReAdded_AtoBAbsentToA_Holds()
     {
-        // Both values start at key 1. Value 1 goes to key 2, value 2 to key 3. Taking the first matching entry for value 1 would
-        // consume 1->2 at the start, leaving value 2 only the last 1->2, after which 2->3 no longer follows: a false alert.
-        var held = Record(Server, [Pk(1), Pk(1)]);
-        var newer = Record(Server, [Pk(2), Pk(3)], Kc(1, 2), Kc(2, 3), Kc(1, 2));
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(2), Pk(1)], Kc(1, 2), Kc(null, 1));
 
         var verdict = Descendant(held, newer);
 
         Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_ReplayNoEntriesKeyChanged_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(2)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_ReplayOldFingerprintNotPresent_Alert()
+    {
+        var held = Record(Server, [Pk(1), Pk(2)]);
+        var newer = Record(Server, [Pk(1), Pk(3)], Kc(4, 3), Kc(2, null));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_ReplayFinalMultisetDiffersFromNewer_Alert()
+    {
+        var held = Record(Server, [Pk(1), Pk(2)]);
+        var newer = Record(Server, [Pk(3), Pk(2)], Kc(1, 4));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_ReplaySameKeyTwice_EachOccurrenceCounted()
+    {
+        // Held holds key 1 twice; one entry changes one occurrence to 2, so {1, 1} becomes {1, 2}.
+        var held = Record(Server, [Pk(1), Pk(1)]);
+        var holds = Descendant(held, Record(Server, [Pk(1), Pk(2)], Kc(1, 2)));
+        var tooMany = Descendant(held, Record(Server, [Pk(1), Pk(2)], Kc(1, 2), Kc(1, 3), Kc(3, 1), Kc(1, 2)));
+
+        Assert.False(holds.Alert);
+        Assert.True(tooMany.Alert);
+    }
+
+    [Fact]
+    public void Audit_UnchangedFieldWithEntryThatCannotApply_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], Kc(7, 1));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_UnchangedFieldWithRoundTrip_Holds()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], Kc(1, 2), Kc(2, 1));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
         Assert.False(verdict.Alert);
     }
 
