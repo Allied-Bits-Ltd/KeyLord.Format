@@ -381,7 +381,7 @@ After unwrapping the VDK, the reader MUST derive `EpochKey(Core.Epoch)` and chec
 
 **Cost.** About 5.6 KB per epoch; 1,024 epochs take about 5.7 MB, within the 8 MiB key-block limit.
 
-**At the cap.** A vault whose epoch has reached 1,024 cannot take another ChangeProtection; it must be re-founded (§9.8). Writers warn from epoch 950. An Extended change that skips several epochs is a blocking trust event (§9.3), so a member cannot quietly use up the remaining epochs to become unremovable.
+**At the cap.** A vault whose epoch has reached 1,024 cannot take another ChangeProtection; it must be re-founded (§9.8). Writers warn when the epoch they are about to write is 950 or higher, and apps show the current vault's epoch as near the cap from 950. An Extended change that skips several epochs is a blocking trust event (§9.3), so a member cannot quietly use up the remaining epochs to become unremovable.
 
 ### 6.6 Vault fingerprint
 
@@ -491,7 +491,7 @@ Record Body:
 | `0x0025` | String | `Notes` | optional, verbatim |
 | `0x0026` | Container | `Expiry` | `0x0001 ExpiresAt` Timestamp (required), `0x0002 WarnDays` Int64 (0–3,650). Whether the user was already warned or notified is local state. |
 | `0x0028` | Container | `History` | repeatable `0x0001 HistoryItem`, oldest first: `0x0001 ChangedAt` Timestamp (optional), plus 1–32 `0x0002 Field` holding the values **before** the change |
-| `0x0029` | Container | `KeyChanges` | repeatable `0x0001 KeyChange`, in the order appended (oldest first), at most 64: `0x0001 ChangedAt` Timestamp (informational), `0x0002 FieldId` String (field-ID pattern), `0x0005 PartId` String (part-ID pattern), `0x0003 OldFingerprint` Bytes 32 (absent when the part was added), `0x0004 NewFingerprint` Bytes 32 (absent when the part was removed); at least one fingerprint is present. A compact record of key changes (see below). It is never trimmed by the object-limit rule. |
+| `0x0029` | Container | `KeyChanges` | repeatable `0x0001 KeyChange`, in the order appended (oldest first), at most 64: `0x0001 ChangedAt` Timestamp (required, informational), `0x0002 FieldId` String (required, field-ID pattern), `0x0005 PartId` String (required, part-ID pattern), `0x0003 OldFingerprint` Bytes 32 (absent when the part was added), `0x0004 NewFingerprint` Bytes 32 (absent when the part was removed); at least one fingerprint is present. A compact record of key changes (see below). It is never trimmed by the object-limit rule. |
 
 **`Field`:** `0x0001 FieldId` String (`^[a-z][a-z0-9_]{0,63}$`), plus exactly one of `0x0010 Text` String, `0x0011 Integer` Int64, `0x0012 Flag` Bool, `0x0013 Date` Timestamp, `0x0014 Binary` Bytes (≤ 64 KiB) or `0x0015 Group` Container.
 
@@ -502,13 +502,19 @@ Record Body:
 Parts are sorted by raw `PartId` bytes. The catalog format of the field (card catalog §4.1) defines which parts exist, their storage kinds and which are secret. Rules:
 - **Secrecy is per part.** Secret parts are masked, never searched, never logged, and copied with clipboard auto-clear. A part the format doesn't define, or whose storage kind differs from the definition, is treated like an unknown field: masked whatever its kind, read-only, preserved and deletable.
 - **A group is one value.** Repeats, required checks, history and card changes treat the whole group as a single field value. `History` stores the whole previous group, but a writer adds a history entry for a group only when one of its **secret** parts changes.
-- **Malformed groups.** A `Group` with a duplicate `PartId`, a nested `Group`, more than 16 parts, more than 256 KiB, or a part without exactly one value, and a `Group` inside a `CustomField`, make **that field** an unknown field: masked, read-only, preserved and deletable. The record itself stays valid; only object-level limits quarantine an object (§11.2).
+- **Malformed groups.** A `Group` with a duplicate `PartId`, parts out of order, a nested `Group`, more than 16 parts, more than 256 KiB, a part without exactly one value, or a part value above the `Field` limits (§11.1), and a `Group` inside a `CustomField`, make **that field** an unknown field: masked, read-only, preserved and deletable. The record itself stays valid; this is an exception to the general rule that order violations quarantine an object (§4), and only object-level limits quarantine one (§11.2). A malformed group is a known element, so its bytes don't count toward the 64 KiB unknown-data limit (§4); the group and field limits already bound them.
 - **Staying within the object limit.** Before sealing a record that would exceed the object limit (§11.1), a writer drops the record's oldest `HistoryItem`s that hold group values and tells the user. If the record still exceeds the limit, the edit is refused and the app suggests an attachment instead. A conflict copy (§10.3) applies the same trimming **deterministically** (oldest group `HistoryItem`s first, until it fits), so every device builds the same copy.
 - **Key changes.** The **key-bearing parts** are `ssh_key.private_key` and `public_key`; `x509_certificate.certificate`, `chain` and `private_key`; and `pkcs12.file`.
   - A change to a key-bearing part that isn't secret (`public_key`, `certificate`, `chain`) also adds a history entry holding the previous value.
   - For **every** key-bearing part that changes, is added or is removed, the writer appends one `KeyChange`. Adding or deleting a whole field that holds such a group counts, part by part. No entry is written when both fingerprints are equal.
+  - **Who writes them.** History entries and `KeyChange`s are written by the device that makes the edit, by comparing the stored version with the edited one; they are never copied from the edit's input. The user may purge `History`; `KeyChanges` is only ever appended to. A writer puts one edit into one `HistoryItem`, split into several when more than 32 fields changed, and drops the oldest items above 1,000.
+  - **Which changes add history.** Only fields whose registry entry has `history: true` (card catalog §5.2) get history entries. For a group field, an entry is written only when a secret part or a non-secret key-bearing part changes.
+  - **Matching values of a repeatable group field** (for example the up to four `ssh_key`s of a server card), so that history and `KeyChanges` describe real changes rather than reorderings:
+    1. an old and a new value are the **same entity** when any of their key-bearing parts has the same fingerprint;
+    2. remaining old and new values are paired in their order of appearance, and each pair is a change;
+    3. anything still unpaired is a removed or added value, recorded as a deleted or added field.
   - **Fingerprints** are SHA-256 over:
-    - for `ssh_key.public_key`, the decoded public-key blob, which is the value OpenSSH shows as its SHA256 fingerprint, so a comment edit is not a key change;
+    - for `ssh_key.public_key`, the decoded public-key blob (parsed exactly as follows: trim the line, split it on runs of spaces and tabs, decode the second token as strict RFC 4648 base64 with padding, and require the blob's first SSH string to equal the first token; any other line, including one with `authorized_keys` options, is undecodable), which is the value OpenSSH shows as its SHA256 fingerprint, so a comment edit is not a key change;
     - for `certificate`, the DER certificate; for `chain`, the concatenated DER certificates;
     - for any other key-bearing part, the stored value bytes.
     - A value that can't be decoded (a `public_key` line that doesn't parse, a `certificate` that isn't DER) is fingerprinted over its stored bytes, so every writer and every checking device computes the same value.
@@ -611,7 +617,7 @@ Each device that writes keeps one state object, with the keyed derived ID `Deriv
 | `0x0004` | Int64 | `ObjectCount`: the number of objects this device held at save time, excluding the manifest and device states (Kind 6), and counting the same objects as `HeadsDigest` |
 | `0x0005` | Timestamp | `SavedAt` (unverified) |
 | `0x0006` | Container | `Merged`: repeatable `0x0001 Entry` (`0x0001 DeviceId` Uuid, `0x0002 Counter` Int64). For every other device, the highest `Counter` of that device's state that this device had merged when it saved. This is a version vector. |
-| `0x0008` | Container | `Introduced`: repeated `0x0001 Pair` (`0x0001 Object` ObjectRef, `0x0002 Change` ChangeRef), the changes this save introduced, excluding device states (Kind 6), at most 2,048 pairs |
+| `0x0008` | Container | `Introduced`: repeated `0x0001 Pair` (`0x0001 Object` ObjectRef, `0x0002 Change` ChangeRef), the changes this save introduced, excluding derived-ID objects (Kinds 5, 6, 8 and 9), because an `ObjectRef` may never point at them (§4); `HeadsDigest` and `ObjectCount` still cover Kinds 5, 8 and 9. At most 2,048 pairs |
 | `0x0009` | Bool | `IntroducedTruncated`: true if the save introduced more pairs than `Introduced` lists |
 | `0x800A` | String | `DeviceLabel` (unverified free text) |
 
@@ -743,8 +749,8 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 These objects are either owned by the writer or merged by union, so a writer can always rebuild them. Refusing to save would let any member, who can write them (§15, R1), stop a device from saving for good. So the writer repairs them automatically, **without asking for consent**, and raises an integrity alert that names the object.
 
 - **Own device state** (quarantined, over the unknown-data limit, or squatted by another Kind at its derived ID). The writer writes a fresh state:
-  - `Counter` = the highest `Counter` it has recorded for itself in the trust store, plus 1;
-  - `Lamport` = the highest Lamport seen for that ID (§10.2), plus 1;
+  - `Counter` = the highest `Counter` it has recorded for itself in the trust store, or else the highest `Counter` of any **valid** version of its own state it has seen, or else 0, plus 1. A value read from the damaged version is never used, because a member may have set it out of bounds (§8.5);
+  - `Lamport` = the highest Lamport of any **valid** version seen for that ID, or 0, plus 1. The damaged version's Lamport is never used; the new version descends from it through `Ancestors`, so it is taken regardless of Lamport (§10.3 row 7);
   - `Ancestors` = the change ID of the damaged version, then the writer's own last known state change ID, if any.
 
   The new version descends from the damaged one, so every device takes it (§10.3 row 7). The damaged version is never kept as a valid version.
@@ -780,7 +786,7 @@ Other derived-ID objects (Kinds 8 and 9) are written only at ChangeProtection an
 | Item | Purpose |
 |---|---|
 | `fingerprint` | The vault fingerprint (§6.6), and the genesis link it was computed from |
-| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned, plus `LineageDigest` = SHA-256 over the **equality fields** of links 1 to the head (`Epoch`, `CoreDigest`, `EpochVerifyKey`, `PrevCoreDigest`, `ReId`, `IdKeyCommit` of each link, in order), never over signature bytes, because valid signatures for the same link can differ. It is used to skip re-verifying those links (§9.1 step 2). |
+| `head` | Epoch, `CoreDigest`, `EpochVerifyKey` and `KeyBlockId` of the newest accepted epoch, plus when it was pinned, plus `LineageDigest` = SHA-256(`"KLLDG4"` ‖ u8(format_major) ‖ vault_id ‖, for each link 1 … head in order, u32(Epoch) ‖ CoreDigest ‖ EpochVerifyKey ‖ PrevCoreDigest ‖ u8(ReId) ‖ (IdKeyCommit if ReId)), over the **equality fields** only and never over signature bytes, because valid signatures for the same link can differ. It is used to skip re-verifying those links (§9.1 step 2). |
 | `last_current` | When this device last confirmed that its head was current: a Known open, or a sync that found no newer key block |
 | `epoch_log` | When each accepted epoch was accepted, for the rate rule |
 | `pgp_material` | Per OpenPGP identity: the newest verified binding and the verified revocations seen |
@@ -844,10 +850,10 @@ Any change to the slot set is a ChangeProtection: adding or removing a recipient
 2. **Build the new epoch.**
    - Refuse if `epoch` is already 1,024; the vault must be re-founded (§9.8).
    - Generate a **fresh** VDK (never a reused one); `epoch + 1`.
-   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`.
+   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`. The new core is built from scratch, so the old core's unknown elements are not carried over. The key-block root's and the links' unknown ignorable elements are carried over. The header keeps its `format_minor` and informational flags, with bit 0 set only if an attribution is written.
    - Append a link signed with the **current** epoch key, which is held in memory from the unlock.
 3. **Reseal every object** under the new epoch and `keyblock_id`.
-   - **Derived IDs.** Objects of Kinds 5, 6 and 8 get their new epoch's derived IDs, and the old IDs are simply dropped from the file. The new epoch-recipients object is written.
+   - **Derived IDs.** Objects of Kinds 5, 6, 8 and 9 get their new epoch's derived IDs, and the old IDs are simply dropped from the file. The new epoch-recipients object (Kind 8) is a new object: Lamport 1, no `Ancestors`, a random `change_id`. The re-ID key history (Kind 9) is resealed with its `change_id` and content unchanged when the new epoch doesn't re-ID; when it does, it gets a new version with Lamport = old + 1, `Ancestors` = [the mapped old `change_id`], a random `change_id`, and the new entry.
    - **Quarantined objects.**
      - Those that passed AEAD are resealed with their plaintext unchanged. Under re-ID, only their header IDs are mapped, because their contents may not parse; they stay quarantined.
      - Those that failed AEAD (§8.7 rule 4) cannot be resealed. ChangeProtection asks the user to delete them, and refuses to proceed otherwise.
@@ -880,7 +886,11 @@ MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for e
 **Deleted-set shards after re-ID.** Shards are rebuilt from the mapped entries. Each rebuilt shard *s* has:
 - `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `Body`))[0..16];
 - Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs);
-- `Ancestors` = the mapped input change IDs, which are empty for a new shard.
+- `Ancestors` = the mapped change IDs of the input shards.
+
+The **input shards** of rebuilt shard *s* are the old shards that contribute at least one entry to it. Shards are rebuilt only for numbers that receive entries.
+
+**Other devices' states under re-ID.** A device state of another device gets its new derived ID, its header `change_id` is mapped through `MapChange`, and its plaintext is mapped in place like any other object (so its `Introduced` and `Ancestors` stay consistent).
 
 **Applied to the trust store and other device-local state:** `seen` (both IDs), pending local edits, review items, and any local state keyed by object ID, such as UI expansion, recently used records and search caches.
 
@@ -1013,7 +1023,7 @@ By Kind:
   - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again.
   - Replays never reach this point (row 6). Tombstones and shards are never subject to the "probably an old version" flag.
 - **Tombstone vs tombstone:** the greater version wins.
-- **Deleted-set shards:** union. A new change is written only if the union adds entries; its `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLUNION4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). The key stops a provider from recognising union events. Its other fields are also fixed: Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs), no `WriterVersion`, and `Ancestors` = the input change IDs. Concurrent unions of the same inputs are therefore Equal.
+- **Deleted-set shards:** union. A new change is written only if the union adds entries; its `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLUNION4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). The key stops a provider from recognising union events. "SHA-256(canonical result `Body`)", here and in the other deterministic merges, means SHA-256 over the complete encoded `0x0002 Body` element of the result, its 7-byte TLV header included, as `CoreDigest` does for `Core`. Its other fields are also fixed: Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs), no `WriterVersion`, and `Ancestors` = the input change IDs. Concurrent unions of the same inputs are therefore Equal.
 - **Device states:** only the owning device writes its state, so a conflict between two versions is an integrity alert. The version with the higher `Counter` (within the jump bound, §8.5) is kept.
 - **Epoch recipients (Kind 8).** For each Recipient, `Certificate` and `PublicKey` must be byte-identical. For `PgpPublicKey`, the merged value is the **canonical union of the verified packets** of both versions (§8.6). A version whose verified material is a superset is therefore accepted, and a repair spreads. Unverifiable packets are dropped. A different primary key, certificate or SPKI raises an integrity alert, and L is kept. If it is identical, labels are merged per Recipient by the greater version, and the result is written as a fully deterministic merge: `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLRCPM4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). Because the content is included, two devices that produce different merged keys, for example because their clocks place a future-dated signature differently, create two ordinary concurrent versions that merge again, instead of an equivocation alert; Lamport = max(inputs) + 1; DeviceId = the nil UUID; ChangedAt = max(inputs); `Ancestors` = the input change IDs; Recipients sorted by `SlotId`. No copy is ever made.
 - **Kind 9:** written once per epoch by the device that re-keys. Two versions that differ raise an integrity alert, and L is kept.
@@ -1105,6 +1115,7 @@ Exceeding a structural limit makes the file `Corrupt`. Exceeding a per-object li
 - **never replaces a valid version of the same object** (§10.3 row 1);
 - is hidden only if the object has no valid version;
 - at ChangeProtection, is resealed with its plaintext unchanged, or deleted with the user's consent (§9.4);
+- when deleted with the user's consent, at any time, is removed from the file and recorded in its deleted-set shard as (object_id, its change_id, now), as chunks are (§8.2), because a tombstone would need a `PreviousKind` that may be unknowable;
 - if it is the writer's own device state or a deleted-set shard, is repaired automatically at the next save (§9.2a).
 
 **Bounds.** The bound of 1,000 objects or 64 MiB applies only to quarantined **side versions received through sync**; beyond it they are dropped and counted. Quarantined objects that are **in the file** are never dropped by a bound: they are carried verbatim, with a warning, and removed only with the user's consent.
@@ -1295,8 +1306,8 @@ These remain by design. User documentation and the UI must not suggest otherwise
 |---|---|
 | T0 | Composite epoch keys: EpochSeed and EpochEcSeed → ML-DSA-65 and P-384 key pairs → `EpochVerifyKey`; a link signed and verified, with **deterministic** ML-DSA and RFC 6979 ECDSA so the bytes are reproducible, plus a check that a hedged ML-DSA signature also verifies; a link whose ML-DSA part verifies but whose ECDSA part doesn't (and the other way round) is invalid. Every other vector that contains a key block, `SlotContext`, `keyblock_id` or the fingerprint is regenerated after the change to composite epoch keys. |
 | T1 | Argon2id → S → KEK → WrappedVdk for a fixed passphrase (NFC/NFD pair, non-ASCII), salt and parameters; a hint present and absent (`lp("")` = `u32(0)`); **a passphrase slot copied from epoch N into a fork core N+1′ must not unwrap** |
-| T2 | RSA-OAEP-SHA256, ECDH-ES P-384 and hybrid ML-KEM-768 + ECDH (P-256 and P-384) slots. Negative cases: explicit curve parameters, an off-curve point, a point on another curve, a compressed point, a P-256 point in a WrapAlg 2 slot, a wrong `EncryptedSecret` length, a 31-byte S, a wrong `MlKemCiphertext` length, an `MlKemPublicKey` whose hash differs from `MlKemKeySha256`, an invalid encapsulation key. |
-| T3 | OpenPGP slot (RSA-3072 and ECDH P-384). Negative cases: session-key algorithm ≠ 9, a compressed packet, SED, an extra Literal packet, an unbound encryption subkey **with no expiry**, a subkey whose binding has expired, a revocation that verifies, a revocation that does not verify, a Curve25519 or P-256 ECDH subkey, and an Ed25519 primary key. |
+| T2 | (Produced together with the X.509, device-key and OpenPGP slot mechanisms; not before.) RSA-OAEP-SHA256, ECDH-ES P-384 and hybrid ML-KEM-768 + ECDH (P-256 and P-384) slots. Negative cases: explicit curve parameters, an off-curve point, a point on another curve, a compressed point, a P-256 point in a WrapAlg 2 slot, a wrong `EncryptedSecret` length, a 31-byte S, a wrong `MlKemCiphertext` length, an `MlKemPublicKey` whose hash differs from `MlKemKeySha256`, an invalid encapsulation key. |
+| T3 | (Produced together with the OpenPGP slot mechanism.) OpenPGP slot (RSA-3072 and ECDH P-384). Negative cases: session-key algorithm ≠ 9, a compressed packet, SED, an extra Literal packet, an unbound encryption subkey **with no expiry**, a subkey whose binding has expired, a revocation that verifies, a revocation that does not verify, a Curve25519 or P-256 ECDH subkey, and an Ed25519 primary key. |
 | T4 | Object sealing, with every input fixed |
 | T5 | A small vault: 2 folders, 3 records (one with a CustomField), an attachment of 2.5 MiB (3 chunks), a tombstone, a deleted-set shard, 2 device states, and a manifest |
 | T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change. Groups: an SSH key group with a secret part; an unknown part and a part with the wrong storage kind (masked, read-only, preserved); a duplicate `PartId`, parts out of order, a nested group, 17 parts, a part with two values, and a group in a `CustomField` (each makes that field unknown, and the record stays valid); a group in a `HistoryItem`; a record that would exceed 4 MiB through group history (oldest group history dropped); key changes: a swapped SSH public key recorded in `KeyChanges` and still visible after history trimming, a deleted and re-added key field recorded part by part, a comment-only edit recorded as no key change, a record whose newer version lacks a `KeyChange` raising an alert, and 65 entries quarantining the record.; a comment-only `public_key` edit received by another device marks nothing; concurrent key edits on two devices produce a conflict copy and no alert; a descendant whose key fingerprint changed without a `KeyChange` raises an alert; an undecodable `public_key` fingerprinted over its stored bytes identically on two devices. |
@@ -1506,3 +1517,25 @@ These add rules for how implementations handle the content that group values int
 | Derivation cache | Caches only the derivation result; the comparison with the stored public key is made at view time | §11.5 |
 | Saves during verification | Edits reach the pending set when the wait begins | §9.1 |
 | Cross-reference and tests | §8.1 points to §11.5; T5a gains the matching cases | §8.1, §16 |
+
+### 2026-12-09: rulings for implementing ChangeProtection and re-ID
+
+These settle questions the text left open while planning the implementation. None of them weakens the security model; two prevent member-controlled values from leaking into repairs and history.
+
+| Topic | Ruling | Section |
+|---|---|---|
+| Lineage digest layout | `"KLLDG4"` ‖ format_major ‖ vault_id ‖ the equality fields of each link, in order | §9.3 |
+| T2 and T3 vectors | Produced with the X.509, device-key and OpenPGP slot mechanisms | §16 |
+| `Introduced` | Omits all derived-ID objects (Kinds 5, 6, 8, 9) | §8.5 |
+| "Canonical result Body" | The complete encoded `0x0002 Body` element, TLV header included | §10.3 |
+| Rebuilt shards | Inputs are the old shards that contribute entries; only receiving numbers are rebuilt | §9.4a |
+| Group rules | Out-of-order parts and over-limit part values make the field unknown; malformed groups don't count as unknown data | §8.1 |
+| `KeyChange` | `ChangedAt`, `FieldId` and `PartId` are required | §8.1 |
+| Repeatable group values | Matched as the same entity by any equal key-bearing fingerprint, then by order; the rest are added or removed | §8.1 |
+| History and key changes | Written by the editing device from the stored version; History may be purged, `KeyChanges` only appended; history only for `history: true` fields | §8.1 |
+| Repaired own state | `Counter` and `Lamport` never taken from the damaged version | §9.2a |
+| Deleting quarantined objects | Removed and recorded in the deleted set, like chunks | §11.2 |
+| ChangeProtection details | New core drops the old core's unknown elements; root and link unknown elements carried; header minor and flags kept; versions of Kinds 8 and 9 defined | §9.4 |
+| Epoch warning | From the epoch about to be written ≥ 950 | §6.5 |
+| Other devices' states under re-ID | New derived ID, mapped `change_id`, plaintext mapped in place | §9.4a |
+| OpenSSH public-key parse | Exact tokenization and checks; anything else is undecodable | §8.1 |

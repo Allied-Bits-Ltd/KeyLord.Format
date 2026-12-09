@@ -318,3 +318,7 @@ These rules are restated from format spec §8.1 so that this document stands on 
 | Topic | Change | Section |
 |---|---|---|
 | `ssh_key.private_key` | Readers also accept PEM (PKCS#1, PKCS#8), which is how encrypted imports are usually kept. | §4.1 |
+
+### 2026-12-09: catalog version 1 not yet released
+
+Catalog version 1 had not been released when the group formats and key cards were added, so it stays version 1. Any golden copy of version 1 made before that is replaced, not kept as a released version (§7 test 2 compares only with released catalogs).
