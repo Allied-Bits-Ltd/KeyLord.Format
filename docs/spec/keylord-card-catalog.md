@@ -33,6 +33,7 @@ These rules are what keep vaults from different app versions compatible. A unit 
 **Never reuse or retype**
 - **R3.** A card ID or field ID, once released, is never removed and never reused with a different meaning. A card or field that is no longer wanted is marked `deprecated`. A deprecated card is hidden from "new record" but fully supported for existing records. A deprecated field is hidden in editors unless it has a value.
 - **R4.** A field's **storage kind never changes**. A field's **format** may change only to another format with the same storage kind *and* a canonical form that accepts every value the old one allowed (for example `text` → `multiline`).
+- **R10.** For a `Group` format, a part ID, once released, is never removed or reused, and its storage kind never changes. New parts may be added. A part's `secret` flag may change only from `false` to `true`.
 
 **Safe to change**
 - **R5.** These may be added at any time: new fields on a card (shown empty on existing records), new cards, new choice options, and new validators.
@@ -53,7 +54,7 @@ These rules are what keep vaults from different app versions compatible. A unit 
   "registry": [                            // the field registry (§5.2), one entry per global field ID
     {
       "id": "password",
-      "storage": "Text",                   // Text | Integer | Flag | Date | Binary
+      "storage": "Text",                   // Text | Integer | Flag | Date | Binary | Group
       "captionKey": "field.password",      // registry caption key: always "field.<id>"
       "secret": true,
       "history": true,
@@ -109,6 +110,26 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 | `choice` | Text | the option ID (`restrictions.options`). An unknown option ID is shown as stored. | drop-down |
 | `totp` | Text | `otpauth://totp/...` key URI (Google Authenticator key URI format); a bare Base32 secret entered by the user is converted on save | shows the current code |
 | `blob` | Binary | ≤ 64 KiB | import/export file, hex view |
+| `ssh_key` | Group | parts below | key type, fingerprint and comment shown; public key copyable; "export private key" and "copy as authorized_keys line" |
+| `x509_certificate` | Group | parts below | subject, issuer, validity and fingerprint shown; expiry warning; export as PEM or DER |
+| `pkcs12` | Group | parts below | the contained certificates listed after unlocking with the password; export as a `.pfx` file |
+
+**Group formats** define their parts. A part not listed is unknown (format spec §8.1).
+
+| Format | Part ID | Storage | Secret | Required | Content |
+|---|---|---|---|---|---|
+| `ssh_key` | `private_key` | Text | yes | yes | The private key in OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), optionally encrypted with its own passphrase. PEM (PKCS#1, PKCS#8) is accepted on import and converted. |
+| | `public_key` | Text | no | yes | One-line OpenSSH public key (`ssh-ed25519 AAAA… comment`). Stored so it can be shown and searched without decrypting. |
+| | `passphrase` | Text | yes | no | The key's own passphrase, if it is encrypted |
+| | `comment` | Text | no | no | The key comment |
+| `x509_certificate` | `certificate` | Binary | no | yes | The certificate, DER |
+| | `chain` | Binary | no | no | Intermediate certificates, concatenated DER, leaf-side first |
+| | `private_key` | Binary | yes | no | The private key, PKCS#8 DER, plain or encrypted |
+| | `key_password` | Text | yes | no | The password of an encrypted `private_key` |
+| `pkcs12` | `file` | Binary | yes | yes | The PKCS#12 (`.pfx`/`.p12`) file |
+| | `password` | Text | yes | no | Its password |
+
+`totp` stays a single Text value: its key URI already carries every parameter.
 
 ### 4.2 Restrictions
 
@@ -139,21 +160,23 @@ Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, *
 | `kl.bank_account` | Bank account | `bank_name`: text · `holder_name`: text · `iban`: text (validator `iban`) · `bic`: text (validator `bic`) · `account_number`: text · `routing_number`: text · `url`: url R · `username`: text · `password`: text S H G |
 | `kl.identity` | Identity document | `document_type`: choice (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text · `document_number`: text · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date · `birth_date`: date · `nationality`: text |
 | `kl.wifi` | Wi-Fi network | `ssid`: text Q · `password`: text S H G · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
-| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S |
+| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S · `ssh_key`: ssh_key S H R |
 | `kl.email_account` | Email account | `email`: email · `username`: text · `password`: text S H G · `incoming_server`: hostname · `incoming_port`: integer (1–65535) · `outgoing_server`: hostname · `outgoing_port`: integer (1–65535) |
 | `kl.license` | Software license | `product`: text · `license_key`: multiline S · `licensed_to`: text · `email`: email · `purchase_date`: date · `order_number`: text |
 | `kl.note` | Secure note | none (the record's Notes is the content) |
 | `kl.crypto_wallet` | Crypto wallet | `wallet_type`: text · `address`: text R · `seed_phrase`: multiline S · `password`: text S H G · `pin`: text S H (validator `digits`) · `derivation_path`: text |
 | `kl.api_key` | API key or token | `service`: text · `url`: url R · `key_id`: text · `api_secret`: multiline S H · `expiry_date`: date · `scopes`: multiline |
 | `kl.membership` | Membership or loyalty | `program`: text · `member_number`: text · `holder_name`: text · `pin`: text S H (validator `digits`) · `expiry_date`: date · `support_phone`: phone · `url`: url R |
+| `kl.ssh_key` | SSH key | `ssh_key`: ssh_key S H Q · `hostname`: hostname R · `username`: text |
+| `kl.certificate` | Certificate | `certificate`: x509_certificate S H · `pkcs12`: pkcs12 S H · `expiry_date`: date |
 | `kl.database` | Database | `db_type`: choice (`postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `mongodb`, `redis`, `other`) · `hostname`: hostname · `port`: integer (1–65535) · `database_name`: text · `username`: text · `password`: text S H G · `connection_string`: multiline S |
 
 ### 5.2 Field registry
 
 Every field ID used by any card, with its single meaning and storage kind (rule R2).
 
-**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`.
-**History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`.
+**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts": only the parts the format marks secret are masked, and its non-secret parts may be searched.
+**History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`, `ssh_key`, `certificate`, `pkcs12`.
 
 The S and H flags in §5.1 just repeat these lists (rule R9).
 
@@ -199,6 +222,9 @@ The S and H flags in §5.1 just repeat these lists (rule R9).
 | `db_type` | Text | database engine (choice) |
 | `database_name` | Text | database or schema name |
 | `connection_string` | Text | full connection string |
+| `ssh_key` | Group (`ssh_key`) | an SSH key pair with its passphrase |
+| `certificate` | Group (`x509_certificate`) | an X.509 certificate, optionally with chain and private key |
+| `pkcs12` | Group (`pkcs12`) | a PKCS#12 bundle with its password |
 
 ### 5.3 Categories and icons
 
@@ -209,7 +235,7 @@ Categories group cards in the "new record" picker and supply the default icon. A
 | `accounts` | Accounts | `kl.classic`, `kl.login`, `kl.email_account`, `kl.api_key` |
 | `finance` | Finance | `kl.payment_card`, `kl.bank_account`, `kl.crypto_wallet` |
 | `identity` | Identity & memberships | `kl.identity`, `kl.membership` |
-| `infrastructure` | Networks & servers | `kl.wifi`, `kl.server`, `kl.database` |
+| `infrastructure` | Networks & servers | `kl.wifi`, `kl.server`, `kl.database`, `kl.ssh_key`, `kl.certificate` |
 | `other` | Other | `kl.license`, `kl.note` |
 
 The application supplies the icon artwork for each category, keyed by its category ID. The current icons are **placeholders**. The current placeholder icons use:
@@ -229,7 +255,8 @@ These rules are restated from format spec §8.1 so that this document stands on 
 - **Unknown field, or a storage-kind mismatch:** listed under "Other fields", masked whatever its kind, excluded from search, read-only, and preserved until the user deletes it.
 - **Custom fields** (format spec §8.1 `CustomField`): 1.0 shows them read-only, masked when `Secret` is true or the value is Binary, and lets the user delete them.
 - **Card change:** values move to fields with the same ID and storage kind. The rest become "Other fields".
-- **Search** covers the title, label, notes and fields that are `searchable` and not `secret`.
+- **Group fields** are shown with a dedicated view per format. Secret parts are masked; an unknown part or a part with the wrong storage kind is masked, read-only and preserved.
+- **Search** covers the title, label, notes and fields that are `searchable` and not `secret`, plus the non-secret parts of group fields.
 - **Secret fields** are masked by default and copied with clipboard auto-clear. They are never written to logs or crash reports.
 
 ## 7. Tests the catalog must pass
@@ -241,6 +268,7 @@ These rules are restated from format spec §8.1 so that this document stands on 
    - a format changed in a way R4 disallows;
    - an option ID was removed;
    - a registry `secret` or `history` flag changed from `true` to `false`, or a secret field became `searchable`;
+   - a released part of a group format was removed, or changed storage kind, or a part's `secret` flag changed from `true` to `false`;
    - `catalogVersion` did not increase while the content changed.
 3. Every `captionKey`, `nameKey`, `hintKey` and option `labelKey` exists in the default (English) resources.
 4. The `.ek6` converter's mapping to `kl.classic` (format spec §13) round-trips one fixture of each legacy record shape.
@@ -264,3 +292,12 @@ These rules are restated from format spec §8.1 so that this document stands on 
 |---|---|---|
 | Registry in the JSON | A top-level `registry` array of `{id, storage, captionKey, secret, history, deprecated}`, with the caption key `field.<id>`. | §4 |
 | Test ownership | Tests 1 and 2 run in the format library, test 3 in the app, test 4 in the converter. | §7 |
+
+### 2026-12-09: group formats and key cards
+
+| Topic | Change | Section |
+|---|---|---|
+| Group storage | Fields may use the new `Group` storage kind (format spec §8.1); rule R10 protects released parts | §3, §4 |
+| New formats | `ssh_key`, `x509_certificate` and `pkcs12`, with their parts | §4.1 |
+| New cards and fields | Cards `kl.ssh_key` and `kl.certificate`; group fields `ssh_key`, `certificate`, `pkcs12`; `kl.server` gains a repeatable `ssh_key` | §5.1, §5.2, §5.3 |
+| Tests | Test 2 also checks group parts | §7 |

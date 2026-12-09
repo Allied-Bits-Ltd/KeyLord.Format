@@ -122,6 +122,7 @@ Rules:
   | `Ancestor` | newest first |
   | `Chunk` in `Chunks` | by index |
   | `Field` | display order |
+  | `Part` in a `Group` | by raw `PartId` bytes |
   | `HistoryItem` | oldest first |
   | Deleted-set `Entry` | by raw `ObjectId` bytes; shards are rebuilt after re-ID (§9.4a) |
   | `Merged/Entry` in a device state | by raw `DeviceId` bytes |
@@ -490,7 +491,17 @@ Record Body:
 | `0x0026` | Container | `Expiry` | `0x0001 ExpiresAt` Timestamp (required), `0x0002 WarnDays` Int64 (0–3,650). Whether the user was already warned or notified is local state. |
 | `0x0028` | Container | `History` | repeatable `0x0001 HistoryItem`, oldest first: `0x0001 ChangedAt` Timestamp (optional), plus 1–32 `0x0002 Field` holding the values **before** the change |
 
-**`Field`:** `0x0001 FieldId` String (`^[a-z][a-z0-9_]{0,63}$`), plus exactly one of `0x0010 Text` String, `0x0011 Integer` Int64, `0x0012 Flag` Bool, `0x0013 Date` Timestamp or `0x0014 Binary` Bytes (≤ 64 KiB).
+**`Field`:** `0x0001 FieldId` String (`^[a-z][a-z0-9_]{0,63}$`), plus exactly one of `0x0010 Text` String, `0x0011 Integer` Int64, `0x0012 Flag` Bool, `0x0013 Date` Timestamp, `0x0014 Binary` Bytes (≤ 64 KiB) or `0x0015 Group` Container.
+
+**`Group`** holds one entity made of several values that belong together, for example an SSH key with its passphrase, or a PKCS#12 file with its password. It contains 1–16 repeatable `0x0001 Part` Containers, each with:
+- `0x0001 PartId` String (`^[a-z][a-z0-9_]{0,63}$`), unique within the group;
+- exactly one of `0x0010`–`0x0014`, as in `Field`. A part never holds another `Group`.
+
+Parts are sorted by raw `PartId` bytes. The catalog format of the field (card catalog §4.1) defines which parts exist, their storage kinds and which are secret. Rules:
+- **Secrecy is per part.** Secret parts are masked, never searched, never logged, and copied with clipboard auto-clear. A part the format doesn't define, or whose storage kind differs from the definition, is treated like an unknown field: masked whatever its kind, read-only, preserved and deletable.
+- **A group is one value.** Repeats, required checks, history and card changes treat the whole group as a single field value. `History` stores the whole previous group.
+- **Empty parts are omitted;** a group with no parts left is omitted (§4).
+- `CustomField` values never use `Group`.
 
 **`CustomField`** (C1). The format is defined now so that 4.0 apps can display and delete such fields. Creating them comes in a later version.
 
@@ -506,7 +517,7 @@ Record Body:
 - **Values are not validated on load.** Catalog restrictions apply only when the user edits a field.
 - **Repeats.** A repeatable field is stored as several `Field` elements, in display order. A field the catalog doesn't mark repeatable may still appear more than once: all values are kept and shown, and only the first is editable.
 - **Empty values** are omitted.
-- **Unknown cards, unknown fields, and storage-kind mismatches:** **every value is masked, whatever its storage kind**, read-only, excluded from search, logs and crash reports, preserved, and deletable.
+- **Unknown cards, unknown fields, and storage-kind mismatches:** **every value is masked, whatever its storage kind**, read-only, excluded from search, logs and crash reports, preserved, and deletable. For an unknown field holding a `Group`, every part is masked.
 - **Changing card type** carries values across when the field ID and storage kind both match. The rest become "Other fields".
 - **History.** Editing a field whose registry entry has `history: true` (card catalog §5.2) appends a `HistoryItem`.
 
@@ -1054,6 +1065,7 @@ Exceeding a structural limit makes the file `Corrupt`. Exceeding a per-object li
 | Attachment `Size` | ≤ 256 MiB |
 | `Padding` | up to the object limit |
 | Fields per record | ≤ 256; per `HistoryItem` ≤ 32; `HistoryItem`s ≤ 1,000 |
+| `Group` | ≤ 16 parts; each part's value within the `Field` limits; ≤ 256 KiB per group |
 | Unknown bytes per object | ≤ 64 KiB (§4) |
 | Review lists (device-local) | ≤ 1,000 items; deduplicated; items older than 90 days expire |
 | Container nesting | ≤ 8 |
@@ -1229,7 +1241,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | T3 | OpenPGP slot (RSA-3072 and ECDH P-384). Negative cases: session-key algorithm ≠ 9, a compressed packet, SED, an extra Literal packet, an unbound encryption subkey **with no expiry**, a subkey whose binding has expired, a revocation that verifies, a revocation that does not verify, a Curve25519 or P-256 ECDH subkey, and an Ed25519 primary key. |
 | T4 | Object sealing, with every input fixed |
 | T5 | A small vault: 2 folders, 3 records (one with a CustomField), an attachment of 2.5 MiB (3 chunks), a tombstone, a deleted-set shard, 2 device states, and a manifest |
-| T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change |
+| T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change; groups: an SSH key group with a secret part, an unknown part, a part with the wrong storage kind, parts out of order or duplicated, a group in a `HistoryItem` |
 | T6 | Merges: descendant; replay inside and beyond 32 ancestors; tombstone vs concurrent edit (resolution converges on both devices); tombstone vs replayed edit; equal change_id with different bytes; deterministic conflict copy made by two encoders; a far-behind loser flagged as "probably an old version" identically on both sides; a shard more than 32 Lamport behind is still unioned; concurrent Kind 8 label edits give exactly one Kind 8 object; Lamport overflow; an old-epoch descendant claim; a fork from concurrent ChangeProtection; two devices merging the same conflict concurrently converge; the same change_id under old and new key blocks is Equal; a restore after compaction survives the next sync; a malformed member version does not replace a valid record; a forged device state with an extreme Counter; **re-ID:** two devices re-ID independently and converge with no conflicts and no chunk alerts; a device behind by 2 epochs with a removal in the first maps its store and pending edits without duplicates; a device with a missing Kind 9 waits, then takes the remote as its base without losing local-only objects; an ObjectRef and a ChangeRef inside an unknown ignorable element are remapped; a 4.0 and a 4.1 encoder build the same copy; re-ID of a non-canonically written object; Kind 8 label merges identical on two devices; shards rebuilt after re-ID; device-state vectors keep advancing after a re-ID; a copy made before a re-ID is not duplicated after it; switching fork branches after applying the other branch's re-ID |
 | T7 | Negative file cases: a flipped bit in each header, core, link, slot, object-header and manifest field; a reordered, missing or extra object; `object_id` 0 in `Objects`; a recipient hash mismatch; Epoch ≥ 2³²; a hint with bidi or control characters; a `url` with `file:` or `ms-msdt:`; an attachment Name `..\x` or `CON` |
 | T8 | Trust store: Known, Extended (with added and removed identities), Unknown/TOFU, Fork, Rollback (an old signed or linked key block), a removed signer re-keying, a forged slot with a copied SlotId, a trust store with a bad HMAC; Extended blocks: an added or re-added identity, a 4,000-epoch jump, 11 epochs in 30 days, more than 30 days since the last current sync, a changed passphrase on `last_slot`; a stale trust store; a trust store without a keystore still pins; fork default by strict subset; a stripped verified revocation in Kind 8 raises an alert and is repaired, without blocking ChangeProtection; a Kind 9 IdKey that doesn't match its link's `IdKeyCommit` is `Tampered`; a passphrase `SlotId` with a changed salt counts as a new identity; a link and core `ReId` mismatch is `Tampered`; ChangeProtection with quarantined objects, both decryptable and not; a genesis mismatch with an equal head |
@@ -1363,3 +1375,15 @@ These complete the previous entry. They add detail and correct claims; they don'
 | Hardware binding | P-384 hardware keys preferred; the ML-KEM wrapping key gets the same user-presence policy; the caveat is stated. | §11.4, §15 R10, R21 |
 | Wording | Guidance reason not stated by the advisory; not CNSA 2.0; excluded OpenPGP key types listed; the cap's effect on re-founding. | §15 R5, R21, §14 O10 |
 | Test vectors | T0 uses deterministic signatures; all key-block-dependent vectors are regenerated. | §16 |
+
+### 2026-12-09: structured field values (normative change)
+
+This is a **normative change**: a new field value kind. Format 4.0 had not been released, so it stays 4.0.
+
+Reason: some entities consist of several values that belong together and differ in secrecy, such as an SSH key and its passphrase. This can't be added in a later 4.x version, because elements added there must be ignorable by older apps (§4), and ignorable elements may not carry secrets.
+
+| Topic | Change | Section |
+|---|---|---|
+| Field values | New value kind `0x0015 Group`: 1–16 named parts, each holding one value of the existing kinds, with per-part secrecy defined by the catalog format | §8.1 |
+| Order and limits | Parts sorted by raw `PartId` bytes; ≤ 16 parts and ≤ 256 KiB per group | §4, §11.1 |
+| Test vectors | T5a covers groups | §16 |
