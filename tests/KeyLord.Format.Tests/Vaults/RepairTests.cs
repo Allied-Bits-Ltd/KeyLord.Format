@@ -141,7 +141,132 @@ public class RepairTests
         Assert.All(repaired.Entries, static e => Assert.Empty(e.UnknownElements));
         Assert.Equal(entries.Select(static e => (e.ObjectId, e.FinalChangeId, e.DeletedAt)), repaired.Entries.Select(static e => (e.ObjectId, e.FinalChangeId, e.DeletedAt)));
         Assert.Equal(new[] { stored.ChangeId }, shard.Info.Ancestors);
-        Assert.Equal(1, shard.Info.Lamport);
+        Assert.Equal(5, shard.Info.Lamport);
+    }
+
+    [Theory]
+    [InlineData(3, 5)]
+    [InlineData(9, 10)]
+    public void Save_ShardOver64KiBUnknown_LamportFromStoredAndHighestSeen(long highestSeen, long expected)
+    {
+        using var tv = TestVaults.Build();
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        var body = new DeletedSetShardBody([new DeletedEntry(IdStartingWith(Shard, 1), IdStartingWith(0x99, 1), Earlier)])
+        {
+            UnknownElements = [TlvElement.OfBytes(0x8100, new byte[70_000])],
+        };
+        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard, lamport: 4), body));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var options = new SaveOptions(HighestSeenLamport: id => id == shardId ? highestSeen : null);
+
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges(), options: options));
+
+        Assert.Equal(expected, reopened.Find(shardId)!.Info.Lamport);
+    }
+
+    [Fact]
+    public void Save_ValidShardAtMaxLamport_ExtendedWithoutRefusal()
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var chunk = IdStartingWith(Shard, 1);
+        var (attachment, _) = AddAttachment(tv, record, chunk);
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        var earlier = new DeletedEntry(IdStartingWith(Shard, 9), IdStartingWith(0x99, 9), Earlier);
+        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard, lamport: FormatLimits.MaxLamport, deviceId: OtherDevice), new DeletedSetShardBody([earlier])));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var stored = vault.Find(shardId)!;
+
+        var changes = vault.BeginChanges();
+        changes.Delete(attachment);
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        Assert.Contains(report.Written, w => w.ObjectId == shardId);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        var shard = reopened.Find(shardId)!;
+        Assert.Equal(FormatLimits.MaxLamport, shard.Info.Lamport);
+        Assert.Equal(stored.ChangeId, shard.Info.Ancestors[0]);
+        Assert.Equal(new[] { chunk, earlier.ObjectId }, Entries(reopened, shardId).Select(static e => e.ObjectId).ToArray());
+    }
+
+    [Theory]
+    [InlineData("salvaged")]
+    [InlineData("held")]
+    [InlineData("overLimit")]
+    public void Save_EntriesNameLiveChunks_ParentAttachmentReportedOnce_ChunksKept(string source)
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var chunk1 = IdStartingWith(Shard, 1);
+        var chunk2 = IdStartingWith(Shard, 2);
+        var attachment = AddAttachmentWithChunks(tv, record, chunk1, chunk2);
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        var entries = new[]
+        {
+            new DeletedEntry(chunk1, IdStartingWith(0x99, 1), Earlier),
+            new DeletedEntry(chunk2, IdStartingWith(0x99, 2), Earlier),
+        };
+        SaveOptions? options = null;
+        switch (source)
+        {
+            case "salvaged":
+                tv.Put(tv.SealPlaintext(shardId, ShardPlaintext(
+                    tv.Info(ObjectKind.DeletedSetShard, deviceId: OtherDevice),
+                    [.. entries.Select(EntryElement), EntryElement(new DeletedEntry(IdStartingWith(0x43, 1), IdStartingWith(0x99, 3), Earlier))])));
+                break;
+            case "held":
+                PlantAeadFailedShard(tv, shardId, IdStartingWith(Shard, 9));
+                options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), entries) };
+                break;
+            default:
+                tv.Put(tv.Seal(
+                    shardId,
+                    tv.Info(ObjectKind.DeletedSetShard),
+                    new DeletedSetShardBody(entries) { UnknownElements = [TlvElement.OfBytes(0x8100, new byte[70_000])] }));
+                break;
+        }
+
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var chunkBytes = new[] { SealedBytes(vault, chunk1), SealedBytes(vault, chunk2) };
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+        Assert.Equal(new[] { attachment }, report.LiveObjectsInSalvagedEntries);
+        using var reopened = Open(bytes);
+        Assert.Equal(chunkBytes[0], SealedBytes(reopened, chunk1));
+        Assert.Equal(chunkBytes[1], SealedBytes(reopened, chunk2));
+        Assert.Equal(new[] { chunk1, chunk2 }, Entries(reopened, shardId).Select(static e => e.ObjectId).ToArray());
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("tombstoned")]
+    public void Save_SalvagedEntryNamesChunkWithoutLiveAttachment_NothingReported(string parent)
+    {
+        using var tv = TestVaults.Build();
+        var chunk = IdStartingWith(Shard, 1);
+        var attachmentId = tv.NewObjectId();
+        tv.Put(tv.Seal(chunk, tv.Info(ObjectKind.AttachmentChunk, parent: attachmentId) with { WriterVersion = null }, new ChunkBody(0, new byte[] { 1, 2, 3 })));
+        if (parent == "tombstoned")
+        {
+            tv.Put(tv.Seal(attachmentId, tv.Info(ObjectKind.Tombstone), new TombstoneBody(Earlier, ObjectKind.Attachment)));
+        }
+
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        PlantAeadFailedShard(tv, shardId, IdStartingWith(Shard, 9));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), [new DeletedEntry(chunk, IdStartingWith(0x99, 1), Earlier)]) };
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+        Assert.Empty(report.LiveObjectsInSalvagedEntries);
+        using var reopened = Open(bytes);
+        Assert.NotNull(reopened.Find(chunk));
     }
 
     [Fact]
@@ -454,6 +579,22 @@ public class RepairTests
             tv.Info(ObjectKind.Attachment, parent: record),
             new AttachmentBody("file.bin", content.Length, SHA256.HashData(content), [chunkId], null, Now)));
         return (attachmentId, chunkId);
+    }
+
+    private static Id16 AddAttachmentWithChunks(TestVault tv, Id16 record, Id16 chunk1, Id16 chunk2)
+    {
+        var first = new byte[FormatLimits.ChunkSize];
+        var second = new byte[10];
+        tv.Context.Random.Fill(first);
+        tv.Context.Random.Fill(second);
+        var attachmentId = tv.NewObjectId();
+        tv.Put(tv.Seal(chunk1, tv.Info(ObjectKind.AttachmentChunk, parent: attachmentId) with { WriterVersion = null }, new ChunkBody(0, first)));
+        tv.Put(tv.Seal(chunk2, tv.Info(ObjectKind.AttachmentChunk, parent: attachmentId) with { WriterVersion = null }, new ChunkBody(1, second)));
+        tv.Put(tv.Seal(
+            attachmentId,
+            tv.Info(ObjectKind.Attachment, parent: record),
+            new AttachmentBody("file.bin", first.Length + second.Length, SHA256.HashData([.. first, .. second]), [chunk1, chunk2], null, Now)));
+        return attachmentId;
     }
 
     private static UnlockedVault Open(byte[] file)

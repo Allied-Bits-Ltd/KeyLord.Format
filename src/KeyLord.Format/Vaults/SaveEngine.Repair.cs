@@ -9,6 +9,10 @@ using KeyLord.Format.Objects.Bodies;
 /// <content>Deleted-set shards: verbatim copies, extensions and the repair of damaged shards.</content>
 internal sealed partial class SaveEngine
 {
+    /// <summary>Returns the Lamport value after <paramref name="basis"/>, held at the maximum once it is reached.</summary>
+    private static long NextLamport(long basis)
+        => basis >= FormatLimits.MaxLamport ? FormatLimits.MaxLamport : Math.Max(basis, 0) + 1;
+
     /// <summary>
     /// Builds the new versions of deleted-set shards. A shard gets a new version only when entries are added to it, or when it
     /// is damaged; a damaged shard is repaired at every save, whether or not entries are added. Every other shard is copied
@@ -83,7 +87,10 @@ internal sealed partial class SaveEngine
                 var entries = ((DeletedSetShardBody)stored.Body).Entries
                     .Select(static e => new DeletedEntry(e.ObjectId, e.FinalChangeId, e.DeletedAt))
                     .ToArray();
-                damaged[shard] = new DamagedShard(shard, stored.ObjectId, stored.ChangeId, RepairCause.UnknownDataTooLarge, entries);
+                damaged[shard] = new DamagedShard(shard, stored.ObjectId, stored.ChangeId, RepairCause.UnknownDataTooLarge, entries)
+                {
+                    ValidLamport = stored.Info.Lamport,
+                };
             }
         }
 
@@ -138,10 +145,11 @@ internal sealed partial class SaveEngine
             entries.TryAdd(entry.ObjectId, new DeletedEntry(entry.ObjectId, entry.FinalChangeId, entry.DeletedAt));
         }
 
-        // Lamport from valid versions only: the damaged version's value may be anything a member chose. The new version
-        // descends from the damaged one through Ancestors, so it is taken regardless of Lamport.
-        var seen = _options.HighestSeenLamport?.Invoke(damage.Id) ?? 0;
-        var lamport = seen >= FormatLimits.MaxLamport ? FormatLimits.MaxLamport : Math.Max(seen, 0) + 1;
+        // Lamport from valid versions only: a quarantined version's value may be anything a member chose. A version over the
+        // unknown-data limit is valid, so its value counts. The new version descends from the damaged one through Ancestors,
+        // so it is taken regardless of Lamport.
+        var seen = Math.Max(_options.HighestSeenLamport?.Invoke(damage.Id) ?? 0, damage.ValidLamport ?? 0);
+        var lamport = NextLamport(seen);
         var ancestors = new List<Id16> { damage.ChangeId };
         if (held is not null && held.ChangeId != damage.ChangeId)
         {
@@ -180,21 +188,31 @@ internal sealed partial class SaveEngine
 
         entries.Sort(static (a, b) => a.ObjectId.CompareTo(b.ObjectId));
         var body = existing is null ? new DeletedSetShardBody(entries) : existing with { Entries = entries };
-        return Seal(stored, shardId, ObjectKind.DeletedSetShard, body, stored?.Info.Parent);
+        return Seal(stored, shardId, ObjectKind.DeletedSetShard, body, stored?.Info.Parent, clampLamport: true);
     }
 
     /// <summary>
     /// Records the live objects that salvaged entries name. They stay live and unchanged; the caller asks the user, as for a
-    /// tombstone against a concurrent edit. Objects at a derived identifier are never subject to the deleted set, and chunks are
-    /// left to the prompt of their attachment.
+    /// tombstone against a concurrent edit. Objects at a derived identifier are never subject to the deleted set. A live chunk
+    /// is reported as its live attachment, once; a chunk without a live attachment is not reported.
     /// </summary>
     private void NoteLiveObjects(IEnumerable<DeletedEntry> salvaged)
     {
         foreach (var entry in salvaged)
         {
-            if (LiveKind(entry.ObjectId) is { } kind && !ObjectKindRules.IsDerivedId(kind) && kind != ObjectKind.AttachmentChunk)
+            if (LiveKind(entry.ObjectId) is not { } kind || ObjectKindRules.IsDerivedId(kind))
+            {
+                continue;
+            }
+
+            if (kind != ObjectKind.AttachmentChunk)
             {
                 _liveInSalvagedEntries.Add(entry.ObjectId);
+            }
+            else if (CurrentParent(entry.ObjectId) is { } attachment && LiveKind(attachment) == ObjectKind.Attachment)
+            {
+                // The prompt for a chunk belongs to its attachment; the chunk itself is kept as it is.
+                _liveInSalvagedEntries.Add(attachment);
             }
         }
     }
@@ -205,5 +223,9 @@ internal sealed partial class SaveEngine
     /// <param name="ChangeId">The change identifier of the damaged version.</param>
     /// <param name="Cause">Why it is repaired.</param>
     /// <param name="Recovered">The entries recovered from the damaged version, without unknown elements.</param>
-    private sealed record DamagedShard(byte Shard, Id16 Id, Id16 ChangeId, RepairCause Cause, IReadOnlyList<DeletedEntry> Recovered);
+    private sealed record DamagedShard(byte Shard, Id16 Id, Id16 ChangeId, RepairCause Cause, IReadOnlyList<DeletedEntry> Recovered)
+    {
+        /// <summary>Gets the Lamport value of the damaged version when it is valid (over the unknown-data limit); otherwise null.</summary>
+        public long? ValidLamport { get; init; }
+    }
 }

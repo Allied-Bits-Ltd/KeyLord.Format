@@ -517,8 +517,12 @@ internal sealed partial class SaveEngine
         return deleted.Contains(pair.Object);
     }
 
-    /// <summary>Seals a new version: a new object when <paramref name="stored"/> is null, otherwise an edit of it.</summary>
-    private VaultObject Seal(VaultObject? stored, Id16 id, ObjectKind kind, IObjectBody body, Id16? parent)
+    /// <summary>
+    /// Seals a new version: a new object when <paramref name="stored"/> is null, otherwise an edit of it. With
+    /// <paramref name="clampLamport"/>, a clock that cannot advance stays at its maximum instead of refusing the save; shards use
+    /// this, because a shard is never a reason to refuse a save.
+    /// </summary>
+    private VaultObject Seal(VaultObject? stored, Id16 id, ObjectKind kind, IObjectBody body, Id16? parent, bool clampLamport = false)
     {
         ObjectInfo info;
         IReadOnlyList<TlvElement> unknownRoot;
@@ -538,7 +542,7 @@ internal sealed partial class SaveEngine
 
             var seen = _options.HighestSeenLamport?.Invoke(id) ?? stored.Info.Lamport;
             var basis = Math.Max(stored.Info.Lamport, seen);
-            if (basis >= FormatLimits.MaxLamport)
+            if (basis >= FormatLimits.MaxLamport && !clampLamport)
             {
                 throw Refused(EditRefusal.LamportOverflow, id);
             }
@@ -546,7 +550,7 @@ internal sealed partial class SaveEngine
             info = stored.Info with
             {
                 Kind = kind,
-                Lamport = basis + 1,
+                Lamport = NextLamport(basis),
                 DeviceId = _writer.DeviceId,
                 ChangedAt = _now,
                 Ancestors = new[] { stored.ChangeId }.Concat(stored.Info.Ancestors ?? []).Take(FormatLimits.MaxAncestors).ToArray(),
