@@ -229,9 +229,10 @@ public static class KeyBlockCodec
     }
 
     /// <summary>
-    /// Lists the ignorable elements anywhere in the key block (root, core, known slots, the lineage container, links and
+    /// Lists the ignorable elements anywhere in the key block (root, core, slots, the lineage container, links and
     /// attribution) and enforces one cap on their total encoded length. An element nested in another ignorable element counts
-    /// once, with the outermost one. The type-specific elements of a slot of an unknown type do not count.
+    /// once, with the outermost one. That includes the ignorable elements in the type-specific part of a slot of an unknown type, so every
+    /// reader version computes the same total; the rest of such a payload does not count.
     /// </summary>
     private static List<KeyBlockUnknownElement> CollectUnsignedUnknown(
         IReadOnlyList<TlvElement> root,
@@ -255,7 +256,7 @@ public static class KeyBlockCodec
 
         Add(root, KeyBlockUnknownLocation.Root);
         Add(core.UnknownElements, KeyBlockUnknownLocation.Core);
-        foreach (var slot in core.Slots.Where(static s => s is not OpaqueSlot { IsKnownType: false }))
+        foreach (var slot in core.Slots)
         {
             Add(slot.UnknownElements, KeyBlockUnknownLocation.Slot, slotId: slot.SlotId);
         }

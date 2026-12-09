@@ -325,9 +325,25 @@ public class KeyBlockCodecTests
     }
 
     [Fact]
-    public void Parse_UnknownSlotTypeSpecificElements_DoNotCount()
+    public void Parse_UnknownSlotTypeIgnorableElements_CountTowardTheCap()
     {
-        var slot = SlotBytes(CommonSlot(SlotId(1), 7), Bytes(0x0071, 70_000), Bytes(0x8072, 70_000));
+        byte[] Build(int payload) => Concat(
+            Core(1, SlotBytes(CommonSlot(SlotId(1), 7), Bytes(0x8072, payload)), PassphraseSlotBytes(SlotId(2))),
+            Lineage(Link(1)));
+
+        var accepted = Parse(Build(65_529));
+        var listed = Assert.Single(accepted.UnsignedUnknownElements);
+        Assert.Equal(KeyBlockUnknownLocation.Slot, listed.Location);
+        Assert.Equal(SlotId(1), listed.SlotId);
+        Assert.Equal(65_536, accepted.UnsignedUnknownBytes);
+        AssertCategory(FormatError.Corrupt, () => Parse(Build(65_530), formatMinor: 0));
+        AssertCategory(FormatError.UnsupportedVersion, () => Parse(Build(65_530), formatMinor: 3));
+    }
+
+    [Fact]
+    public void Parse_UnknownSlotTypeNonIgnorablePayload_DoesNotCount()
+    {
+        var slot = SlotBytes(CommonSlot(SlotId(1), 7), Bytes(0x0071, 70_000), Container(0x0072, Bytes(0x8073, 1_000)));
         var block = Parse(Concat(Core(1, slot, PassphraseSlotBytes(SlotId(2))), Lineage(Link(1))));
         Assert.Equal(0, block.UnsignedUnknownBytes);
         Assert.Empty(block.UnsignedUnknownElements);
