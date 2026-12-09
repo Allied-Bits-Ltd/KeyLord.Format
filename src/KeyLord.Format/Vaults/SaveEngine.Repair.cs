@@ -1,0 +1,209 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Vaults;
+
+using System.Security.Cryptography;
+using KeyLord.Format.Objects;
+using KeyLord.Format.Objects.Bodies;
+
+/// <content>Deleted-set shards: verbatim copies, extensions and the repair of damaged shards.</content>
+internal sealed partial class SaveEngine
+{
+    /// <summary>
+    /// Builds the new versions of deleted-set shards. A shard gets a new version only when entries are added to it, or when it
+    /// is damaged; a damaged shard is repaired at every save, whether or not entries are added. Every other shard is copied
+    /// verbatim. A shard is never a reason to refuse a save.
+    /// </summary>
+    private List<VaultObject> BuildShards()
+    {
+        var added = new SortedDictionary<byte, List<DeletedEntry>>();
+        foreach (var chunk in _removedChunks.Values)
+        {
+            var shard = FirstByte(chunk.ObjectId);
+            if (!added.TryGetValue(shard, out var list))
+            {
+                added[shard] = list = [];
+            }
+
+            list.Add(new DeletedEntry(chunk.ObjectId, chunk.ChangeId, _now));
+        }
+
+        var damaged = FindDamagedShards();
+        var result = new List<VaultObject>();
+        foreach (var shard in added.Keys.Union(damaged.Keys).Order())
+        {
+            var newEntries = added.GetValueOrDefault(shard) ?? [];
+            if (damaged.TryGetValue(shard, out var damage))
+            {
+                result.Add(RepairShard(damage, newEntries));
+            }
+            else if (ExtendShard(shard, newEntries) is { } extended)
+            {
+                result.Add(extended);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Finds the damaged shards: a quarantined object at a shard identifier, of any Kind, and a valid shard that holds more than
+    /// 64 KiB of unknown data.
+    /// </summary>
+    private SortedDictionary<byte, DamagedShard> FindDamagedShards()
+    {
+        var damaged = new SortedDictionary<byte, DamagedShard>();
+        var overLimit = _stored.Values
+            .Where(static o => o.Kind == ObjectKind.DeletedSetShard && o.UnknownBytes > FormatLimits.MaxUnknownBytesPerObject)
+            .ToArray();
+        if (_vault.Quarantined.Count == 0 && overLimit.Length == 0)
+        {
+            return damaged;
+        }
+
+        var shardIds = new Dictionary<Id16, byte>(256);
+        for (var shard = 0; shard <= byte.MaxValue; shard++)
+        {
+            shardIds[DerivedIds.DeletedShard(_keys, (byte)shard)] = (byte)shard;
+        }
+
+        foreach (var quarantined in _vault.Quarantined)
+        {
+            if (shardIds.TryGetValue(quarantined.ObjectId, out var shard))
+            {
+                damaged[shard] = Salvage(quarantined, shard);
+            }
+        }
+
+        foreach (var stored in overLimit)
+        {
+            // Open accepts a Kind 5 object only at the derived identifier of the shard its entries belong to.
+            if (shardIds.TryGetValue(stored.ObjectId, out var shard))
+            {
+                var entries = ((DeletedSetShardBody)stored.Body).Entries
+                    .Select(static e => new DeletedEntry(e.ObjectId, e.FinalChangeId, e.DeletedAt))
+                    .ToArray();
+                damaged[shard] = new DamagedShard(shard, stored.ObjectId, stored.ChangeId, RepairCause.UnknownDataTooLarge, entries);
+            }
+        }
+
+        return damaged;
+    }
+
+    /// <summary>
+    /// Recovers the entries of a quarantined object at a shard identifier. Only a version that passed AEAD is unsealed again;
+    /// its Kind, when readable and not that of a shard, makes the cause <see cref="RepairCause.OtherKind"/>.
+    /// </summary>
+    private DamagedShard Salvage(QuarantinedObject quarantined, byte shard)
+    {
+        var cause = RepairCause.Quarantined;
+        IReadOnlyList<DeletedEntry> entries = [];
+        if (quarantined.AuthenticationPassed && quarantined.Sealed.TryUnseal(_keys, out var plaintext))
+        {
+            try
+            {
+                if (ShardSalvage.Kind(plaintext) is { } kind && kind != (long)ObjectKind.DeletedSetShard)
+                {
+                    cause = RepairCause.OtherKind;
+                }
+
+                entries = ShardSalvage.Entries(plaintext, shard);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+
+        return new DamagedShard(shard, quarantined.ObjectId, quarantined.ChangeId, cause, entries);
+    }
+
+    /// <summary>
+    /// Rebuilds a damaged shard from the last valid version this device holds, what was recovered from the damaged version and
+    /// the new entries, in that order of precedence. Unknown elements are dropped. No value of the damaged version is used
+    /// except its change identifier, which becomes the first ancestor.
+    /// </summary>
+    private VaultObject RepairShard(DamagedShard damage, IReadOnlyList<DeletedEntry> newEntries)
+    {
+        var held = _options.LastValidShard?.Invoke(damage.Shard);
+        var heldEntries = (held?.Entries ?? [])
+            .Where(e => e is not null && FirstByte(e.ObjectId) == damage.Shard)
+            .ToArray();
+        NoteLiveObjects(heldEntries);
+        NoteLiveObjects(damage.Recovered);
+
+        var entries = new Dictionary<Id16, DeletedEntry>();
+        foreach (var entry in heldEntries.Concat(damage.Recovered).Concat(newEntries))
+        {
+            entries.TryAdd(entry.ObjectId, new DeletedEntry(entry.ObjectId, entry.FinalChangeId, entry.DeletedAt));
+        }
+
+        // Lamport from valid versions only: the damaged version's value may be anything a member chose. The new version
+        // descends from the damaged one through Ancestors, so it is taken regardless of Lamport.
+        var seen = _options.HighestSeenLamport?.Invoke(damage.Id) ?? 0;
+        var lamport = seen >= FormatLimits.MaxLamport ? FormatLimits.MaxLamport : Math.Max(seen, 0) + 1;
+        var ancestors = new List<Id16> { damage.ChangeId };
+        if (held is not null && held.ChangeId != damage.ChangeId)
+        {
+            ancestors.Add(held.ChangeId);
+        }
+
+        var info = new ObjectInfo(ObjectKind.DeletedSetShard, lamport, _writer.DeviceId, _now, ancestors, null, _writer.WriterVersion, null);
+        var body = new DeletedSetShardBody(entries.Values.OrderBy(static e => e.ObjectId).ToArray());
+        var version = VaultAssembler.SealVersion(_keys, _keyBlockId, damage.Id, Id16.Random(_random), info, body, [], _random);
+        _repairs.Add(new RepairNotice(damage.Id, RepairTarget.DeletedSetShard, damage.Cause) { SalvagedEntries = damage.Recovered.Count });
+        _repaired.Add(damage.Id);
+        return version;
+    }
+
+    /// <summary>Adds entries to a valid shard; returns null when nothing is added, so that the shard is copied verbatim.</summary>
+    private VaultObject? ExtendShard(byte shard, IReadOnlyList<DeletedEntry> newEntries)
+    {
+        var shardId = DerivedIds.DeletedShard(_keys, shard);
+        var stored = _stored.GetValueOrDefault(shardId);
+        var existing = stored?.Body as DeletedSetShardBody;
+        var entries = existing?.Entries.ToList() ?? [];
+        var present = entries.Select(static e => e.ObjectId).ToHashSet();
+        var count = entries.Count;
+        foreach (var entry in newEntries)
+        {
+            if (present.Add(entry.ObjectId))
+            {
+                entries.Add(entry);
+            }
+        }
+
+        if (entries.Count == count)
+        {
+            return null;
+        }
+
+        entries.Sort(static (a, b) => a.ObjectId.CompareTo(b.ObjectId));
+        var body = existing is null ? new DeletedSetShardBody(entries) : existing with { Entries = entries };
+        return Seal(stored, shardId, ObjectKind.DeletedSetShard, body, stored?.Info.Parent);
+    }
+
+    /// <summary>
+    /// Records the live objects that salvaged entries name. They stay live and unchanged; the caller asks the user, as for a
+    /// tombstone against a concurrent edit. Objects at a derived identifier are never subject to the deleted set, and chunks are
+    /// left to the prompt of their attachment.
+    /// </summary>
+    private void NoteLiveObjects(IEnumerable<DeletedEntry> salvaged)
+    {
+        foreach (var entry in salvaged)
+        {
+            if (LiveKind(entry.ObjectId) is { } kind && !ObjectKindRules.IsDerivedId(kind) && kind != ObjectKind.AttachmentChunk)
+            {
+                _liveInSalvagedEntries.Add(entry.ObjectId);
+            }
+        }
+    }
+
+    /// <summary>A damaged shard and what could be recovered from it.</summary>
+    /// <param name="Shard">The shard number.</param>
+    /// <param name="Id">The derived identifier of the shard.</param>
+    /// <param name="ChangeId">The change identifier of the damaged version.</param>
+    /// <param name="Cause">Why it is repaired.</param>
+    /// <param name="Recovered">The entries recovered from the damaged version, without unknown elements.</param>
+    private sealed record DamagedShard(byte Shard, Id16 Id, Id16 ChangeId, RepairCause Cause, IReadOnlyList<DeletedEntry> Recovered);
+}

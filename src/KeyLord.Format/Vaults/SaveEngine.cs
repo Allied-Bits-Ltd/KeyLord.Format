@@ -13,7 +13,7 @@ using KeyLord.Format.Tlv;
 /// Builds the complete next state of a vault from a change set: the new and changed objects, the device state of the writer,
 /// the manifest and the file layout. It never touches the vault; the caller writes the result and commits it.
 /// </summary>
-internal sealed class SaveEngine
+internal sealed partial class SaveEngine
 {
     private static readonly TimeSpan GoneDevicePruneAge = TimeSpan.FromDays(180);
 
@@ -33,6 +33,9 @@ internal sealed class SaveEngine
     private readonly Dictionary<Id16, Pending> _pending = [];
     private readonly List<Id16> _order = [];
     private readonly Dictionary<Id16, VaultObject> _removedChunks = [];
+    private readonly List<RepairNotice> _repairs = [];
+    private readonly HashSet<Id16> _repaired = [];
+    private readonly SortedSet<Id16> _liveInSalvagedEntries = [];
 
     private SaveEngine(UnlockedVault vault, WriterIdentity writer, SaveOptions options)
     {
@@ -307,7 +310,8 @@ internal sealed class SaveEngine
             }
         }
 
-        // Shards are derived-ID objects (Kind 5): an ObjectRef never names them, so they are not listed as introduced.
+        // Shards are derived-ID objects (Kind 5): an ObjectRef never names them, so they are not listed as introduced. A shard
+        // to which nothing is added is copied verbatim; a damaged one is repaired at every save.
         foreach (var shard in BuildShards())
         {
             changed.Add(shard.ObjectId, shard);
@@ -390,8 +394,11 @@ internal sealed class SaveEngine
             sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray())
         {
             DevicesNoticedAbsent = _devicesNoticedAbsent.Order().ToArray(),
+            Repairs = _repairs.ToArray(),
+            LiveObjectsInSalvagedEntries = _liveInSalvagedEntries.ToArray(),
         };
-        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report);
+        var quarantinedAfter = _vault.Quarantined.Where(q => !_repaired.Contains(q.ObjectId)).ToArray();
+        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report, quarantinedAfter);
     }
 
     private AttachmentBody AttachmentBodyFor(Pending pending, List<VaultObject> chunks)
@@ -429,34 +436,6 @@ internal sealed class SaveEngine
         }
 
         return body with { Size = reader.Size, Sha256 = reader.Sha256, Chunks = ids, ChunkListUnknownElements = [] };
-    }
-
-    private IEnumerable<VaultObject> BuildShards()
-    {
-        foreach (var group in _removedChunks.Values.GroupBy(static c => FirstByte(c.ObjectId)).OrderBy(static g => g.Key))
-        {
-            var shardId = DerivedIds.DeletedShard(_keys, group.Key);
-            if (_quarantined.Contains(shardId))
-            {
-                throw Refused(EditRefusal.QuarantinedObject, shardId);
-            }
-
-            var stored = _stored.GetValueOrDefault(shardId);
-            var existing = stored?.Body as DeletedSetShardBody;
-            var entries = existing?.Entries.ToList() ?? [];
-            var present = entries.Select(static e => e.ObjectId).ToHashSet();
-            foreach (var chunk in group)
-            {
-                if (present.Add(chunk.ObjectId))
-                {
-                    entries.Add(new DeletedEntry(chunk.ObjectId, chunk.ChangeId, _now));
-                }
-            }
-
-            entries.Sort(static (a, b) => a.ObjectId.CompareTo(b.ObjectId));
-            var body = existing is null ? new DeletedSetShardBody(entries) : existing with { Entries = entries };
-            yield return Seal(stored, shardId, ObjectKind.DeletedSetShard, body, stored?.Info.Parent);
-        }
     }
 
     /// <summary>
@@ -763,10 +742,12 @@ internal sealed class SaveEngine
 /// <param name="Objects">The decoded objects, ascending by identifier.</param>
 /// <param name="Tree">The tree view of the objects.</param>
 /// <param name="Report">What the save wrote and saw; handed to the caller once the write succeeded.</param>
+/// <param name="Quarantined">The quarantined objects after the save: those before it, without the repaired ones.</param>
 internal sealed record SaveResult(
     Manifest Manifest,
     SealedObject SealedManifest,
     IReadOnlyList<SealedObject> SealedInOrder,
     IReadOnlyList<VaultObject> Objects,
     VaultTree Tree,
-    SaveReport Report);
+    SaveReport Report,
+    IReadOnlyList<QuarantinedObject> Quarantined);

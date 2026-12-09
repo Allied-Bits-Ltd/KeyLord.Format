@@ -17,4 +17,13 @@ namespace KeyLord.Format.Vaults;
 /// </param>
 public sealed record SaveOptions(
     Func<Id16, long?>? HighestSeenLamport = null,
-    Func<Id16, DateTimeOffset?>? DeviceStateGoneSince = null);
+    Func<Id16, DateTimeOffset?>? DeviceStateGoneSince = null)
+{
+    /// <summary>
+    /// Gets a function that returns the last valid version of a deleted-set shard that this device holds outside the file (for
+    /// example from an earlier copy or a sync cache), by shard number; null when it holds none. A save that repairs a damaged
+    /// shard keeps the entries of that version and names its change in the new version's ancestors. When this property is null,
+    /// no such version is used.
+    /// </summary>
+    public Func<byte, HeldShardVersion?>? LastValidShard { get; init; }
+}

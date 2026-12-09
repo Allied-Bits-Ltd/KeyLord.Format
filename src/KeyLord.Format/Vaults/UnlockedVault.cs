@@ -398,10 +398,14 @@ public sealed class UnlockedVault : IDisposable
     private void Write(Stream destination, SaveResult result)
         => VaultAssembler.Write(destination, HeaderBytes, KeyBlockBytes, result.SealedManifest, result.SealedInOrder);
 
-    /// <summary>Takes the saved state. Quarantined objects and the recipients are unchanged by a save.</summary>
+    /// <summary>
+    /// Takes the saved state, including the quarantine list after the save (repaired objects leave it). The recipients are
+    /// unchanged by a save.
+    /// </summary>
     private void Commit(SaveResult result, VaultChangeSet changes)
     {
         _manifest = result.Manifest;
+        _quarantined = result.Quarantined;
         SealedInOrder = result.SealedInOrder;
         _objects = result.Objects;
         _tree = result.Tree;
