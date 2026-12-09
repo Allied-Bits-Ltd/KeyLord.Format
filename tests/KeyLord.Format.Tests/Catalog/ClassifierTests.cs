@@ -294,4 +294,39 @@ public class ClassifierTests
         Assert.Equal(FieldPlacement.Card, result[1].Placement);
         Assert.All(result[1].Parts, p => Assert.False(p.Editable));
     }
+
+    [Fact]
+    public void Classify_SshKeyField_FieldSearchableBecauseItHasNonSecretPart()
+    {
+        Assert.True(Classify(Record("kl.server", SshKey())).Single().Searchable);
+    }
+
+    [Fact]
+    public void Classify_Pkcs12Field_AllPartsSecret_FieldNotSearchable()
+    {
+        ClassifiedField field = Classify(Record("kl.certificate", Group("pkcs12", ("file", new BinaryValue(new byte[] { 1 })), ("password", new TextValue("pw"))))).Single();
+
+        Assert.Equal(FieldPlacement.Card, field.Placement);
+        Assert.False(field.Searchable);
+        Assert.All(field.Parts, p => Assert.False(p.Searchable));
+    }
+
+    [Fact]
+    public void Classify_MalformedGroup_FieldNotSearchable()
+    {
+        var malformed = new MalformedGroupValue(MalformedGroupReason.NoParts, TlvElement.OfContainer(0x0030, []));
+        Assert.False(Classify(Record("kl.server", new RecordField("ssh_key", malformed))).Single().Searchable);
+    }
+
+    [Fact]
+    public void SearchableTexts_CustomFields_OnlyNonSecretText()
+    {
+        RecordBody record = new("T", Stamp, Stamp, null, "kl.login", 1, [], [new CustomField("a", false, new TextValue("OPEN")), new CustomField("b", true, new TextValue("HIDDEN")), new CustomField("c", false, new BinaryValue(new byte[] { 1 }))], null, null, []);
+
+        List<string> texts = RecordFieldClassifier.SearchableTexts(record, CardCatalog.Default).ToList();
+
+        Assert.Contains("OPEN", texts);
+        Assert.DoesNotContain("HIDDEN", texts);
+        Assert.Equal(2, texts.Count);
+    }
 }

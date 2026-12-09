@@ -79,7 +79,7 @@ public static class RecordFieldClassifier
     /// <summary>Lists the texts that search covers in a record.</summary>
     /// <param name="record">The record.</param>
     /// <param name="catalog">The catalog.</param>
-    /// <returns>The title, the label, the notes, the text values of the searchable fields that are not secret and the text values of the searchable parts of groups.</returns>
+    /// <returns>The title, the label, the notes, the text values of the searchable fields that are not secret and the text values of the searchable parts of groups and the text values of the custom fields that are not secret.</returns>
     public static IEnumerable<string> SearchableTexts(RecordBody record, CardCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -114,6 +114,14 @@ public static class RecordFieldClassifier
                 {
                     texts.Add(partText.Value);
                 }
+            }
+        }
+
+        foreach (CustomField custom in record.CustomFields)
+        {
+            if (ClassifyCustom(custom).Searchable && custom.Value is TextValue customText)
+            {
+                texts.Add(customText.Value);
             }
         }
 
