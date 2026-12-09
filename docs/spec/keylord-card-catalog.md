@@ -118,7 +118,7 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 
 | Format | Part ID | Storage | Secret | Required | Content |
 |---|---|---|---|---|---|
-| `ssh_key` | `private_key` | Text | yes | yes | The private key in OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), optionally encrypted with its own passphrase. PEM (PKCS#1, PKCS#8) is accepted on import and converted. |
+| `ssh_key` | `private_key` | Text | yes | yes | The private key in OpenSSH format (`-----BEGIN OPENSSH PRIVATE KEY-----`), optionally encrypted with its own passphrase, or in PEM (PKCS#1, PKCS#8), which readers also accept here. PEM is converted on import where possible (see below). |
 | | `public_key` | Text | no | yes | One-line OpenSSH public key (`ssh-ed25519 AAAA… comment`). Stored so it can be shown and searched without unlocking the key's own encryption; it is still inside the sealed record. Actions derive the public key from `private_key` where possible and flag a mismatch (format spec §11.5). |
 | | `passphrase` | Text | yes | no | The key's own passphrase, if it is encrypted |
 | | `comment` | Text | no | no | The key comment |
@@ -131,7 +131,7 @@ A format fixes a field's storage kind, the canonical form of its stored value, a
 
 `totp` stays a single Text value: its key URI already carries every parameter.
 
-**Imports and conversions.** A PEM key that is encrypted on import is converted to OpenSSH format re-encrypted with **the same passphrase**, or, if conversion isn't possible, kept as the original bytes. A decrypted copy is never stored silently; storing the key unencrypted needs an explicit user choice. Group fields that are repeatable have `maxCount` 4 unless the card says otherwise.
+**Imports and conversions.** A PEM key that is encrypted on import is converted to OpenSSH format re-encrypted with **the same passphrase**, or, if conversion isn't possible, kept as the original PEM bytes. Libraries that can't write encrypted OpenSSH keys (BouncyCastle 2.7.0 writes only unencrypted ones) make keeping the original bytes the usual path. A decrypted copy is never stored silently; storing the key unencrypted needs an explicit user choice. Group fields that are repeatable have `maxCount` 4 unless the card says otherwise.
 
 ### 4.2 Restrictions
 
@@ -312,3 +312,9 @@ These rules are restated from format spec §8.1 so that this document stands on 
 | Public keys | Stored public key is still inside the sealed record; actions derive it from the private key and flag mismatches. | §4.1 |
 | Imports | Encrypted PEM keys keep their passphrase protection; no silent decrypted copies. | §4.1 |
 | Limits | Repeatable group fields have `maxCount` 4. | §4.1, §5.1 |
+
+### 2026-12-09: PEM in `ssh_key`
+
+| Topic | Change | Section |
+|---|---|---|
+| `ssh_key.private_key` | Readers also accept PEM (PKCS#1, PKCS#8), which is how encrypted imports are usually kept. | §4.1 |

@@ -501,7 +501,8 @@ Parts are sorted by raw `PartId` bytes. The catalog format of the field (card ca
 - **Secrecy is per part.** Secret parts are masked, never searched, never logged, and copied with clipboard auto-clear. A part the format doesn't define, or whose storage kind differs from the definition, is treated like an unknown field: masked whatever its kind, read-only, preserved and deletable.
 - **A group is one value.** Repeats, required checks, history and card changes treat the whole group as a single field value. `History` stores the whole previous group, but a writer adds a history entry for a group only when one of its **secret** parts changes.
 - **Malformed groups.** A `Group` with a duplicate `PartId`, a nested `Group`, more than 16 parts, more than 256 KiB, or a part without exactly one value, and a `Group` inside a `CustomField`, make **that field** an unknown field: masked, read-only, preserved and deletable. The record itself stays valid; only object-level limits quarantine an object (§11.2).
-- **Staying within the object limit.** Before sealing a record that would exceed the object limit (§11.1), a writer drops the record's oldest `HistoryItem`s that hold group values and tells the user. If the record still exceeds the limit, the edit is refused and the app suggests an attachment instead.
+- **Staying within the object limit.** Before sealing a record that would exceed the object limit (§11.1), a writer drops the record's oldest `HistoryItem`s that hold group values and tells the user. If the record still exceeds the limit, the edit is refused and the app suggests an attachment instead. A conflict copy (§10.3) applies the same trimming **deterministically** (oldest group `HistoryItem`s first, until it fits), so every device builds the same copy.
+- **Public-key changes.** A change to an `ssh_key` group's `public_key` part, or to a certificate, also adds a history entry, holding the previous value, even though those parts are not secret. A swapped public key therefore stays visible in the record's history.
 - **Design constraint.** Parts can't hold an `ObjectRef`, so a group format can't point at an attachment or another object. That would need a new value kind and so a new major version (§12).
 - **Empty parts are omitted;** a group with no parts left is omitted (§4).
 - `CustomField` values never use `Group`.
@@ -686,7 +687,7 @@ Rule 2 needs only the manifest decrypted, so objects MAY be unsealed lazily.
 
 1. Validate the header (§3.1).
 2. Parse the key block within the limits of §11.1. Validate the lineage (§6.5). A malformed key block is `Corrupt`; an invalid lineage is `Tampered`. **No private-key operation happens before this step.**
-   - **Cost.** When the trust store holds a pinned lineage digest (§9.3), the reader compares the file's links up to the pinned head against it, and verifies signatures only for the links after the head. A forged suffix therefore fails at its first link. If the digest does not match, the reader verifies the whole lineage in full and only then decides (Known, Extended or Fork); a mismatch alone is never a fork verdict. Re-validating a key block already seen, identified by its digest, is rate-limited. Full verification of every link happens only for an unknown vault.
+   - **Cost.** When the trust store holds a pinned lineage digest (§9.3), the reader compares the file's links up to the pinned head against it, and verifies signatures only for the links after the head. A forged suffix therefore fails at its first link. If the digest does not match, the reader verifies the whole lineage in full and only then decides (Known, Extended or Fork); a mismatch alone is never a fork verdict. Re-validating a key block already seen, identified by its digest, is rate-limited, and **full verifications are rate-limited per vault**, whatever the digest, so a provider can't force them by sending fresh, altered key blocks. Full verification of every link on open happens only for an unknown vault. **A device never writes a key block whose lineage it hasn't fully verified at least once:** after opening, it verifies the skipped links in the background and caches the result per key-block digest. If that fails, it alerts and refuses to save.
 3. **Pre-unlock trust check** (§9.3). It gives one of:
    - **Known** (same head);
    - **Extended** (the file's lineage continues the pinned head);
@@ -1131,7 +1132,13 @@ Sync units that fail AEAD are never stored (§10.1). Internal error details are 
   - it never contains secret fields or secret parts;
   - it is rebuilt after re-ID.
 
-  Only object IDs may be persisted in plaintext. Search history is off by default. Plaintext is never written to temporary files or placed where OS indexers can read it. Exports are written only where the user chooses.
+  Only object IDs may be persisted in plaintext. Search history is off by default. Plaintext is never written to temporary files or placed where OS indexers can read it. Exports are written only where the user chooses. The one exception is opening an attachment with its default application (§11.5).
+- **Clipboard.** Values copied to the clipboard carry the OS markers that keep them out of clipboard history and cloud clipboard sync:
+  - Windows: `ExcludeClipboardContentFromMonitorProcessing`, plus `CanIncludeInClipboardHistory` = 0 and `CanUploadToCloudClipboard` = 0;
+  - macOS: `org.nspasteboard.ConcealedType`;
+  - KDE: `x-kde-passwordManagerHint`.
+
+  Secret values are also cleared automatically after a short time. Clipboard managers that ignore these markers remain a residual risk (§15, R11).
 
 **Device-key slots**
 - They are opt-in, with a warning that any process running as the user may use them.
@@ -1145,9 +1152,21 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
 - **Opening URLs:** only `http` and `https` open directly. Any other scheme (including `file:`, UNC paths, `javascript:`, and OS protocol handlers such as `ms-msdt:` and `search-ms:`) shows the full URI and needs confirmation.
 - **Saving attachments:** keep only the final file name; strip path separators, `..`, drive prefixes, `:` streams, reserved device names (`CON`, `NUL`, `COM1`…), and Cc, Cf and bidi characters; never write outside the chosen folder.
 - **Launching:** attachments are never launched directly when they are executable or script types. `MediaType` is ignored when launching.
+- **Opening an attachment with its default application** is an export to an **app-managed folder**: a fixed location per user, excluded from OS indexing where the OS allows, and emptied on lock, on close and at startup. The first use shows a one-time warning that the opened copy leaves the vault's protection while it is open.
 - **Labels, titles and hints** are displayed as plain text only.
-- **Key material in group values** (`ssh_key`, `x509_certificate`, `pkcs12`) is parsed **in memory** by the format library's own parsers (for example BouncyCastle's PKCS#12, PKCS#8 and OpenSSH support, or `Pkcs12Info` without loading keys), with explicit limits on KDF work: at most 300,000 iterations for the MAC, 300,000 per key-derivation step and 1,000,000 in total. Values over a limit are not parsed; the field is shown as unreadable. Key material is **never imported into an OS key store or keychain**, not even temporarily. On macOS every .NET PFX import creates a keychain file on disk, and on Windows the default import flags create key containers on disk. Listing a PKCS#12 file's certificates reads only its certificate bags.
-- **Acting on public keys.** Actions that use a public key derive it from the private key where possible (the OpenSSH container carries the public key in clear, even when the key itself is encrypted). If the stored `public_key` part differs, the view flags the mismatch and the action warns before using it. Exports of a certificate together with a private key check that the certificate's public key matches the key.
+- **Key material in group values** (`ssh_key`, `x509_certificate`, `pkcs12`) is parsed **in memory** by the format library's own parsers (for example BouncyCastle's PKCS#12, PKCS#8 and OpenSSH support, or `Pkcs12Info` without loading keys), with explicit limits on KDF work, checked on the parameters **before** any derivation, because the libraries don't apply them (BouncyCastle's PKCS#12 reader has no cap):
+  - PBKDF2 and the PKCS#12 KDF: at most 300,000 iterations per step, and 1,000,000 in total for one value;
+  - bcrypt_pbkdf (OpenSSH): at most 1,000 rounds;
+  - scrypt: only with N ≤ 2²⁰, r ≤ 8 and p ≤ 1 (at most 128 MiB);
+  - any other KDF: not supported.
+
+  A value over a limit, or with an unsupported KDF, is shown as unreadable. Its bytes stay stored unchanged and can still be exported byte for byte. Key material is **never imported into an OS key store or keychain**, not even temporarily. On macOS every .NET PFX import creates a keychain file on disk, and on Windows the default import flags create key containers on disk. Listing a PKCS#12 file's certificates reads only its certificate bags.
+- **Acting on public keys.** Actions that use a public key derive it from the **private key material itself**. For an encrypted key, that means decrypting it with the stored passphrase, within the KDF limits above.
+  - The public key in an OpenSSH container's unencrypted header is **never evidence on its own**: it is not bound to the encrypted private section, so a member can replace it together with the `public_key` part. Neither is the `public_key` part.
+  - If the private key can't be decrypted (no stored passphrase, or over a limit), the public key is shown as **unverified**, and actions that use it ask for the key's passphrase or for explicit confirmation.
+  - If the derived public key differs from the stored `public_key` part, the view flags the mismatch and the action warns before using it.
+  - Exports of a certificate together with a private key check that the certificate's public key matches the key. If the key can't be decrypted, the export says that the pair is unchecked.
+  - BouncyCastle 2.7.0 can't read encrypted OpenSSH keys, so implementations need their own decryption (bcrypt_pbkdf with the key's cipher) to follow this rule.
 - **Exports** write a file only where the user chooses, keep the key's own encryption, and never put the key's passphrase or password into the same file (§15, R22).
 
 ## 12. Versioning
@@ -1231,7 +1250,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | R8 | **Metadata** as listed in §11.3. |
 | R9 | **The sync provider controls availability.** It can delay, withhold or replay. §10.6 detects regression, divergence and freezing (eventually), but cannot prevent them. It can also keep a device waiting for the re-ID history indefinitely. No data is lost, but the device's edits stay local, under a visible "not syncing" state, until the user acts. |
 | R10 | **Device-key slots** can be used by any code running as the user unless the OS requires user presence. For WrapAlg 3, the ML-KEM key is a software key protected by the OS keystore, so code running as the user can copy it. |
-| R11 | **Managed memory** cannot guarantee erasure. Copies may reach swap, hibernation files or dumps. Derived plaintext such as search indexes is memory-only or sealed (§11.4), and key material is never routed through OS key stores (§11.5), but in-memory copies still follow this risk. |
+| R11 | **Managed memory** cannot guarantee erasure. Copies may reach swap, hibernation files or dumps. Derived plaintext such as search indexes is memory-only or sealed (§11.4), and key material is never routed through OS key stores (§11.5), but in-memory copies still follow this risk. Clipboard managers that ignore the OS markers for concealed content (§11.4), and copies of attachments while they are open in another application (§11.5), are outside the vault's control. |
 | R12 | **OpenPGP slots are legacy-grade:** v4 keys, SEIPD v1, PKCS#1 v1.5 PKESK. |
 | R13 | **Quantum.** A vault is quantum-resistant, for its content **and** its chain, only if **every** slot is a passphrase slot or a hybrid device slot (WrapAlg 3). The epoch keys are derived from the VDK, so any RSA, plain ECDH (WrapAlg 2), X.509 or OpenPGP slot lets a future quantum computer recover that epoch's VDK from a captured file, and with it read the content and sign the chain; the ML-DSA half then adds nothing. Captured files already exist, for example in provider version history. The app shows per vault whether it is quantum-resistant, warns when a classical recipient is added, and MAY offer a vault policy that refuses classical recipients. Passphrase slots and AES-256 are not affected. Slot type 5 is reserved for a future post-quantum slot type, such as post-quantum certificates. |
 | R14 | **AES-GCM is not key-committing.** That is harmless while all recipients share one VDK. Revisit for any per-recipient key design. |
@@ -1415,3 +1434,13 @@ These add rules for how implementations handle the content that group values int
 | Group history and size | History entries only when a secret part changes; oldest group history dropped before exceeding the object limit. | §8.1 |
 | Lineage digest | Computed over the link equality fields, not signatures; a mismatch triggers full verification, not a fork verdict. | §9.1, §9.3 |
 | Wording | R11 updated; design constraint on references in groups; O10 punctuation. | §8.1, §14, §15 |
+
+### 2026-12-09: public keys of encrypted keys, KDF limits per KDF, clipboard and attachments
+
+| Topic | Change | Section |
+|---|---|---|
+| Public keys | Derived from the decrypted private key; the OpenSSH container's clear public key is never evidence on its own; if the key can't be decrypted, the public key is shown as unverified and actions ask first. | §11.5 |
+| KDF limits | Limits per KDF (PBKDF2 and PKCS#12, bcrypt_pbkdf, scrypt), checked before derivation; other KDFs unsupported; unreadable values stay intact and exportable. | §11.5 |
+| Attachments and clipboard | Opening an attachment uses an app-managed folder, emptied on lock, close and startup. Clipboard copies carry the OS markers that exclude them from history and cloud sync. R11 updated. | §11.4, §11.5, §15 |
+| Lineage | Full verifications rate-limited per vault; a device never writes a key block whose lineage it hasn't fully verified at least once. | §9.1 |
+| Group history | Public-key and certificate changes are kept in history; conflict copies trim history deterministically. | §8.1 |
