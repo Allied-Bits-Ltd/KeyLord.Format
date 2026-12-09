@@ -34,4 +34,18 @@ public static class ObjectKindRules
     /// <returns>True if the Kind is unchanged, or the later version is a tombstone of an eligible Kind.</returns>
     public static bool IsAllowedSuccessor(ObjectKind first, ObjectKind next) =>
         first == next || (next == ObjectKind.Tombstone && CanBeTombstoned(first));
+
+    /// <summary>Tells whether a value is allowed as the previous Kind of a tombstone: a folder, record or attachment, or an unknown Kind.</summary>
+    /// <param name="previousKind">The stored value.</param>
+    /// <returns>True for 1, 2, 3 and any value of 10 or more.</returns>
+    public static bool IsValidTombstonePreviousKind(long previousKind) =>
+        previousKind is >= 1 and <= 3 || previousKind >= (long)ObjectKind.ReIdKeyHistory + 1;
+
+    /// <summary>Tells whether a version of Kind <paramref name="next"/> may follow a version of Kind <paramref name="first"/>, taking the previous Kind a tombstone records into account.</summary>
+    /// <param name="first">The Kind of the earlier version.</param>
+    /// <param name="next">The Kind of the later version.</param>
+    /// <param name="tombstonePreviousKind">The previous Kind recorded by the later version when it is a tombstone; otherwise null.</param>
+    /// <returns>True if the Kind is unchanged, or the later version is a tombstone of an eligible Kind that records that Kind.</returns>
+    public static bool IsAllowedSuccessor(ObjectKind first, ObjectKind next, ObjectKind? tombstonePreviousKind) =>
+        first == next || (next == ObjectKind.Tombstone && CanBeTombstoned(first) && tombstonePreviousKind == first);
 }

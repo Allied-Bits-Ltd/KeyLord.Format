@@ -532,6 +532,13 @@ internal sealed class SaveEngine
         }
         else
         {
+            // Only a valid stored version is a predecessor; a quarantined one never is.
+            if (!_quarantined.Contains(id)
+                && !ObjectKindRules.IsAllowedSuccessor(stored.Kind, kind, (body as TombstoneBody)?.PreviousKind))
+            {
+                throw new InvalidOperationException("A new version may not change the Kind of an object.");
+            }
+
             var seen = _options.HighestSeenLamport?.Invoke(id) ?? stored.Info.Lamport;
             var basis = Math.Max(stored.Info.Lamport, seen);
             if (basis >= FormatLimits.MaxLamport)

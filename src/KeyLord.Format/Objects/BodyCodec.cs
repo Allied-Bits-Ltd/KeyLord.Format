@@ -177,7 +177,7 @@ public static partial class BodyCodec
     private static TombstoneBody DecodeTombstone(IReadOnlyList<TlvElement> children)
     {
         var previous = First(children, PreviousKindTag)!.AsInt64();
-        if (previous <= 0)
+        if (!ObjectKindRules.IsValidTombstonePreviousKind(previous))
         {
             throw Corrupt();
         }
@@ -369,6 +369,11 @@ public static partial class BodyCodec
 
     private static TlvElement EncodeTombstone(TombstoneBody tombstone)
     {
+        if (!ObjectKindRules.IsValidTombstonePreviousKind((long)tombstone.PreviousKind))
+        {
+            throw new ArgumentException("A tombstone's previous Kind is not valid.", nameof(tombstone));
+        }
+
         var children = new List<TlvElement>
         {
             TlvElement.OfTimestamp(DeletedAtTag, tombstone.DeletedAt),
