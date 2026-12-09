@@ -895,6 +895,13 @@ MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for e
 
 The **input shards** of rebuilt shard *s* are the old shards that contribute at least one entry to it. Shards are rebuilt only for numbers that receive entries.
 
+**Damaged shards and new entries under re-ID.** No intermediate repaired version is built or written; the repair of §9.2a happens inside the rebuild.
+- A **damaged** old shard (quarantined, over the unknown-data limit, or squatted) is one input. Its entries are those of the last valid version of that shard the writer holds plus every salvageable entry of the damaged version (§9.2a); the last valid version is not a separate input. Its change ID is the damaged version's `change_id` (mapped like any other), its Lamport is the highest Lamport of any valid version seen for that ID, or 0, and its ChangedAt is that of the last valid version held, or none. Its header is never otherwise trusted.
+- A damaged shard that contributes no entry is not an input of any rebuilt shard. Nothing is lost: old-epoch shards are never merged into the new epoch (§10.5).
+- **Entries added at this ChangeProtection** (consented deletions of quarantined content objects, chunks of deleted attachments, and the like) go into the rebuild as new entries. They contribute entries but no inputs. A rebuilt shard that receives them has ChangedAt = now.
+- A rebuilt shard with **no inputs** has Lamport 1, ChangedAt = now and no `Ancestors`.
+- Salvaged entries follow §8.4 like merged ones, and every repaired shard raises the integrity alert of §9.2a.
+
 **Other devices' states under re-ID.** A device state of another device gets its new derived ID, its header `change_id` is mapped through `MapChange`, and its plaintext is mapped in place like any other object (so its `Introduced` and `Ancestors` stay consistent).
 
 **Applied to the trust store and other device-local state:** `seen` (both IDs), pending local edits, review items, and any local state keyed by object ID, such as UI expansion, recently used records and search caches.
@@ -1599,3 +1606,9 @@ These settle questions the text left open while planning the implementation. Non
 |---|---|---|
 | Changed-key continuity | A field that isn't repeatable counts as `maxCount` 1 | §11.5 |
 | PuTTY PKCS#8 fallback | Fixed at PBKDF2-HMAC-SHA256, 300,000 iterations, AES-256-CBC; the user is told the key's encryption changed | §8.1 |
+
+### 2026-12-09: damaged shards and new entries under re-ID
+
+| Topic | Change | Section |
+|---|---|---|
+| Re-ID inputs | A damaged shard is one input (damaged change ID; Lamport from valid versions; entries from the last valid version plus salvage); no intermediate repaired version; entries added at ChangeProtection contribute no inputs; a rebuilt shard with no inputs has Lamport 1 and no `Ancestors` | §9.4a |
