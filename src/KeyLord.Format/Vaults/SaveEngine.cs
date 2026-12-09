@@ -38,6 +38,7 @@ internal sealed partial class SaveEngine
     private readonly Dictionary<Id16, VaultObject> _removedChunks = [];
     private readonly Dictionary<Id16, QuarantinedObject> _removedQuarantined = [];
     private readonly List<RepairNotice> _repairs = [];
+    private readonly List<HistoryTrim> _historyTrims = [];
     private readonly HashSet<Id16> _repaired = [];
     private readonly SortedSet<Id16> _liveInSalvagedEntries = [];
     private readonly Id16 _ownStateId;
@@ -468,6 +469,7 @@ internal sealed partial class SaveEngine
         {
             DevicesNoticedAbsent = _devicesNoticedAbsent.Order().ToArray(),
             Repairs = _repairs.ToArray(),
+            HistoryTrims = _historyTrims.OrderBy(static t => t.ObjectId).ToArray(),
             OwnCounterAtCap = _ownCounterAtCap,
             LiveObjectsInSalvagedEntries = _liveInSalvagedEntries.ToArray(),
         };
@@ -633,7 +635,28 @@ internal sealed partial class SaveEngine
             unknownRoot = stored.UnknownRootElements ?? [];
         }
 
+        if (body is RecordBody record)
+        {
+            body = FitObjectLimit(id, record, info, unknownRoot);
+        }
+
         return VaultAssembler.SealVersion(_keys, _keyBlockId, id, Id16.Random(_random), info, body, unknownRoot, _random);
+    }
+
+    /// <summary>
+    /// Keeps a record version within the object limit, after its change log was written: drops its oldest history items that
+    /// hold group values or key text and reports how many, or refuses the edit when it does not fit even without them.
+    /// </summary>
+    private RecordBody FitObjectLimit(Id16 id, RecordBody record, ObjectInfo info, IReadOnlyList<TlvElement> unknownRoot)
+    {
+        var trimmed = HistoryTrimmer.TrimKeyHistory(record, r => VaultAssembler.UnpaddedPlaintextLength(info, r, unknownRoot), out var dropped)
+            ?? throw Refused(EditRefusal.RecordTooLarge, id);
+        if (dropped > 0)
+        {
+            _historyTrims.Add(new HistoryTrim(id, dropped));
+        }
+
+        return trimmed;
     }
 
     private Id16 NewObjectId()

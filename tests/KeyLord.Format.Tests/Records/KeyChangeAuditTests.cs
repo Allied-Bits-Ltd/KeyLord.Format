@@ -1,0 +1,417 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Tests.Records;
+
+using System.Security.Cryptography;
+using System.Text;
+using KeyLord.Format.Catalog;
+using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.Records;
+using KeyLord.Format.Tests.TestSupport;
+using Xunit;
+
+public class KeyChangeAuditTests
+{
+    private const string Server = "kl.server";
+    private const string SshKeyCard = "kl.ssh_key";
+
+    private static readonly VaultTimestamp Earlier = new(1_750_000_000_000L);
+
+    [Fact]
+    public void Audit_DescendantWithMatchingKeyChange_ChangedNoAlert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(2)], Kc(1, 2));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("ssh_key", 0, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_DescendantWithoutKeyChange_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(2)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantLostEarlierEntry_Alert()
+    {
+        var earlier = Kc(null, 1);
+        var held = Record(Server, [Pk(1)], earlier);
+        var newer = Record(Server, [Pk(2)], Kc(1, 2));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantLostEntryWithoutKeyChange_Alert()
+    {
+        var held = Record(Server, [Pk(1)], Kc(null, 1));
+        var newer = Record(Server, [Pk(1)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantAtCapDroppedOldest_NoAlert()
+    {
+        var fillers = Enumerable.Range(0, FormatLimits.MaxKeyChanges).Select(Filler).ToArray();
+        var held = Record(Server, [Pk(1)], fillers);
+        var newer = Record(Server, [Pk(2)], [.. fillers.Skip(1), Kc(1, 2)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantDroppedOldestBelowCap_Alert()
+    {
+        var fillers = Enumerable.Range(0, 10).Select(Filler).ToArray();
+        var held = Record(Server, [Pk(1)], fillers);
+        var newer = Record(Server, [Pk(2)], [.. fillers.Skip(1), Kc(1, 2)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantTwoChainedChanges_AtoBthenBtoC_NoAlert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(3)], Kc(1, 2), Kc(2, 3));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantBrokenChain_AtoBthenDtoC_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(3)], Kc(1, 2), Kc(4, 3));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantChainOutOfAppendedOrder_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(3)], Kc(2, 3), Kc(1, 2));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantEntryForOtherPart_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(2)], new KeyChange(Earlier, "ssh_key", "private_key", Fp(1), Fp(2)));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_TwoKeysAddedInOneEdit_EachValueConsumesItsEntry_NoAlert()
+    {
+        var held = Record(Server, []);
+        var newer = Record(Server, [Pk(1), Pk(2)], Kc(null, 1), Kc(null, 2));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("ssh_key", 0, "public_key"), new ChangedKeyPart("ssh_key", 1, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_TwoKeysAddedWithOneEntry_Alert()
+    {
+        var held = Record(Server, []);
+        var newer = Record(Server, [Pk(1), Pk(2)], Kc(null, 1));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DeadEndEntrySkipped_ReachabilityRequired_NoAlert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(3)], Kc(1, 2), Kc(2, 3), Kc(1, 9));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_LatestAppendedChosen_NotFirstMatch_NoAlert()
+    {
+        // Both values start at key 1. Value 1 goes to key 2, value 2 to key 3. Taking the first matching entry for value 1 would
+        // consume 1->2 at the start, leaving value 2 only the last 1->2, after which 2->3 no longer follows: a false alert.
+        var held = Record(Server, [Pk(1), Pk(1)]);
+        var newer = Record(Server, [Pk(2), Pk(3)], Kc(1, 2), Kc(2, 3), Kc(1, 2));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_FieldOverMaxCount_MarkedOnlyNeverChecked()
+    {
+        var held = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(5)]);
+        var newer = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(6)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("ssh_key", 4, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_FieldAtMaxCount_Checked()
+    {
+        var held = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4)]);
+        var newer = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(6)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_NonRepeatableFieldWithTwoValues_MarkedOnlyNeverChecked()
+    {
+        var held = Record(SshKeyCard, [Pk(1), Pk(2)]);
+        var newer = Record(SshKeyCard, [Pk(1), Pk(3)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_NonRepeatableFieldWithOneValue_Checked()
+    {
+        var held = Record(SshKeyCard, [Pk(1)]);
+        var newer = Record(SshKeyCard, [Pk(3)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_KeyTextChanged_ChangedKeyNoAlert()
+    {
+        var held = Record(SshKeyCard, [Pk(1)]) with { Fields = [new RecordField("ssh_key", Pk(1)), new RecordField("key_text", new TextValue("abc"))] };
+        var newer = held with { Fields = [new RecordField("ssh_key", Pk(1)), new RecordField("key_text", new TextValue("abd"))] };
+
+        var verdict = Descendant(held, newer);
+        var unchanged = Descendant(held, held with { Title = "other" });
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("key_text", 0, string.Empty)], verdict.ChangedParts);
+        Assert.False(unchanged.ChangedKey);
+        Assert.Empty(unchanged.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_KeyTextRemoved_ChangedKey()
+    {
+        var held = Record(SshKeyCard, []) with { Fields = [new RecordField("key_text", new TextValue("abc"))] };
+        var newer = held with { Fields = [] };
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("key_text", 0, string.Empty)], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_DescendantRemovedThenReAdded_AbsentStepsInChain_NoAlert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(2)], Kc(1, null), Kc(null, 2));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_DescendantKeyRemoved_EntryToAbsent_NoAlert()
+    {
+        var held = Record(Server, [Pk(1), Pk(2)]);
+        var newer = Record(Server, [Pk(1)], Kc(2, null));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("ssh_key", 1, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_CapRemovedAllHeldEntries_MarkOnlyNoAlert()
+    {
+        var held = Record(Server, [Pk(1)], Enumerable.Range(0, 10).Select(Filler).ToArray());
+        var newer = Record(Server, [Pk(2)], Enumerable.Range(100, FormatLimits.MaxKeyChanges).Select(Filler).ToArray());
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_CommentOnlyPublicKeyEdit_NothingMarked()
+    {
+        var held = Record(Server, [Pk(1, "alice")]);
+        var newer = Record(Server, [Pk(1, "bob")]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Empty(verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_ConflictWinnerWithoutKeyChange_ChangedNoAlert()
+    {
+        var held = Record(Server, [Pk(1)], Kc(null, 1));
+        var newer = Record(Server, [Pk(2)]);
+
+        var verdict = KeyChangeAudit.Compare(held, newer, CardCatalog.Default, newerDescendsFromHeld: false);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Equal([new ChangedKeyPart("ssh_key", 0, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_UndecodablePublicKey_SameFingerprintOnBothSides()
+    {
+        var held = Record(Server, [Group(("comment", "old"), ("public_key", "not a key"))]);
+        var newer = Record(Server, [Group(("comment", "new"), ("public_key", "not a key"))]);
+        var changed = Record(Server, [Group(("comment", "new"), ("public_key", "not a key either"))]);
+
+        var verdict = Descendant(held, newer);
+        var other = KeyChangeAudit.Compare(held, changed, CardCatalog.Default, newerDescendsFromHeld: false);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.True(other.ChangedKey);
+    }
+
+    [Fact]
+    public void Audit_ReorderedSshKeys_NothingMarked()
+    {
+        var held = Record(Server, [Pk(1), Pk(2)]);
+        var newer = Record(Server, [Pk(2, "moved"), Pk(1)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+        Assert.Empty(verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_MalformedGroupReplacingKey_CountsAsRemoved()
+    {
+        var malformed = new MalformedGroupValue(MalformedGroupReason.DuplicatePartId, KeyLord.Format.Tlv.TlvElement.OfContainer(0x0015, []));
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, []) with { Fields = [new RecordField("ssh_key", malformed)] };
+
+        var withEntry = Descendant(held, newer with { KeyChanges = [Kc(1, null)] });
+        var withoutEntry = Descendant(held, newer);
+
+        Assert.True(withEntry.ChangedKey);
+        Assert.False(withEntry.Alert);
+        Assert.True(withoutEntry.Alert);
+    }
+
+    [Fact]
+    public void Audit_UnknownField_NoKeyBearingParts()
+    {
+        var held = Record(Server, []) with { Fields = [new RecordField("not_in_registry", Pk(1))] };
+        var newer = held with { Fields = [new RecordField("not_in_registry", Pk(2))] };
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    private static KeyChangeVerdict Descendant(RecordBody held, RecordBody newer) =>
+        KeyChangeAudit.Compare(held, newer, CardCatalog.Default, newerDescendsFromHeld: true);
+
+    private static RecordBody Record(string card, IReadOnlyList<GroupValue> keys, params KeyChange[] keyChanges) =>
+        new("t", Earlier, Earlier, null, card, null, keys.Select(static k => new RecordField("ssh_key", k)).ToArray(), [], null, null, [])
+        {
+            KeyChanges = keyChanges,
+        };
+
+    private static GroupValue Pk(int seed, string comment = "c") =>
+        new([new GroupPart("public_key", new TextValue(TestKeyMaterial.Ed25519Line(seed, comment)))]);
+
+    private static GroupValue Group(params (string PartId, string Text)[] parts) =>
+        new(parts.Select(static p => new GroupPart(p.PartId, new TextValue(p.Text))).ToArray());
+
+    private static byte[] Fp(int seed) => SHA256.HashData(TestKeyMaterial.Ed25519Blob(seed));
+
+    private static KeyChange Kc(int? oldSeed, int? newSeed) => new(
+        Earlier,
+        "ssh_key",
+        "public_key",
+        oldSeed is { } o ? Fp(o) : (ReadOnlyMemory<byte>?)null,
+        newSeed is { } n ? Fp(n) : (ReadOnlyMemory<byte>?)null);
+
+    /// <summary>An entry for another field, never used by a path in these tests.</summary>
+    private static KeyChange Filler(int n) => new(
+        new VaultTimestamp(n),
+        "pkcs12",
+        "file",
+        SHA256.HashData(Encoding.ASCII.GetBytes("old " + n)),
+        SHA256.HashData(Encoding.ASCII.GetBytes("new " + n)));
+}

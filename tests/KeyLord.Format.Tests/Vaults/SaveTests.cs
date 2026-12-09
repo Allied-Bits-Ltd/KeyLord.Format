@@ -853,6 +853,61 @@ public class SaveTests
     }
 
     [Fact]
+    public void Save_RecordOver4MiBThroughGroupHistory_OldestGroupItemsDropped_Reported()
+    {
+        using var tv = TestVaults.Build();
+        var history = Enumerable.Range(0, 16)
+            .Select(static i => new HistoryItem(new VaultTimestamp(1_000 + i), [new RecordField("certificate", LargeCertificateGroup(i))]))
+            .ToArray();
+        var stored = new RecordBody("cert", Now, Now, null, "kl.certificate", null, [CertificateField(TestKeyMaterial.CertificateDer())], [], null, null, history);
+        var recordId = tv.Add(tv.Info(ObjectKind.Record), stored);
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var changes = vault.BeginChanges();
+        changes.Update(recordId, stored with { Fields = [CertificateField(TestKeyMaterial.SecondCertificateDer())], Notes = new string('n', 600_000) });
+
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        Assert.Equal([new HistoryTrim(recordId, 2)], report.HistoryTrims);
+        using var reopened = Open(bytes);
+        var body = Assert.IsType<RecordBody>(reopened.Find(recordId)!.Body);
+        Assert.Equal(15, body.History.Count);
+        Assert.Equal(Enumerable.Range(2, 14).Select(static i => (VaultTimestamp?)new VaultTimestamp(1_000 + i)), body.History.Take(14).Select(static h => h.ChangedAt));
+        Assert.Equal(Now, body.History[^1].ChangedAt);
+        Assert.Single(body.KeyChanges);
+        Assert.Equal(600_000, body.Notes!.Length);
+    }
+
+    [Fact]
+    public void Save_RecordOver4MiBWithoutGroupHistory_RefusedRecordTooLarge_NothingWritten()
+    {
+        using var tv = TestVaults.Build();
+        var passwordItem = new HistoryItem(new VaultTimestamp(1_000), [new RecordField("password", new TextValue("old"))]);
+        var stored = NewRecord("big") with { History = [passwordItem] };
+        var recordId = tv.Add(tv.Info(ObjectKind.Record), stored);
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var changes = vault.BeginChanges();
+        var large = Enumerable.Range(0, 70).Select(static i => new RecordField("username", new TextValue(new string((char)('a' + (i % 26)), 60_000)))).ToArray();
+        changes.Update(recordId, stored with { Fields = large });
+
+        AssertRefused(EditRefusal.RecordTooLarge, recordId, vault, changes);
+    }
+
+    [Fact]
+    public void Save_NewRecordOver4MiB_RefusedRecordTooLarge()
+    {
+        using var tv = TestVaults.Build();
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var changes = vault.BeginChanges();
+        var large = Enumerable.Range(0, 70).Select(static i => new RecordField("username", new TextValue(new string('u', 60_000)))).ToArray();
+        var id = changes.AddRecord(NewRecord("big") with { Fields = large }, null);
+
+        AssertRefused(EditRefusal.RecordTooLarge, id, vault, changes);
+    }
+
+    [Fact]
     public void Save_Report_WrittenListsEveryNewVersion()
     {
         using var tv = TestVaults.Build();
@@ -1587,6 +1642,18 @@ public class SaveTests
     private static FolderBody Folder(string title) => new(title, Now, Now, null);
 
     private static RecordBody NewRecord(string title) => new(title, Now, Now, null, "login", null, [], [], null, null, []);
+
+    private static RecordField CertificateField(byte[] der) =>
+        new("certificate", new GroupValue([new GroupPart("certificate", new BinaryValue(der))]));
+
+    /// <summary>An <c>x509_certificate</c> group of four 60 KiB parts, as history holds it (history values are never checked).</summary>
+    private static GroupValue LargeCertificateGroup(int seed) => new(
+    [
+        new GroupPart("certificate", new BinaryValue(TestKeyMaterial.Bytes(61_440, seed))),
+        new GroupPart("chain", new BinaryValue(TestKeyMaterial.Bytes(61_440, seed + 100))),
+        new GroupPart("key_password", new TextValue(new string('k', 61_440))),
+        new GroupPart("private_key", new BinaryValue(TestKeyMaterial.Bytes(61_440, seed + 200))),
+    ]);
 
     private static UnknownBody UnknownKind42()
         => new((ObjectKind)42, TlvElement.OfContainer(0x0002, [TlvElement.OfBytes(0x0001, new byte[] { 1, 2, 3 })]));

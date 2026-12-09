@@ -57,6 +57,12 @@ public enum EditRefusal
     /// key box. Unchanged values are never checked. The refusal names the record.
     /// </summary>
     UndecodableKeyValue,
+
+    /// <summary>
+    /// The record would exceed the object limit (4 MiB of plaintext) even after its oldest history items that hold group values
+    /// or key text were dropped. The refusal names the record; large content belongs in an attachment.
+    /// </summary>
+    RecordTooLarge,
 }
 
 /// <summary>A save refused a change set before anything was written; the vault is unchanged.</summary>
@@ -92,6 +98,7 @@ public sealed class EditRefusedException : InvalidOperationException
         EditRefusal.TooManyObjects => "A vault holds at most 500,000 objects.",
         EditRefusal.LineageNotVerified => "The lineage has not been fully verified; call VerifyLineage first.",
         EditRefusal.UndecodableKeyValue => "A key value does not decode as key material.",
+        EditRefusal.RecordTooLarge => "The record is too large; store large content as an attachment.",
         _ => "The change was refused.",
     };
 }

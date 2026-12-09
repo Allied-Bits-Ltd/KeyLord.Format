@@ -73,19 +73,25 @@ internal static class VaultAssembler
         try
         {
             ObjectPlaintext? decoded;
-            IObjectBody decodedBody;
+            bool decodes;
+            IObjectBody? decodedBody = null;
             try
             {
-                if (!ObjectPlaintextCodec.TryDecode(plaintext, out decoded, out _))
+                decodes = ObjectPlaintextCodec.TryDecode(plaintext, out decoded, out _);
+                if (decodes)
                 {
-                    throw new ArgumentException("The object does not decode after encoding.", nameof(info));
+                    decodedBody = BodyCodec.Decode(decoded!.Info.Kind, decoded.Body);
                 }
-
-                decodedBody = BodyCodec.Decode(decoded!.Info.Kind, decoded.Body);
             }
-            catch (VaultFormatException)
+            catch (Exception ex) when (LockedVault.IsDecodeFailure(ex))
             {
-                throw new ArgumentException("The body breaks a rule of its Kind.", nameof(body));
+                // Any failure a reader would quarantine the object for is a broken rule here.
+                throw new ArgumentException("The body breaks a rule of its Kind.", nameof(body), ex);
+            }
+
+            if (!decodes || decoded is null || decodedBody is null)
+            {
+                throw new ArgumentException("The object does not decode after encoding.", nameof(info));
             }
 
             if (decodedBody is ChunkBody chunk)
@@ -109,6 +115,22 @@ internal static class VaultAssembler
         {
             CryptographicOperations.ZeroMemory(plaintext);
         }
+    }
+
+    /// <summary>
+    /// Returns the length of the object plaintext of a non-manifest object version without its padding element. The version
+    /// fits the object limit when this length plus a padding header (7 bytes) is at most 4,194,304 bytes.
+    /// </summary>
+    /// <param name="info">The object information.</param>
+    /// <param name="body">The body.</param>
+    /// <param name="unknownRootElements">Unknown root-level elements to write back.</param>
+    /// <returns>The unpadded length in bytes.</returns>
+    /// <exception cref="ArgumentException">The object breaks a format rule.</exception>
+    internal static long UnpaddedPlaintextLength(ObjectInfo info, IObjectBody body, IReadOnlyList<TlvElement> unknownRootElements)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(body);
+        return ObjectPlaintextCodec.UnpaddedLength(info, BodyCodec.Encode(body), unknownRootElements);
     }
 
     /// <summary>Builds the manifest of a file.</summary>

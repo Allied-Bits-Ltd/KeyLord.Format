@@ -409,7 +409,7 @@ public sealed class UnlockedVault : IDisposable
 
             return BodyCodec.Decode(ObjectKind.AttachmentChunk, decoded.Body) is ChunkBody chunk ? (stored.Info, chunk) : null;
         }
-        catch (VaultFormatException)
+        catch (Exception ex) when (LockedVault.IsDecodeFailure(ex))
         {
             return null;
         }

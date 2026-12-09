@@ -60,6 +60,32 @@ public static class ObjectPlaintextCodec
     /// <exception cref="ArgumentException">An argument breaks a format rule.</exception>
     public static byte[] Encode(ObjectInfo info, TlvElement body, IReadOnlyList<TlvElement>? unknownRootElements = null)
     {
+        var root = BuildRoot(info, body, unknownRootElements);
+        var unpadded = TlvEncoder.EncodedLength(root);
+        root.Add(Padding.Create(unpadded, FormatLimits.MaxObjectPlaintextLength));
+        return TlvEncoder.Encode(root);
+    }
+
+    /// <summary>Returns the length of the plaintext that <see cref="Encode"/> would produce, without the padding element.</summary>
+    /// <param name="info">The common header.</param>
+    /// <param name="body">The body element, a container with tag 0x0002.</param>
+    /// <param name="unknownRootElements">Root elements to write back unchanged.</param>
+    /// <returns>The unpadded length in bytes.</returns>
+    /// <exception cref="ArgumentException">An argument breaks a format rule.</exception>
+    internal static long UnpaddedLength(ObjectInfo info, TlvElement body, IReadOnlyList<TlvElement>? unknownRootElements)
+    {
+        long total = 0;
+        foreach (var element in BuildRoot(info, body, unknownRootElements))
+        {
+            total += element.EncodedLength;
+        }
+
+        return total;
+    }
+
+    /// <summary>Builds the root elements of an object plaintext, without the padding element.</summary>
+    private static List<TlvElement> BuildRoot(ObjectInfo info, TlvElement body, IReadOnlyList<TlvElement>? unknownRootElements)
+    {
         ArgumentNullException.ThrowIfNull(info);
         ArgumentNullException.ThrowIfNull(body);
         if (body.Tag != BodyTag || body.Type != TlvType.Container)
@@ -132,9 +158,7 @@ public static class ObjectPlaintextCodec
             }
         }
 
-        var unpadded = TlvEncoder.EncodedLength(root);
-        root.Add(Padding.Create(unpadded, FormatLimits.MaxObjectPlaintextLength));
-        return TlvEncoder.Encode(root);
+        return root;
     }
 
     /// <summary>Decodes an object plaintext and reports why it failed.</summary>
