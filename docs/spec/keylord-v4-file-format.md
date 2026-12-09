@@ -457,7 +457,7 @@ A TLV root sequence, in this order: `0x0001 ObjectInfo` (Container), `0x0002 Bod
 | `0x0004` | Timestamp | `ChangedAt` | informational |
 | `0x0005` | Container | `Ancestors` | 0…32 repeated `0x0001 Ancestor` ChangeRef, newest first (semantic order) |
 | `0x0006` | ObjectRef | `Parent` | optional. The generic owner link: a folder or record → its parent folder; an attachment → its record; a chunk → its attachment. Tombstones keep the last value. Cascades follow it even for unknown Kinds. |
-| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies and unions |
+| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies, unions and rebuilt shards |
 | `0x8008` | ObjectRef | `ConflictOf` | on conflict copies only: the winner's ID (§10.3). It lives in `ObjectInfo` so that unknown Kinds can carry it too. |
 
 **Kind is fixed per object.**
@@ -889,7 +889,7 @@ MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for e
 **How it is applied.** Re-ID is an **in-place substitution** of the 16-byte values. It never re-encodes or reorders the plaintext, so objects written non-canonically by another implementation still map identically on every device.
 
 **Deleted-set shards after re-ID.** Shards are rebuilt from the mapped entries. Each rebuilt shard *s* has:
-- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `ObjectInfo`) ‖ SHA-256(canonical result `Body`))[0..16]. The result `ObjectInfo` (Lamport, the nil DeviceId, ChangedAt, `Ancestors` in their order) holds no change ID of its own, so it is fully computed before the hash; devices whose inputs differ in any way produce different change IDs, never one change ID with two plaintexts;
+- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `ObjectInfo`) ‖ SHA-256(canonical result `Body`))[0..16]. The result `ObjectInfo` (Lamport, the nil DeviceId, ChangedAt, `Ancestors` in their order) holds no change ID of its own, so it is fully computed before the hash. A rebuilt shard's `ObjectInfo` holds exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt` (if any) and `Ancestors` (if any), with no `WriterVersion` and no other element; its hash, like the `Body` hash, is over the complete encoded `0x0001` element, TLV header included; devices whose inputs differ in any way produce different change IDs, never one change ID with two plaintexts;
 - Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs);
 - `Ancestors` = the mapped change IDs of the input shards, **newest first by the total order of §10.2** (applied to the mapped change IDs), **at most 32**: only the newest 32 are kept.
 
@@ -1233,6 +1233,8 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
   New **derived-ID** Kinds (singletons that are re-derived every epoch and never copied or tombstoned) need a new major version, because a 4.0 app would rename, copy and cascade them like content.
 
   New ignorable elements at the key-block root and in links stay within the 64 KiB key-block limit in total (§4).
+
+  Deterministic changes (unions, rebuilt shards, Kind 8 merges, conflict copies) never gain new `ObjectInfo` elements in a minor version, so devices on different minor versions build them identically.
 
   New elements in the manifest or in device states MUST be values a writer can recompute, because those containers are regenerated on every save and older writers don't preserve their unknown elements (§4).
 
@@ -1627,3 +1629,10 @@ These settle questions the text left open while planning the implementation. Non
 | Topic | Change | Section |
 |---|---|---|
 | Rebuilt shard change ID | Covers SHA-256 of the canonical result `ObjectInfo` (Lamport, DeviceId, ChangedAt and `Ancestors` order) instead of Lamport and ChangedAt alone | §9.4a |
+
+### 2026-12-09: closed header of rebuilt shards
+
+| Topic | Change | Section |
+|---|---|---|
+| Rebuilt shard `ObjectInfo` | Exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt`, `Ancestors`; no `WriterVersion`; hashed as the complete element | §7.2, §9.4a |
+| Minor versions | Deterministic changes never gain new `ObjectInfo` elements | §12 |
