@@ -139,7 +139,7 @@ Rules:
 
   A deleted-set entry stored in the wrong shard (its `ObjectId`'s first byte is not the shard number) is treated the same way.
 - **Bounds.** Before reading a value, the reader checks its length against the bytes left in the enclosing container and against the per-tag limit (§11.1). Reads are exact, and trailing bytes are an error. Containers nest at most 8 levels deep.
-- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container. In the key block, **every** ignorable element at the root and in links, known or not, counts toward a limit of **64 KiB in total**, measured as complete encodings with their TLV headers; 4.0 defines no ignorable elements there. A key block over the limit is `UnsupportedVersion` when the header's `format_minor` is higher than the reader knows, otherwise `Corrupt`. **Exception:** the manifest and the writer's own device state (Kind 6) are regenerated from scratch on every save, so unknown elements inside them are not preserved. Any future element added to those two MUST therefore be something a writer can recompute (§12). Preservation is subject to all three of these:
+- **Preserved unknown elements.** A writer keeps ignorable elements it does not understand and re-emits them unchanged in the same container. In the key block, **every** ignorable element **anywhere** in it, known or not, counts toward a limit of **64 KiB in total**, measured as complete encodings with their TLV headers: at the root, in `Core` and in each `Slot`, in the `Lineage` container itself and in each link, and in `Attribution`. An ignorable element nested inside another counts once, as part of the outermost one. 4.0 defines no ignorable elements in the key block. Elements with the ignorable bit inside the type-specific part of a slot count like any other, whether or not the reader knows the slot type: a reader that doesn't know the type still parses that part as TLV (§6.1), so every version computes the same total. The rest of such a slot's payload doesn't count; only the key-block limit (8 MiB) bounds it. A key block over the limit is `UnsupportedVersion` when the header's `format_minor` is higher than the reader knows, otherwise `Corrupt`. **Exception:** the manifest and the writer's own device state (Kind 6) are regenerated from scratch on every save, so unknown elements inside them are not preserved. Any future element added to those two MUST therefore be something a writer can recompute (§12). Preservation is subject to all three of these:
   - **(a)** Ignorable elements MUST NOT carry secrets or security-relevant state. Anything a future version wants to make secret or security-relevant must use a construct that 4.0 already understands, such as `CustomField` (§8.1).
   - **(b)** A reader that finds more than 64 KiB of unknown bytes in an object keeps them, but **refuses to edit that object**. It tells the user to use a newer app, so a newer app's data is never destroyed. The limit stops a member from hiding bulk data in objects that older apps would carry forward unseen. The limit applies to deleted-set shards too, but a writer never refuses to extend a shard: a shard over the limit is repaired as described in §9.2a, which drops the unknown data with an alert.
   - **(c)** The app provides a "hidden data" view that lists unknown elements per object and lets the user purge them.
@@ -457,8 +457,9 @@ A TLV root sequence, in this order: `0x0001 ObjectInfo` (Container), `0x0002 Bod
 | `0x0004` | Timestamp | `ChangedAt` | informational |
 | `0x0005` | Container | `Ancestors` | 0…32 repeated `0x0001 Ancestor` ChangeRef, newest first (semantic order) |
 | `0x0006` | ObjectRef | `Parent` | optional. The generic owner link: a folder or record → its parent folder; an attachment → its record; a chunk → its attachment. Tombstones keep the last value. Cascades follow it even for unknown Kinds. |
-| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies and unions |
+| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies, unions, Kind 8 merges and rebuilt shards |
 | `0x8008` | ObjectRef | `ConflictOf` | on conflict copies only: the winner's ID (§10.3). It lives in `ObjectInfo` so that unknown Kinds can carry it too. |
+| `0x8009` | ChangeRef | `RestoredFrom` | on re-created objects only (§8.3): the change ID of the last version of the object it re-creates. It is set only when a restore re-creates an object; other new objects never copy it. Informational; set when the object is re-created and carried unchanged by every later version, so the link never moves or expires; re-ID maps it like any `ChangeRef`. |
 
 **Kind is fixed per object.**
 - An `object_id` keeps the Kind of its first version. The one exception is a tombstone (Kind 4) that replaces a Kind 1, 2, 3 or unknown object. Chunks (Kind 7) are never tombstoned: they are immutable, and a removed chunk goes straight into the deleted set (§8.2, §8.3).
@@ -592,7 +593,7 @@ A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 Dele
 
 Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save, and unknown-Kind descendants are tombstoned too, although they are only carried and never edited. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
 
-**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
+**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, with `RestoredFrom` naming the version it restores (§7.2, §10.3), together with any deleted ancestors on its `Parent` chain and its deleted descendants (all re-created, each with its own `RestoredFrom`), and its live children, which are re-parented. The deleted entries stay deleted.
 
 ### 8.4 Deleted-set shard (Kind 5)
 
@@ -604,7 +605,7 @@ object_id = DerivedId(epoch, "KLDEL4" ‖ u8(s))
 
 Body: repeatable `0x0001 Entry`, each with `0x0001 ObjectId` ObjectRef, `0x0002 FinalChangeId` ChangeRef, `0x0003 DeletedAt` Timestamp. Entries are sorted by ObjectId. After a re-ID, entries move to the shard of their new first byte.
 
-**Merging** is a union of the entries. A shard produces a new change only if the union actually adds entries. The same holds for ordinary saves (§9.2): a shard to which nothing is added is copied verbatim, never resealed. Entries are never removed; restoring re-creates the object instead (§8.3).
+**Merging** is a union of the entries. A shard produces a new change only if the union actually adds entries; versions with identical entries converge on the greater one (§10.3). The same holds for ordinary saves (§9.2): a shard to which nothing is added is copied verbatim, never resealed. Entries are never removed; restoring re-creates the object instead (§8.3).
 
 **A live local object whose `object_id` appears in a merged shard**, or in entries salvaged by a repair (§9.2a, §9.4), is not hidden or left out silently. It gets the same prompt as "tombstone vs concurrent edit" (§10.3), because any member can add entries. Until the user decides, it stays live, and ChangeProtection carries it into the new epoch.
 
@@ -762,7 +763,7 @@ These objects are either owned by the writer or merged by union, so a writer can
   - every entry of the damaged version that still parses on its own, if the damaged version passed AEAD;
   - the entries it must add now.
 
-  Unknown elements are dropped. The new version carries the damaged version's change ID in its `Ancestors`. Entries that could not be salvaged are lost, which at worst lets an object deleted long ago reappear from an old copy. The alert says so.
+  Unknown elements are dropped. The repaired shard gets a random change ID, Lamport = the highest Lamport of any valid version seen for that ID, or 0, plus 1, DeviceId = the writer and ChangedAt = now; its `Ancestors` are the damaged version's change ID, then the change ID of the last valid version held, if any, so devices holding only that valid version take it as a descendant (§10.3 row 7). A ChangeProtection without re-ID moves it to the new derived ID with these values. Entries that could not be salvaged are lost, which at worst lets an object deleted long ago reappear from an old copy. The alert says so.
 
 Other derived-ID objects (Kinds 8 and 9) are written only at ChangeProtection and by merges, which follow their own rules (§9.4, §10.3).
 
@@ -853,7 +854,7 @@ Any change to the slot set is a ChangeProtection: adding or removing a recipient
 2. **Build the new epoch.**
    - Refuse if `epoch` is already 1,024; the vault must be re-founded (§9.8).
    - Generate a **fresh** VDK (never a reused one); `epoch + 1`.
-   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`. The new core is built from scratch, so the old core's unknown elements are not carried over. The key-block root's and the links' unknown ignorable elements are carried over only within **64 KiB in total**, and only if the new key block stays within its limit; otherwise they are dropped with an alert. ChangeProtection never fails because of carried unknown data. These elements aren't signed, so they are listed in the hidden-data view (§4) and ChangeProtection offers to purge them. The header keeps its `format_minor` and informational flags, with bit 0 set only if an attribution is written.
+   - Build a fresh core: new slots, new salts, new ephemerals and secrets, and the new `EpochVerifyKey`. The new core is built from scratch, so the old core's unknown elements are not carried over. Unknown ignorable elements at the key-block root, in the `Lineage` container and in links are carried over only within **64 KiB in total** (those in the old `Core`, its slots and the old `Attribution` are not, because both are rebuilt or dropped), and only if the new key block stays within its limit; otherwise they are dropped with an alert. ChangeProtection never fails because of carried unknown data. These elements aren't signed, so they are listed in the hidden-data view (§4) and ChangeProtection offers to purge them. The header keeps its `format_minor` and informational flags, with bit 0 set only if an attribution is written.
    - Append a link signed with the **current** epoch key, which is held in memory from the unlock.
 3. **Reseal every object** under the new epoch and `keyblock_id`.
    - **Derived IDs.** Objects of Kinds 5, 6, 8 and 9 get their new epoch's derived IDs, and the old IDs are simply dropped from the file. The new epoch-recipients object (Kind 8) is a new object: Lamport 1, no `Ancestors`, a random `change_id`. The re-ID key history (Kind 9) is resealed with its `change_id` and content unchanged when the new epoch doesn't re-ID; when it does, it gets a new version with Lamport = old + 1, `Ancestors` = [the mapped old `change_id`], a random `change_id`, and the new entry.
@@ -889,11 +890,18 @@ MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for e
 **How it is applied.** Re-ID is an **in-place substitution** of the 16-byte values. It never re-encodes or reorders the plaintext, so objects written non-canonically by another implementation still map identically on every device.
 
 **Deleted-set shards after re-ID.** Shards are rebuilt from the mapped entries. Each rebuilt shard *s* has:
-- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `Body`))[0..16];
+- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `ObjectInfo`) ‖ SHA-256(canonical result `Body`))[0..16]. The result `ObjectInfo` (Lamport, the nil DeviceId, ChangedAt, `Ancestors` in their order) holds no change ID of its own, so it is fully computed before the hash. A rebuilt shard's `ObjectInfo` holds exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt` (if any) and `Ancestors` (if any), with no `WriterVersion` and no other element; its hash, like the `Body` hash, is over the complete encoded `0x0001` element, TLV header included; devices whose inputs differ in any way produce different change IDs, never one change ID with two plaintexts;
 - Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs);
 - `Ancestors` = the mapped change IDs of the input shards, **newest first by the total order of §10.2** (applied to the mapped change IDs), **at most 32**: only the newest 32 are kept.
 
 The **input shards** of rebuilt shard *s* are the old shards that contribute at least one entry to it. Shards are rebuilt only for numbers that receive entries.
+
+**Damaged shards and new entries under re-ID.** No intermediate repaired version is built or written; the repair of §9.2a happens inside the rebuild.
+- A **damaged** old shard (quarantined, over the unknown-data limit, or squatted) is one input. Its entries are those of the last valid version of that shard the writer holds plus every salvageable entry of the damaged version (§9.2a); the last valid version is not a separate input. Its change ID is the damaged version's `change_id` (mapped like any other); its Lamport and ChangedAt are those of the last valid version held (0, and no ChangedAt, when there is none); its DeviceId is the nil UUID. Its header is never otherwise trusted. **If the salvage adds no entry beyond the last valid version held, the damaged shard is not an input: that valid version is the input instead**, so a device holding the damaged shard and one holding only the valid version build the same rebuilt shard.
+- A damaged shard that contributes no entry is not an input of any rebuilt shard. Nothing is lost: old-epoch shards are never merged into the new epoch (§10.5).
+- **Entries added at this ChangeProtection** (consented deletions of quarantined content objects, chunks of deleted attachments, and the like) go into the rebuild as new entries. They contribute entries but no inputs. A rebuilt shard that receives them has ChangedAt = now.
+- A rebuilt shard with **no inputs** has Lamport 1, ChangedAt = now and no `Ancestors`.
+- Salvaged entries follow §8.4 like merged ones, and every repaired shard raises the integrity alert of §9.2a.
 
 **Other devices' states under re-ID.** A device state of another device gets its new derived ID, its header `change_id` is mapped through `MapChange`, and its plaintext is mapped in place like any other object (so its `Introduced` and `Ancestors` stay consistent).
 
@@ -1025,10 +1033,11 @@ By Kind:
 - **Tombstone vs concurrent edit:**
   - The tombstone stays in effect until the user decides.
   - The UI offers to restore with the edited version. Restoring re-creates the object (§8.3).
-  - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again.
+  - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again. If two devices resolve the same prompt concurrently, the greater tombstone wins as usual; a "restore" on either side keeps its re-created object, so two concurrent restores create two copies, which the user can delete. **Every** object a restore re-creates (the object itself, deleted ancestors on its `Parent` chain, and its deleted descendants) carries `RestoredFrom` = the change ID of the last version of the object it re-creates (for the restored object, the edited version), unchanged through all its later versions. It carries no `ConflictOf`, so the copy-reuse lookup (§9.4a) never mistakes it for a conflict copy. A device that kept that object deleted and sees a re-created object naming it tells its user. Two re-created objects with the same `RestoredFrom` are flagged as duplicate restores. Objects with `ConflictOf` are excluded from the notice and the flag, and only folders, records and attachments are flagged, never chunks.
   - Replays never reach this point (row 6). Tombstones and shards are never subject to the "probably an old version" flag.
 - **Tombstone vs tombstone:** the greater version wins.
-- **Deleted-set shards:** union. A new change is written only if the union adds entries; its `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLUNION4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). The key stops a provider from recognising union events. Where a deterministic change has several inputs (unions, Kind 8 merges, rebuilt shards, prompt resolutions), "newest first" in its `Ancestors` means descending total order (§10.2), and at most 32 are kept. "SHA-256(canonical result `Body`)", here and in the other deterministic merges, means SHA-256 over the complete encoded `0x0002 Body` element of the result, its 7-byte TLV header included, as `CoreDigest` does for `Core`. Its other fields are also fixed: Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs), no `WriterVersion`, and `Ancestors` = the input change IDs. Concurrent unions of the same inputs are therefore Equal.
+- **Closed header of deterministic merges.** The `ObjectInfo` of a union and of a Kind 8 merge holds exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt` (if any) and `Ancestors` (if any), with no `WriterVersion` and no other element, as for rebuilt shards (§9.4a).
+- **Deleted-set shards:** union. If the union adds no entry to either version and the two versions differ, both devices keep the **greater** version by the total order of §10.2, and no new change is written, so versions with identical entries converge. Otherwise a new change is written only if the union adds entries; its `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLUNION4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). The key stops a provider from recognising union events. Where a change has several inputs (the deterministic unions, Kind 8 merges and rebuilt shards, and also prompt resolutions, which are ordinary user writes with random change IDs and no closed header), "newest first" in its `Ancestors` means descending total order (§10.2), and at most 32 are kept. "SHA-256(canonical result `Body`)", here and in the other deterministic merges, means SHA-256 over the complete encoded `0x0002 Body` element of the result, its 7-byte TLV header included, as `CoreDigest` does for `Core`. Its other fields are also fixed: Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs), no `WriterVersion`, and `Ancestors` = the input change IDs. Concurrent unions of the same inputs are therefore Equal.
 - **Device states:** only the owning device writes its state, so a conflict between two versions is an integrity alert. The version with the higher `Counter` (within the jump bound, §8.5) is kept.
 - **Epoch recipients (Kind 8).** For each Recipient, `Certificate` and `PublicKey` must be byte-identical. For `PgpPublicKey`, the merged value is the **canonical union of the verified packets** of both versions (§8.6). A version whose verified material is a superset is therefore accepted, and a repair spreads. Unverifiable packets are dropped. A different primary key, certificate or SPKI raises an integrity alert, and L is kept. If it is identical, labels are merged per Recipient by the greater version, and the result is written as a fully deterministic merge: `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLRCPM4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). Because the content is included, two devices that produce different merged keys, for example because their clocks place a future-dated signature differently, create two ordinary concurrent versions that merge again, instead of an equivocation alert; Lamport = max(inputs) + 1; DeviceId = the nil UUID; ChangedAt = max(inputs); `Ancestors` = the input change IDs; Recipients sorted by `SlotId`. No copy is ever made.
 - **Kind 9:** written once per epoch by the device that re-keys. Two versions that differ raise an integrity alert, and L is kept.
@@ -1225,7 +1234,9 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
 
   New **derived-ID** Kinds (singletons that are re-derived every epoch and never copied or tombstoned) need a new major version, because a 4.0 app would rename, copy and cascade them like content.
 
-  New ignorable elements at the key-block root and in links stay within the 64 KiB key-block limit in total (§4).
+  New ignorable elements anywhere in the key block stay within the 64 KiB key-block limit in total (§4).
+
+  A minor version never adds, drops or changes `ObjectInfo` elements in deterministic changes (unions, rebuilt shards, Kind 8 merges, conflict copies); elements carried from an input, such as the loser's `ObjectInfo` in a conflict copy, are kept unchanged. Devices on different minor versions therefore build them identically.
 
   New elements in the manifest or in device states MUST be values a writer can recompute, because those containers are regenerated on every save and older writers don't preserve their unknown elements (§4).
 
@@ -1286,7 +1297,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 
 | # | Risk |
 |---|---|
-| R1 | **Every VDK holder is all-powerful.** Any current recipient or device can read everything and rewrite any record, history entry, key-change entry, tombstone, Lamport value or conflict outcome. It can also forge device states, add deleted-set entries (which other devices then prompt about), and produce quarantined versions (which never replace valid ones). It can roll back stored recipient key material on devices that have **not yet seen** the newer material; devices that have seen it raise an alert (§8.6). `DeviceId`, Lamport and `SavedAt` are claims. There is no per-author authentication of content. Device states and the deleted set protect against the provider, not against members. A member can add up to 64 KiB of unsigned data to the key block, which is plaintext; other devices carry it until a ChangeProtection purges it. A member can plant quarantined objects; cleaning them up never affects derived-ID objects. |
+| R1 | **Every VDK holder is all-powerful.** Any current recipient or device can read everything and rewrite any record, history entry, key-change entry, tombstone, Lamport value or conflict outcome. It can also forge device states, add deleted-set entries (which other devices then prompt about), and produce quarantined versions (which never replace valid ones). It can roll back stored recipient key material on devices that have **not yet seen** the newer material; devices that have seen it raise an alert (§8.6). `DeviceId`, Lamport and `SavedAt` are claims. There is no per-author authentication of content. Device states and the deleted set protect against the provider, not against members. A member can add up to 64 KiB of unsigned data to the key block, which is plaintext; other devices carry it until a ChangeProtection purges it. A member can plant quarantined objects; cleaning them up never affects derived-ID objects. A member who runs ChangeProtection can add slots of unknown type holding plaintext data up to the key-block limit; the next ChangeProtection removes them, with the user's explicit consent. |
 | R2 | **Revocation works forward only.** A removed member keeps everything they could already read. Rotate the secrets they saw; §9.4 lists them. |
 | R3 | **Old copies stay as weak as they were.** Provider version history and other old copies keep old key blocks, Argon2 parameters, hints and deleted records. **Forward consequence:** an old VDK recovered from a weak old slot can sign forks for devices that are behind (R4). After a suspected passphrase exposure, run ChangeProtection and keep all devices current. |
 | R4 | **Anyone who holds an old VDK can race a fork** to devices that missed the epochs after it. That includes a removed member and anyone who cracked an old slot. The blocking rules in §9.3 catch added or re-added identities, a changed passphrase on this device's own slot, jumps of more than 3 epochs, more than 10 epochs in 30 days, more than 30 days since the last current sync, and stale trust stores. A fork that keeps the same membership (for example, one that simply undoes a removal, or that changes **another** member's passphrase slot, which shows only in the notice) and reaches a device that is only slightly behind is accepted until the real head arrives and raises a fork alert. A provider that withholds the real head can delay that alert. Mitigations: revoke the removed person's access to the sync location, and keep devices current. |
@@ -1320,7 +1331,7 @@ These remain by design. User documentation and the UI must not suggest otherwise
 | T4 | Object sealing, with every input fixed |
 | T5 | A small vault: 2 folders, 3 records (one with a CustomField), an attachment of 2.5 MiB (3 chunks), a tombstone, a deleted-set shard, 2 device states, and a manifest |
 | T5a | Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation, a card change. Groups: an SSH key group with a secret part; an unknown part and a part with the wrong storage kind (masked, read-only, preserved); a duplicate `PartId`, parts out of order, a nested group, 17 parts, a part with two values, and a group in a `CustomField` (each makes that field unknown, and the record stays valid); a group in a `HistoryItem`; a record that would exceed 4 MiB through group history (oldest group history dropped); key changes: a swapped SSH public key recorded in `KeyChanges` and still visible after history trimming, a deleted and re-added key field recorded part by part, a comment-only edit recorded as no key change, a record whose newer version lacks a `KeyChange` raising an alert, and 65 entries quarantining the record; a comment-only `public_key` edit received by another device marks nothing; concurrent key edits on two devices produce a conflict copy and no alert; a descendant whose key fingerprint changed without a `KeyChange` raises an alert; an undecodable `public_key` fingerprinted over its stored bytes identically on two devices. |
-| T6 | Merges: descendant; replay inside and beyond 32 ancestors; tombstone vs concurrent edit (resolution converges on both devices); tombstone vs replayed edit; equal change_id with different bytes; deterministic conflict copy made by two encoders; a far-behind loser flagged as "probably an old version" identically on both sides; a shard more than 32 Lamport behind is still unioned; concurrent Kind 8 label edits give exactly one Kind 8 object; Lamport overflow; an old-epoch descendant claim; a fork from concurrent ChangeProtection; two devices merging the same conflict concurrently converge; the same change_id under old and new key blocks is Equal; a restore after compaction survives the next sync; a malformed member version does not replace a valid record; a forged device state with an extreme Counter; **re-ID:** two devices re-ID independently and converge with no conflicts and no chunk alerts; a device behind by 2 epochs with a removal in the first maps its store and pending edits without duplicates; a device with a missing Kind 9 waits, then takes the remote as its base without losing local-only objects; an ObjectRef and a ChangeRef inside an unknown ignorable element are remapped; a 4.0 and a 4.1 encoder build the same copy; re-ID of a non-canonically written object; Kind 8 label merges identical on two devices; shards rebuilt after re-ID; device-state vectors keep advancing after a re-ID; a copy made before a re-ID is not duplicated after it; switching fork branches after applying the other branch's re-ID; a re-ID of a vault with deleted-set entries in all 256 shards (rebuilt shards keep at most 32 ancestors and converge on two devices). |
+| T6 | Merges: descendant; replay inside and beyond 32 ancestors; tombstone vs concurrent edit (resolution converges on both devices); tombstone vs replayed edit; equal change_id with different bytes; deterministic conflict copy made by two encoders; a far-behind loser flagged as "probably an old version" identically on both sides; a shard more than 32 Lamport behind is still unioned; concurrent Kind 8 label edits give exactly one Kind 8 object; Lamport overflow; an old-epoch descendant claim; a fork from concurrent ChangeProtection; two devices merging the same conflict concurrently converge; the same change_id under old and new key blocks is Equal; a restore after compaction survives the next sync; a malformed member version does not replace a valid record; a forged device state with an extreme Counter; **re-ID:** two devices re-ID independently and converge with no conflicts and no chunk alerts; a device behind by 2 epochs with a removal in the first maps its store and pending edits without duplicates; a device with a missing Kind 9 waits, then takes the remote as its base without losing local-only objects; an ObjectRef and a ChangeRef inside an unknown ignorable element are remapped; a 4.0 and a 4.1 encoder build the same copy; re-ID of a non-canonically written object; Kind 8 label merges identical on two devices; shards rebuilt after re-ID; device-state vectors keep advancing after a re-ID; a copy made before a re-ID is not duplicated after it; switching fork branches after applying the other branch's re-ID; a re-ID of a vault with deleted-set entries in all 256 shards (rebuilt shards keep at most 32 ancestors and converge on two devices).; a re-ID with a damaged shard on two devices with different Lamport histories (different change IDs, never one change ID with two plaintexts); two devices with identical shard entries under different change IDs converge on one. |
 | T7 | Negative file cases: a flipped bit in each header, core, link, slot, object-header and manifest field; a reordered, missing or extra object; `object_id` 0 in `Objects`; a recipient hash mismatch; Epoch ≥ 2³²; a hint with bidi or control characters; a `url` with `file:` or `ms-msdt:`; an attachment Name `..\x` or `CON` |
 | T8 | Trust store: Known, Extended (with added and removed identities), Unknown/TOFU, Fork, Rollback (an old signed or linked key block), a removed signer re-keying, a forged slot with a copied SlotId, a trust store with a bad HMAC; Extended blocks: an added or re-added identity, a 4,000-epoch jump, 11 epochs in 30 days, more than 30 days since the last current sync, a changed passphrase on `last_slot`; a stale trust store; a trust store without a keystore still pins; fork default by strict subset; a stripped verified revocation in Kind 8 raises an alert and is repaired, without blocking ChangeProtection; a Kind 9 IdKey that doesn't match its link's `IdKeyCommit` is `Tampered`; a passphrase `SlotId` with a changed salt counts as a new identity; a link and core `ReId` mismatch is `Tampered`; ChangeProtection with quarantined objects, both decryptable and not; a genesis mismatch with an equal head |
 
@@ -1599,3 +1610,81 @@ These settle questions the text left open while planning the implementation. Non
 |---|---|---|
 | Changed-key continuity | A field that isn't repeatable counts as `maxCount` 1 | §11.5 |
 | PuTTY PKCS#8 fallback | Fixed at PBKDF2-HMAC-SHA256, 300,000 iterations, AES-256-CBC; the user is told the key's encryption changed | §8.1 |
+
+### 2026-12-09: damaged shards and new entries under re-ID
+
+| Topic | Change | Section |
+|---|---|---|
+| Re-ID inputs | A damaged shard is one input (damaged change ID; Lamport from valid versions; entries from the last valid version plus salvage); no intermediate repaired version; entries added at ChangeProtection contribute no inputs; a rebuilt shard with no inputs has Lamport 1 and no `Ancestors` | §9.4a |
+
+### 2026-12-09: determinism of rebuilt and repaired shards
+
+| Topic | Change | Section |
+|---|---|---|
+| Damaged re-ID inputs | Lamport and ChangedAt from the last valid version held, DeviceId nil; a damaged shard whose salvage adds nothing is replaced by the valid version as input | §9.4a |
+| Rebuilt shard change ID | Also covers Lamport and ChangedAt | §9.4a |
+| Identical shard entries | Converge on the greater version by the total order; no new change | §8.4, §10.3 |
+| Repaired shard header | Random change ID, Lamport from valid versions + 1, the writer, now; `Ancestors` = damaged, then last valid | §9.2a |
+
+### 2026-12-09: rebuilt shard change ID covers the whole header
+
+| Topic | Change | Section |
+|---|---|---|
+| Rebuilt shard change ID | Covers SHA-256 of the canonical result `ObjectInfo` (Lamport, DeviceId, ChangedAt and `Ancestors` order) instead of Lamport and ChangedAt alone | §9.4a |
+
+### 2026-12-09: closed header of rebuilt shards
+
+| Topic | Change | Section |
+|---|---|---|
+| Rebuilt shard `ObjectInfo` | Exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt`, `Ancestors`; no `WriterVersion`; hashed as the complete element | §7.2, §9.4a |
+| Minor versions | Deterministic changes never gain new `ObjectInfo` elements | §12 |
+
+### 2026-12-09: closed header of unions and Kind 8 merges
+
+| Topic | Change | Section |
+|---|---|---|
+| Deterministic merges | Unions and Kind 8 merges have the same closed `ObjectInfo` as rebuilt shards; no `WriterVersion` | §7.2, §10.3 |
+| Minor versions | Never add, drop or change `ObjectInfo` elements in deterministic changes; carried elements stay unchanged | §12 |
+
+### 2026-12-09: prompt resolutions
+
+| Topic | Change | Section |
+|---|---|---|
+| Prompt resolutions | Not deterministic changes: random change IDs, no closed header; concurrent restores create two copies; an overridden "keep deleted" is reported | §10.3 |
+
+### 2026-12-09: link from a restored object to its source
+
+| Topic | Change | Section |
+|---|---|---|
+| Restores | A re-created object's first `Ancestors` entry names the restored version, so an overridden "keep deleted" and duplicate restores can be reported | §8.3, §10.3 |
+
+### 2026-12-09: `RestoredFrom`
+
+| Topic | Change | Section |
+|---|---|---|
+| Restores | New ignorable `ObjectInfo` element `0x8009 RestoredFrom` (ChangeRef) on every re-created object, carried unchanged by later versions; replaces the first-`Ancestors` link; re-created objects carry no `ConflictOf` | §7.2, §8.3, §10.3 |
+
+### 2026-12-09: `RestoredFrom` wording
+
+| Topic | Change | Section |
+|---|---|---|
+| `RestoredFrom` | Set only by a restore; covers deleted descendants; conflict copies and chunks never raise the notice or the duplicate flag | §7.2, §10.3 |
+
+### 2026-12-09: restore wording
+
+| Topic | Change | Section |
+|---|---|---|
+| Restores | §8.3 matches §10.3: deleted descendants are re-created, each with its own `RestoredFrom`; live children are re-parented | §8.3 |
+
+### 2026-12-09: scope of the key-block unknown-data limit
+
+| Topic | Change | Section |
+|---|---|---|
+| Key-block limit | The 64 KiB limit counts ignorable elements anywhere in the key block (root, `Core`, slots, the `Lineage` container, links, `Attribution`), outermost element only; opaque elements of unknown slot types don't count. ChangeProtection carries those outside `Core` within the limit | §4, §9.4, §12 |
+
+### 2026-12-09: key-block limit and slots of unknown type
+
+| Topic | Change | Section |
+|---|---|---|
+| Key-block limit | Ignorable elements inside slots of unknown type count too, so every version computes the same total; the rest of their payload is bounded by the key-block limit. R1 updated | §4, §15 |
+| ChangeProtection | Unknown elements of the old `Attribution` are not carried over | §9.4 |
