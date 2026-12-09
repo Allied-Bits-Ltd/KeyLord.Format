@@ -11,7 +11,7 @@ public sealed class KeyBlock
 
     /// <summary>Initializes a new instance of the <see cref="KeyBlock"/> class.</summary>
     /// <param name="core">The core.</param>
-    /// <param name="lineage">The links, in ascending epoch order.</param>
+    /// <param name="lineage">The links, in file order.</param>
     /// <param name="attribution">The attribution element as read, or null.</param>
     /// <param name="coreDigest">The core digest over the raw Core element.</param>
     /// <param name="keyBlockId">The key block identifier.</param>
@@ -39,8 +39,8 @@ public sealed class KeyBlock
     public KeyBlockCore Core { get; }
 
     /// <summary>
-    /// Gets the lineage links in ascending epoch order, whatever their order in the file (a stable sort, so links that
-    /// share an epoch keep their file order). <see cref="Encoded"/> still holds the bytes exactly as read.
+    /// Gets the lineage links in file order. A valid lineage runs in strictly ascending epoch order; the lineage validator
+    /// rejects any other order.
     /// </summary>
     public IReadOnlyList<LineageLink> Lineage { get; }
 
@@ -60,4 +60,13 @@ public sealed class KeyBlock
 
     /// <summary>Gets the ignorable root elements this reader does not understand.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; }
+
+    /// <summary>
+    /// Gets the ignorable elements at the key-block root and inside links, none of which a signature covers, in file order
+    /// (root first, then the links). The key block holds at most <see cref="FormatLimits.MaxKeyBlockIgnorableBytes"/> bytes of them.
+    /// </summary>
+    public IReadOnlyList<KeyBlockUnknownElement> UnsignedUnknownElements { get; internal init; } = [];
+
+    /// <summary>Gets the total encoded length of <see cref="UnsignedUnknownElements"/>, headers included.</summary>
+    public int UnsignedUnknownBytes => UnsignedUnknownElements.Sum(static e => e.EncodedLength);
 }

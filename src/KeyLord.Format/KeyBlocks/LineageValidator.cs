@@ -13,7 +13,7 @@ public static class LineageValidator
     /// Validates the lineage: the epochs run 1 to <c>Core.Epoch</c> without gaps, every link names the previous
     /// link's core digest (all zero for epoch 1), every signature verifies under the previous link's verify key (its own
     /// for epoch 1), and the last link matches the core's digest, verify key, <c>ReId</c> and <c>IdKeyCommit</c>.
-    /// Links are taken in ascending epoch order, whatever their order in the file.
+    /// The links must also run in ascending epoch order in the file.
     /// </summary>
     /// <param name="vaultId">The vault identifier from the header.</param>
     /// <param name="keyBlock">The parsed key block.</param>
@@ -69,11 +69,11 @@ public static class LineageValidator
         VerifySignatures(vaultId, Structure(vaultId, keyBlock), verifiedUpTo);
     }
 
-    /// <summary>Checks rules 1, 2, 4 and 5 and returns the links in ascending epoch order.</summary>
+    /// <summary>Checks rules 1, 2, 4 and 5 and returns the links, which must be in strictly ascending epoch order in the file.</summary>
     private static LineageLink[] Structure(Id16 vaultId, KeyBlock keyBlock)
     {
         var core = keyBlock.Core;
-        var links = keyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
+        var links = keyBlock.Lineage.ToArray();
 
         if (links.Length == 0 || links.Length != core.Epoch)
         {

@@ -49,21 +49,24 @@ public static partial class BodyCodec
 
     private static readonly ushort[] HistoryEntryTags = [HistoryEpochTag, HistoryIdKeyTag];
 
-    private static DeletedSetShardBody DecodeShard(IReadOnlyList<TlvElement> children) =>
-        new(
-            children
-                .Where(static c => c.Tag == EntryTag)
-                .Select(static c => new DeletedEntry(
-                    First(c.Children, ShardObjectIdTag)!.AsId(),
-                    First(c.Children, ShardFinalChangeTag)!.AsId(),
-                    First(c.Children, ShardDeletedAtTag)!.AsTimestamp())
-                {
-                    UnknownElements = UnknownOf(c.Children, ShardEntryTags),
-                })
-                .ToArray())
+    private static DeletedSetShardBody DecodeShard(IReadOnlyList<TlvElement> children)
+    {
+        var entries = children
+            .Where(static c => c.Tag == EntryTag)
+            .Select(static c => new DeletedEntry(
+                First(c.Children, ShardObjectIdTag)!.AsId(),
+                First(c.Children, ShardFinalChangeTag)!.AsId(),
+                First(c.Children, ShardDeletedAtTag)!.AsTimestamp())
+            {
+                UnknownElements = UnknownOf(c.Children, ShardEntryTags),
+            })
+            .ToArray();
+        RequireStrictlyAscending(entries, static e => e.ObjectId);
+        return new DeletedSetShardBody(entries)
         {
             UnknownElements = UnknownOf(children, EntryOnlyTags),
         };
+    }
 
     private static DeviceStateBody DecodeDeviceState(IReadOnlyList<TlvElement> children)
     {
@@ -86,8 +89,9 @@ public static partial class BodyCodec
         };
     }
 
-    private static MergedEntry[] DecodeMerged(TlvElement container) =>
-        container.Children
+    private static MergedEntry[] DecodeMerged(TlvElement container)
+    {
+        var entries = container.Children
             .Where(static c => c.Tag == EntryTag)
             .Select(static c => new MergedEntry(
                 First(c.Children, MergedDeviceIdTag)!.AsId(),
@@ -96,6 +100,9 @@ public static partial class BodyCodec
                 UnknownElements = UnknownOf(c.Children, MergedEntryTags),
             })
             .ToArray();
+        RequireStrictlyAscending(entries, static e => e.DeviceId);
+        return entries;
+    }
 
     private static IntroducedPair[] DecodeIntroduced(TlvElement container) =>
         container.Children
@@ -108,13 +115,15 @@ public static partial class BodyCodec
             })
             .ToArray();
 
-    private static EpochRecipientsBody DecodeRecipients(IReadOnlyList<TlvElement> children) =>
-        new(
-            First(children, CoreDigestTag)!.AsBytes().ToArray(),
-            children.Where(static c => c.Tag == RecipientTag).Select(static c => DecodeRecipient(c)).ToArray())
+    private static EpochRecipientsBody DecodeRecipients(IReadOnlyList<TlvElement> children)
+    {
+        var recipients = children.Where(static c => c.Tag == RecipientTag).Select(static c => DecodeRecipient(c)).ToArray();
+        RequireStrictlyAscending(recipients, static r => r.SlotId);
+        return new EpochRecipientsBody(First(children, CoreDigestTag)!.AsBytes().ToArray(), recipients)
         {
             UnknownElements = UnknownOf(children, RecipientsTags),
         };
+    }
 
     private static RecipientEntry DecodeRecipient(TlvElement element)
     {
@@ -316,6 +325,18 @@ public static partial class BodyCodec
 
         children.AddRange(Extra(history.UnknownElements));
         return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    /// <summary>Requires keyed entries to be sorted by their raw identifier with no duplicates.</summary>
+    private static void RequireStrictlyAscending<T>(T[] entries, Func<T, Id16> key)
+    {
+        for (var i = 1; i < entries.Length; i++)
+        {
+            if (key(entries[i]).CompareTo(key(entries[i - 1])) <= 0)
+            {
+                throw Corrupt();
+            }
+        }
     }
 
     private static ReadOnlyMemory<byte>? OptionalBytes(TlvElement? element) =>

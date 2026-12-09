@@ -208,6 +208,75 @@ public class KeyBlockCodecTests
     }
 
     [Fact]
+    public void Parse_SlotsOutOfOrder_Corrupt()
+        => AssertCorrupt(Concat(Core(1, PassphraseSlotBytes(SlotId(2)), PassphraseSlotBytes(SlotId(1))), Lineage(Link(1))));
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("gap")]
+    public void Encode_BadLinkEpochs_Throws(string kind)
+    {
+        var core = Core(1, PassphraseSlotBytes(SlotId(1)));
+        var links = kind == "duplicate"
+            ? new[] { SampleLink(1), SampleLink(2), SampleLink(2) }
+            : new[] { SampleLink(1), SampleLink(3) };
+        Assert.Throws<ArgumentException>(() => KeyBlockCodec.Encode(core, links, null));
+    }
+
+    [Fact]
+    public void Parse_KeyBlockUnknownBytes_65536Accepted_65537Corrupt()
+    {
+        // Complete encodings count: each element is its payload plus the 7-byte header.
+        byte[] Build(int lastPayload) => Concat(
+            Core(1, PassphraseSlotBytes(SlotId(1))),
+            Lineage(Link(1, Bytes(0x8002, 20_000)), Link(2, Bytes(0x8003, lastPayload))),
+            Bytes(0x8001, 30_000));
+
+        var accepted = Parse(Build(15_515));
+        Assert.Equal(65_536, accepted.UnsignedUnknownBytes);
+        AssertCorrupt(Build(15_516));
+    }
+
+    [Fact]
+    public void Parse_KeyBlockUnknownBytesOverCap_NewerMinor_UnsupportedVersion()
+    {
+        var bytes = Concat(SimpleKeyBlock(), Bytes(0x8001, 65_537));
+        AssertCategory(FormatError.UnsupportedVersion, () => Parse(bytes, formatMinor: 3));
+        AssertCategory(FormatError.Corrupt, () => Parse(bytes, formatMinor: 0));
+    }
+
+    [Fact]
+    public void Parse_CoreUnknownElements_NotCountedTowardTheCap()
+    {
+        var block = Parse(Concat(
+            Core(1, PassphraseSlotBytes(SlotId(1)), Bytes(0x8042, 100_000)),
+            Lineage(Link(1))));
+        Assert.Equal(0, block.UnsignedUnknownBytes);
+        Assert.Empty(block.UnsignedUnknownElements);
+    }
+
+    [Fact]
+    public void KeyBlockSummary_ListsUnsignedUnknownElementsWithLinkEpoch()
+    {
+        var bytes = Concat(
+            Core(1, PassphraseSlotBytes(SlotId(1))),
+            Lineage(Link(1, Bytes(0x8002, 10)), Link(2, Bytes(0x8003, 20))),
+            Bytes(0x8001, 5));
+        var block = Parse(bytes);
+        var header = new VaultHeader(0, 0, VaultId, (uint)bytes.Length);
+        var summary = new KeyLord.Format.Vaults.KeyBlockSummary(header, new byte[32], bytes, block, LineageVerification.Full);
+        Assert.Equal(17 + 27 + 12, summary.UnsignedUnknownBytes);
+        Assert.Equal(
+            new KeyBlockUnknownElement[]
+            {
+                new(null, 0x8001, 12),
+                new(1, 0x8002, 17),
+                new(2, 0x8003, 27),
+            },
+            summary.UnsignedUnknownElements.ToArray());
+    }
+
+    [Fact]
     public void KeyBlock_TrailingBytes_IsCorrupt() => AssertCorrupt(Concat(SimpleKeyBlock(), new byte[] { 0x01, 0x00, 0x01 }));
 
     [Fact]

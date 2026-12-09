@@ -40,10 +40,12 @@ public sealed class KeyBlockSummary
         CoreDigest = keyBlock.CoreDigest;
         EpochVerifyKey = core.EpochVerifyKey.ToArray();
         KeyBlockId = keyBlock.KeyBlockId;
-        Links = keyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
+        Links = keyBlock.Lineage.ToArray();
         ReIdEpochs = Links.Where(static l => l.ReId).Select(static l => l.Epoch).ToArray();
         ReId = core.ReId;
         HasAttribution = keyBlock.Attribution is not null;
+        UnsignedUnknownElements = keyBlock.UnsignedUnknownElements;
+        UnsignedUnknownBytes = keyBlock.UnsignedUnknownBytes;
         Slots = core.Slots.Select(s => Summarize(header.VaultId, core.Epoch, core.EpochVerifyKey.Span, s)).ToArray();
     }
 
@@ -100,6 +102,15 @@ public sealed class KeyBlockSummary
 
     /// <summary>Gets a value indicating whether the key block carries an attribution signature.</summary>
     public bool HasAttribution { get; }
+
+    /// <summary>
+    /// Gets the ignorable elements at the key-block root and inside links. No signature covers them, so a member can add them;
+    /// an application can list them (a hidden-data view) and offer to purge them with a protection change.
+    /// </summary>
+    public IReadOnlyList<KeyBlockUnknownElement> UnsignedUnknownElements { get; }
+
+    /// <summary>Gets the total encoded length of <see cref="UnsignedUnknownElements"/>, headers included.</summary>
+    public int UnsignedUnknownBytes { get; }
 
     /// <summary>Gets the slots of the core, in core order.</summary>
     public IReadOnlyList<SlotSummary> Slots { get; }

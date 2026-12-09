@@ -101,6 +101,11 @@ public static class FormatLimits
     /// <summary>Maximum epoch number.</summary>
     public const long MaxEpoch = 4_294_967_295L;
 
+    /// <summary>
+    /// Maximum total encoded length (headers included) of the ignorable elements at the key-block root and inside links, known or not.
+    /// </summary>
+    public const int MaxKeyBlockIgnorableBytes = 65_536;
+
     /// <summary>The highest <c>format_minor</c> value this reader knows.</summary>
     public const int KnownFormatMinor = 0;
 }

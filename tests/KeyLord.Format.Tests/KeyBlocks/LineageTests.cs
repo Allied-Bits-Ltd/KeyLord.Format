@@ -41,19 +41,19 @@ public class LineageTests
         var core3 = CoreFor(3);
         var core4 = CoreFor(4);
         var link4 = MakeLink(4, Digest(core4), links[1].CoreDigest, signerOf: 2);
-        var block = Assemble(core3, new[] { links[0], links[1], link4 });
+        var block = KeyBlockFixture.Parse(Concat(core3, Lineage(RawLink(links[0]), RawLink(links[1]), RawLink(link4))));
         AssertTampered(() => LineageValidator.Validate(VaultId, block), "The lineage epochs are not consecutive from 1.");
     }
 
     [Fact]
-    public void Parse_LinksOutOfFileOrder_SortedByEpochAndValid()
+    public void Validate_LinksOutOfFileOrder_Tampered()
     {
         var (core, links) = ValidChain(3);
         var bytes = Concat(core, Lineage(RawLink(links[1]), RawLink(links[0]), RawLink(links[2])));
         var block = KeyBlockFixture.Parse(bytes);
-        Assert.Equal(new uint[] { 1, 2, 3 }, block.Lineage.Select(static l => l.Epoch).ToArray());
+        Assert.Equal(new uint[] { 2, 1, 3 }, block.Lineage.Select(static l => l.Epoch).ToArray());
         Assert.Equal(bytes, block.Encoded.ToArray());
-        LineageValidator.Validate(VaultId, block);
+        AssertTampered(() => LineageValidator.Validate(VaultId, block));
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class LineageTests
         var duplicate = MakeLink(2, Digest(otherCore2), links[0].CoreDigest, signerOf: 1);
         var bytes = Concat(core, Lineage(RawLink(links[1]), RawLink(links[0]), RawLink(duplicate)));
         var block = KeyBlockFixture.Parse(bytes);
-        Assert.Equal(new uint[] { 1, 2, 2 }, block.Lineage.Select(static l => l.Epoch).ToArray());
+        Assert.Equal(new uint[] { 2, 1, 2 }, block.Lineage.Select(static l => l.Epoch).ToArray());
         AssertTampered(() => LineageValidator.Validate(VaultId, block), "The lineage epochs are not consecutive from 1.");
     }
 

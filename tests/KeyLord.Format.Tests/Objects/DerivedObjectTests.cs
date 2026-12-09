@@ -70,13 +70,12 @@ public class DerivedObjectTests
     }
 
     [Fact]
-    public void Shard_DecodeAcceptsUnsortedEntries()
+    public void Shard_DecodeRejectsUnsortedAndDuplicateEntries()
     {
         var high = Id(0xF0);
         var low = Id(0x10);
-        var decoded = Assert.IsType<DeletedSetShardBody>(
-            BodyCodec.Decode(ObjectKind.DeletedSetShard, Body([ShardEntry(high), ShardEntry(low)])));
-        Assert.Equal([high, low], decoded.Entries.Select(static e => e.ObjectId).ToArray());
+        AssertCorrupt(() => BodyCodec.Decode(ObjectKind.DeletedSetShard, Body([ShardEntry(high), ShardEntry(low)])));
+        AssertCorrupt(() => BodyCodec.Decode(ObjectKind.DeletedSetShard, Body([ShardEntry(low), ShardEntry(low)])));
     }
 
     [Fact]
@@ -229,7 +228,7 @@ public class DerivedObjectTests
     }
 
     [Fact]
-    public void Recipients_EncodeSortsByRawSlotId_DecodeAcceptsAnyOrder()
+    public void Recipients_EncodeSortsByRawSlotId_DecodeRejectsAnyOtherOrder()
     {
         var high = Id(0xF0);
         var low = Id(0x10);
@@ -237,11 +236,12 @@ public class DerivedObjectTests
         Assert.Equal([low, high], decoded.Recipients.Select(static r => r.SlotId).ToArray());
 
         static TlvElement Rec(Id16 id) => TlvElement.OfContainer(0x0002, [TlvElement.OfId(0x0001, TlvType.Uuid, id)]);
-        var unsorted = Assert.IsType<EpochRecipientsBody>(
-            BodyCodec.Decode(
-                ObjectKind.EpochRecipients,
-                Body([TlvElement.OfBytes(0x0001, TestBytes.Seq(0, 32)), Rec(high), Rec(low)])));
-        Assert.Equal([high, low], unsorted.Recipients.Select(static r => r.SlotId).ToArray());
+        AssertCorrupt(() => BodyCodec.Decode(
+            ObjectKind.EpochRecipients,
+            Body([TlvElement.OfBytes(0x0001, TestBytes.Seq(0, 32)), Rec(high), Rec(low)])));
+        AssertCorrupt(() => BodyCodec.Decode(
+            ObjectKind.EpochRecipients,
+            Body([TlvElement.OfBytes(0x0001, TestBytes.Seq(0, 32)), Rec(low), Rec(low)])));
     }
 
     [Fact]

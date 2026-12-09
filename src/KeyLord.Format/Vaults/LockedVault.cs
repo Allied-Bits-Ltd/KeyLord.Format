@@ -139,7 +139,9 @@ public sealed class LockedVault
         }
 
         Volatile.Write(ref _state, (int)State.Spent);
+#pragma warning disable CA2000 // The keys pass to the unlocked vault, or are disposed in the catch block below.
         var keys = VaultKeys.FromVdk(vdk, Header.VaultId, _keyBlock.Core.Epoch);
+#pragma warning restore CA2000
         try
         {
             var vault = Open(keys);
@@ -338,7 +340,7 @@ public sealed class LockedVault
 
     private UnlockedVault Decode(VaultKeys keys, Manifest manifest, List<SealedObject> sealedObjects)
     {
-        var checker = new DerivedIdChecker(keys);
+        using var checker = new DerivedIdChecker(keys);
         var objects = new List<VaultObject>(sealedObjects.Count);
         var quarantined = new List<QuarantinedObject>();
         foreach (var sealedObject in sealedObjects)
@@ -427,21 +429,28 @@ public sealed class LockedVault
         }
     }
 
-    /// <summary>Checks that objects of the derived-ID Kinds carry the identifier their Kind requires in the current epoch.</summary>
-    private sealed class DerivedIdChecker
+    /// <summary>
+    /// Checks that objects of the derived-ID Kinds carry the identifier their Kind requires in the current epoch. It derives the
+    /// ID key once and keeps it until it is disposed after decoding, and remembers the state identifier of each device.
+    /// </summary>
+    private sealed class DerivedIdChecker : IDisposable
     {
-        private readonly VaultKeys _keys;
+        private readonly SecretBuffer _idKey;
         private readonly Id16 _recipientsId;
         private readonly Id16 _historyId;
         private readonly Dictionary<Id16, byte> _shards;
+        private readonly Dictionary<Id16, Id16> _stateIds = [];
 
         internal DerivedIdChecker(VaultKeys keys)
         {
-            _keys = keys;
-            _recipientsId = DerivedIds.EpochRecipients(keys);
-            _historyId = DerivedIds.ReIdKeyHistory(keys);
-            _shards = Enumerable.Range(0, 256).ToDictionary(s => DerivedIds.DeletedShard(keys, (byte)s), static s => (byte)s);
+            _idKey = keys.IdKey();
+            _recipientsId = KeyDerivation.DerivedId(_idKey.Span, DerivedIdLabels.EpochRecipients);
+            _historyId = KeyDerivation.DerivedId(_idKey.Span, DerivedIdLabels.ReIdKeyHistory);
+            _shards = Enumerable.Range(0, 256).ToDictionary(s => KeyDerivation.DerivedId(_idKey.Span, DerivedIdLabels.DeletedShard((byte)s)), static s => (byte)s);
         }
+
+        /// <summary>Wipes the ID key.</summary>
+        public void Dispose() => _idKey.Dispose();
 
         /// <summary>
         /// Tells whether an object of another Kind sits at a derived identifier: the epoch recipients, the re-ID key history, a
@@ -453,7 +462,7 @@ public sealed class LockedVault
             var required = objectId == _recipientsId ? ObjectKind.EpochRecipients
                 : objectId == _historyId ? ObjectKind.ReIdKeyHistory
                 : _shards.ContainsKey(objectId) ? ObjectKind.DeletedSetShard
-                : objectId == DerivedIds.DeviceState(_keys, info.DeviceId) ? ObjectKind.DeviceState
+                : objectId == StateId(info.DeviceId) ? ObjectKind.DeviceState
                 : (ObjectKind?)null;
             return required is { } kind && kind != info.Kind;
         }
@@ -461,11 +470,22 @@ public sealed class LockedVault
         internal bool HasRequiredId(Id16 objectId, ObjectInfo info, IObjectBody body) => info.Kind switch
         {
             ObjectKind.DeletedSetShard => IsShardId(objectId, (DeletedSetShardBody)body),
-            ObjectKind.DeviceState => objectId == DerivedIds.DeviceState(_keys, info.DeviceId),
+            ObjectKind.DeviceState => objectId == StateId(info.DeviceId),
             ObjectKind.EpochRecipients => objectId == _recipientsId,
             ObjectKind.ReIdKeyHistory => objectId == _historyId,
             _ => true,
         };
+
+        private Id16 StateId(Id16 deviceId)
+        {
+            if (!_stateIds.TryGetValue(deviceId, out var id))
+            {
+                id = KeyDerivation.DerivedId(_idKey.Span, DerivedIdLabels.DeviceState(deviceId));
+                _stateIds.Add(deviceId, id);
+            }
+
+            return id;
+        }
 
         private bool IsShardId(Id16 objectId, DeletedSetShardBody shard)
         {

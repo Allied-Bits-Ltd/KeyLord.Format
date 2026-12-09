@@ -93,7 +93,8 @@ public static class KeyBlockCodec
         }
 
         var core = ParseCore(coreElement);
-        var lineage = lineageElement.All(LinkTag).Select(ParseLink).OrderBy(static l => l.Epoch).ToArray();
+        var lineage = lineageElement.All(LinkTag).Select(ParseLink).ToArray();
+        var unsigned = CollectUnsignedUnknown(root, lineage, header.FormatMinor);
         var coreDigest = CoreDigest.Compute(header.VaultId, core.EncodedElement.Span);
         return new KeyBlock(
             core,
@@ -102,7 +103,10 @@ public static class KeyBlockCodec
             coreDigest,
             KeyDerivation.KeyBlockId(coreDigest),
             owned,
-            root.Where(static e => !e.IsKnown).ToArray());
+            root.Where(static e => !e.IsKnown).ToArray())
+        {
+            UnsignedUnknownElements = unsigned,
+        };
     }
 
     /// <summary>Encodes a canonical Core element, header included.</summary>
@@ -175,7 +179,7 @@ public static class KeyBlockCodec
 
     /// <summary>Encodes a key block from an encoded Core element, the lineage and an optional attribution.</summary>
     /// <param name="coreElement">The encoded Core element, header included; it is copied unchanged.</param>
-    /// <param name="lineage">The links; they are written in ascending epoch order.</param>
+    /// <param name="lineage">The links; they are written in ascending epoch order. Their epochs must be consecutive.</param>
     /// <param name="attribution">The <c>Attribution</c> container, or null.</param>
     /// <returns>The key block bytes.</returns>
     internal static byte[] Encode(ReadOnlySpan<byte> coreElement, IReadOnlyList<LineageLink> lineage, TlvElement? attribution)
@@ -196,7 +200,16 @@ public static class KeyBlockCodec
             throw new ArgumentException("Not an Attribution container.", nameof(attribution));
         }
 
-        var links = lineage.OrderBy(static l => l.Epoch).Select(LinkElement).ToArray();
+        var sortedLinks = lineage.OrderBy(static l => l.Epoch).ToArray();
+        for (var i = 1; i < sortedLinks.Length; i++)
+        {
+            if (sortedLinks[i].Epoch != sortedLinks[i - 1].Epoch + 1)
+            {
+                throw new ArgumentException("The link epochs must be consecutive, without duplicates.", nameof(lineage));
+            }
+        }
+
+        var links = sortedLinks.Select(LinkElement).ToArray();
         var tail = new List<TlvElement> { TlvElement.OfContainer(LineageTag, links) };
         if (attribution is not null)
         {
@@ -215,6 +228,39 @@ public static class KeyBlockCodec
         return builder.ToArray();
     }
 
+    /// <summary>
+    /// Lists the ignorable elements at the root and inside links, and enforces the cap on their total encoded length.
+    /// Elements inside the core are signed by the core digest and are not counted.
+    /// </summary>
+    private static List<KeyBlockUnknownElement> CollectUnsignedUnknown(IReadOnlyList<TlvElement> root, LineageLink[] lineage, byte formatMinor)
+    {
+        var found = new List<KeyBlockUnknownElement>();
+        var total = 0L;
+        foreach (var element in root.Where(static e => e.IsIgnorable))
+        {
+            found.Add(new KeyBlockUnknownElement(null, element.Tag, element.EncodedLength));
+            total += element.EncodedLength;
+        }
+
+        foreach (var link in lineage)
+        {
+            foreach (var element in link.UnknownElements)
+            {
+                found.Add(new KeyBlockUnknownElement(link.Epoch, element.Tag, element.EncodedLength));
+                total += element.EncodedLength;
+            }
+        }
+
+        if (total > FormatLimits.MaxKeyBlockIgnorableBytes)
+        {
+            throw new VaultFormatException(
+                formatMinor > FormatLimits.KnownFormatMinor ? FormatError.UnsupportedVersion : FormatError.Corrupt,
+                "The key block holds more than 64 KiB of unsigned ignorable elements.");
+        }
+
+        return found;
+    }
+
     private static KeyBlockCore ParseCore(TlvElement core)
     {
         var epoch = core.Single(EpochTag)!.AsInt64();
@@ -224,13 +270,12 @@ public static class KeyBlockCodec
         }
 
         var slots = new List<Slot>();
-        var ids = new HashSet<Id16>();
         foreach (var element in core.All(SlotTag))
         {
             var slot = SlotRegistry.Parse(element);
-            if (!ids.Add(slot.SlotId))
+            if (slots.Count > 0 && slot.SlotId.CompareTo(slots[^1].SlotId) <= 0)
             {
-                throw Corrupt("Two slots share an identifier.");
+                throw Corrupt(slot.SlotId == slots[^1].SlotId ? "Two slots share an identifier." : "The slots are not in ascending order.");
             }
 
             slots.Add(slot);
