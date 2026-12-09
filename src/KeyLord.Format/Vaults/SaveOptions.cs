@@ -9,9 +9,11 @@ namespace KeyLord.Format.Vaults;
 /// stored version's Lamport value is used.
 /// </param>
 /// <param name="DeviceStateGoneSince">
-/// Returns when this device first found the device state of another device missing; null when it has no record of that. A
-/// <c>Merged</c> entry for a device whose state is not in the vault is pruned once that time is at least 180 days ago. When
-/// this delegate is null or returns null, the entry is kept.
+/// Returns the device-local time at which this device first noticed the state of another device missing; null when it has no
+/// such record. A <c>Merged</c> entry for a device whose state is not in the vault is pruned once that time is at least 180
+/// days ago. When this delegate is null or returns null, the entry is kept and the device is listed in
+/// <see cref="SaveReport.DevicesNoticedAbsent"/>; the caller then stores the save time as its first-noticed time. The caller
+/// clears its record when the state is present in the vault again.
 /// </param>
 public sealed record SaveOptions(
     Func<Id16, long?>? HighestSeenLamport = null,

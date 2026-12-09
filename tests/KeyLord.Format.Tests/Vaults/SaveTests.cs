@@ -770,6 +770,90 @@ public class SaveTests
         Assert.Equal(new[] { recent, unknown }, OwnState(reopened).Merged.Select(static m => m.DeviceId).ToArray());
     }
 
+    private static (UnlockedVault Vault, Id16[] Devices) VaultWithMergedEntries(int count)
+    {
+        var devices = Enumerable.Range(0, count)
+            .Select(static i => Id16.Parse("d0d0d0d0-0000-4000-8000-0000000001" + i.ToString("x2", System.Globalization.CultureInfo.InvariantCulture)))
+            .ToArray();
+        using var tv = TestVaults.Build();
+        var stateId = tv.DeviceStateId;
+        var state = Assert.IsType<DeviceStateBody>(BodyOf(tv, stateId)) with
+        {
+            Merged = devices.Select(static d => new MergedEntry(d, 1)).ToArray(),
+        };
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), state));
+        return (Open(tv.ToBytes()), devices);
+    }
+
+    [Fact]
+    public void Save_AbsentDevice_NoRecord_KeptAndReportedNoticed()
+    {
+        var (vault, devices) = VaultWithMergedEntries(1);
+        using (vault)
+        {
+            var options = new SaveOptions(DeviceStateGoneSince: static _ => null);
+
+            var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+            Assert.Equal(devices, report.DevicesNoticedAbsent.ToArray());
+            using var reopened = Open(bytes);
+            Assert.Equal(devices, OwnState(reopened).Merged.Select(static m => m.DeviceId).ToArray());
+        }
+    }
+
+    [Theory]
+    [InlineData(179, true)]
+    [InlineData(180, false)]
+    public void Save_AbsentDevice_PrunedAfter180Days(int days, bool kept)
+    {
+        var (vault, devices) = VaultWithMergedEntries(1);
+        using (vault)
+        {
+            var options = new SaveOptions(DeviceStateGoneSince: _ => TestVaults.Now.AddDays(-days));
+
+            var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+            Assert.Empty(report.DevicesNoticedAbsent);
+            using var reopened = Open(bytes);
+            Assert.Equal(kept ? devices : [], OwnState(reopened).Merged.Select(static m => m.DeviceId).ToArray());
+        }
+    }
+
+    [Fact]
+    public void Save_NullDelegate_EveryAbsentDeviceReported_NoneLost()
+    {
+        var (vault, devices) = VaultWithMergedEntries(3);
+        using (vault)
+        {
+            var (bytes, report) = SaveWithReport(vault, vault.BeginChanges());
+
+            Assert.Equal(devices, report.DevicesNoticedAbsent.OrderBy(static d => d).ToArray());
+            using var reopened = Open(bytes);
+            Assert.Equal(3, OwnState(reopened).Merged.Count);
+        }
+    }
+
+    [Fact]
+    public void Save_PresentDevice_NeverReportedOrPruned()
+    {
+        var other = Id16.Parse("d0d0d0d0-0000-4000-8000-00000000000c");
+        using var tv = TestVaults.Build();
+        var otherStateId = DerivedIds.DeviceState(tv.Keys, other);
+        var otherState = Assert.IsType<DeviceStateBody>(BodyOf(tv, tv.DeviceStateId)) with { Merged = [], Counter = 1 };
+        tv.Put(tv.Seal(otherStateId, tv.Info(ObjectKind.DeviceState, deviceId: other), otherState));
+        var stateId = tv.DeviceStateId;
+        var state = Assert.IsType<DeviceStateBody>(BodyOf(tv, stateId)) with { Merged = [new MergedEntry(other, 1)] };
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState), state));
+        using var vault = Open(tv.ToBytes());
+        var options = new SaveOptions(DeviceStateGoneSince: _ => TestVaults.Now.AddDays(-400));
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+        Assert.Empty(report.DevicesNoticedAbsent);
+        using var reopened = Open(bytes);
+        Assert.Equal(other, Assert.Single(OwnState(reopened).Merged).DeviceId);
+    }
+
     [Fact]
     public void Save_PreservesNewerWriterContentByteIdentically()
     {

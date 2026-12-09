@@ -24,6 +24,7 @@ internal sealed class SaveEngine
     private readonly SaveOptions _options;
     private readonly IRandomSource _random;
     private readonly DateTimeOffset _clock;
+    private readonly List<Id16> _devicesNoticedAbsent = [];
     private readonly VaultTimestamp _now;
     private readonly Dictionary<Id16, VaultObject> _stored;
     private readonly Dictionary<Id16, SealedObject> _sealed;
@@ -386,7 +387,10 @@ internal sealed class SaveEngine
             _keyBlockId,
             _now,
             changed.Values.Select(static v => new ObjectChange(v.ObjectId, v.ChangeId)).OrderBy(static c => c.ObjectId).ToArray(),
-            sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray());
+            sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray())
+        {
+            DevicesNoticedAbsent = _devicesNoticedAbsent.Order().ToArray(),
+        };
         return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report);
     }
 
@@ -491,9 +495,17 @@ internal sealed class SaveEngine
 
         foreach (var device in merged.Keys.ToArray())
         {
-            if (!_sealed.ContainsKey(DerivedIds.DeviceState(_keys, device))
-                && _options.DeviceStateGoneSince?.Invoke(device) is { } goneSince
-                && _clock - goneSince >= GoneDevicePruneAge)
+            if (_sealed.ContainsKey(DerivedIds.DeviceState(_keys, device)))
+            {
+                continue;
+            }
+
+            if (_options.DeviceStateGoneSince?.Invoke(device) is not { } goneSince)
+            {
+                // No record yet: keep the entry and let the caller store the save time as the first-noticed time.
+                _devicesNoticedAbsent.Add(device);
+            }
+            else if (_clock - goneSince >= GoneDevicePruneAge)
             {
                 merged.Remove(device);
             }

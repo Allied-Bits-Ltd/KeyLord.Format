@@ -26,7 +26,10 @@ public sealed record SaveReport(
     /// <summary>Gets the history lists the save shortened.</summary>
     public IReadOnlyList<HistoryTrim> HistoryTrims { get; init; } = [];
 
-    /// <summary>Gets the devices whose absence the save noticed.</summary>
+    /// <summary>
+    /// Gets the devices whose state is missing and that the caller has no first-noticed time for; the caller stores the save
+    /// time for each. Their <c>Merged</c> entries were kept.
+    /// </summary>
     public IReadOnlyList<Id16> DevicesNoticedAbsent { get; init; } = [];
 
     /// <summary>Gets the live objects that salvaged deleted-set entries name.</summary>
