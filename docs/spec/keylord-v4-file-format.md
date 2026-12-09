@@ -457,7 +457,7 @@ A TLV root sequence, in this order: `0x0001 ObjectInfo` (Container), `0x0002 Bod
 | `0x0004` | Timestamp | `ChangedAt` | informational |
 | `0x0005` | Container | `Ancestors` | 0…32 repeated `0x0001 Ancestor` ChangeRef, newest first (semantic order) |
 | `0x0006` | ObjectRef | `Parent` | optional. The generic owner link: a folder or record → its parent folder; an attachment → its record; a chunk → its attachment. Tombstones keep the last value. Cascades follow it even for unknown Kinds. |
-| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies, unions and rebuilt shards |
+| `0x8007` | String | `WriterVersion` | app and catalog version of the writer; ≤ 128 bytes; omitted in chunks, copies, unions, Kind 8 merges and rebuilt shards |
 | `0x8008` | ObjectRef | `ConflictOf` | on conflict copies only: the winner's ID (§10.3). It lives in `ObjectInfo` so that unknown Kinds can carry it too. |
 
 **Kind is fixed per object.**
@@ -1035,6 +1035,7 @@ By Kind:
   - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again.
   - Replays never reach this point (row 6). Tombstones and shards are never subject to the "probably an old version" flag.
 - **Tombstone vs tombstone:** the greater version wins.
+- **Closed header of deterministic merges.** The `ObjectInfo` of a union and of a Kind 8 merge holds exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt` (if any) and `Ancestors` (if any), with no `WriterVersion` and no other element, as for rebuilt shards (§9.4a).
 - **Deleted-set shards:** union. If the union adds no entry to either version and the two versions differ, both devices keep the **greater** version by the total order of §10.2, and no new change is written, so versions with identical entries converge. Otherwise a new change is written only if the union adds entries; its `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLUNION4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). The key stops a provider from recognising union events. Where a deterministic change has several inputs (unions, Kind 8 merges, rebuilt shards, prompt resolutions), "newest first" in its `Ancestors` means descending total order (§10.2), and at most 32 are kept. "SHA-256(canonical result `Body`)", here and in the other deterministic merges, means SHA-256 over the complete encoded `0x0002 Body` element of the result, its 7-byte TLV header included, as `CoreDigest` does for `Core`. Its other fields are also fixed: Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs), no `WriterVersion`, and `Ancestors` = the input change IDs. Concurrent unions of the same inputs are therefore Equal.
 - **Device states:** only the owning device writes its state, so a conflict between two versions is an integrity alert. The version with the higher `Counter` (within the jump bound, §8.5) is kept.
 - **Epoch recipients (Kind 8).** For each Recipient, `Certificate` and `PublicKey` must be byte-identical. For `PgpPublicKey`, the merged value is the **canonical union of the verified packets** of both versions (§8.6). A version whose verified material is a superset is therefore accepted, and a repair spreads. Unverifiable packets are dropped. A different primary key, certificate or SPKI raises an integrity alert, and L is kept. If it is identical, labels are merged per Recipient by the greater version, and the result is written as a fully deterministic merge: `change_id` = the first 16 bytes of HMAC-SHA256(`ConflictKey(epoch)`, `"KLRCPM4"` ‖ sorted input change IDs ‖ SHA-256(canonical result `Body`)). Because the content is included, two devices that produce different merged keys, for example because their clocks place a future-dated signature differently, create two ordinary concurrent versions that merge again, instead of an equivocation alert; Lamport = max(inputs) + 1; DeviceId = the nil UUID; ChangedAt = max(inputs); `Ancestors` = the input change IDs; Recipients sorted by `SlotId`. No copy is ever made.
@@ -1234,7 +1235,7 @@ Any writer can plant values (§15, R1), so the app treats all content as untrust
 
   New ignorable elements at the key-block root and in links stay within the 64 KiB key-block limit in total (§4).
 
-  Deterministic changes (unions, rebuilt shards, Kind 8 merges, conflict copies) never gain new `ObjectInfo` elements in a minor version, so devices on different minor versions build them identically.
+  A minor version never adds, drops or changes `ObjectInfo` elements in deterministic changes (unions, rebuilt shards, Kind 8 merges, conflict copies); elements carried from an input, such as the loser's `ObjectInfo` in a conflict copy, are kept unchanged. Devices on different minor versions therefore build them identically.
 
   New elements in the manifest or in device states MUST be values a writer can recompute, because those containers are regenerated on every save and older writers don't preserve their unknown elements (§4).
 
@@ -1636,3 +1637,10 @@ These settle questions the text left open while planning the implementation. Non
 |---|---|---|
 | Rebuilt shard `ObjectInfo` | Exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt`, `Ancestors`; no `WriterVersion`; hashed as the complete element | §7.2, §9.4a |
 | Minor versions | Deterministic changes never gain new `ObjectInfo` elements | §12 |
+
+### 2026-12-09: closed header of unions and Kind 8 merges
+
+| Topic | Change | Section |
+|---|---|---|
+| Deterministic merges | Unions and Kind 8 merges have the same closed `ObjectInfo` as rebuilt shards; no `WriterVersion` | §7.2, §10.3 |
+| Minor versions | Never add, drop or change `ObjectInfo` elements in deterministic changes; carried elements stay unchanged | §12 |
