@@ -592,7 +592,7 @@ A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 Dele
 
 Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save, and unknown-Kind descendants are tombstoned too, although they are only carried and never edited. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
 
-**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
+**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, its first `Ancestors` entry naming the version it restores (§10.3), together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
 
 ### 8.4 Deleted-set shard (Kind 5)
 
@@ -1032,7 +1032,7 @@ By Kind:
 - **Tombstone vs concurrent edit:**
   - The tombstone stays in effect until the user decides.
   - The UI offers to restore with the edited version. Restoring re-creates the object (§8.3).
-  - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again. If two devices resolve the same prompt concurrently, the greater tombstone wins as usual; a "restore" on either side keeps its re-created object, so two concurrent restores create two copies, which the user can delete. A device whose "keep deleted" is overridden by a concurrent restore tells its user.
+  - **Whichever choice the user makes, the device writes a change whose `Ancestors` contain both inputs.** "Keep deleted" writes a tombstone; "restore" writes a tombstone and re-creates the object. Every device then converges and the prompt is not raised again. If two devices resolve the same prompt concurrently, the greater tombstone wins as usual; a "restore" on either side keeps its re-created object, so two concurrent restores create two copies, which the user can delete. A re-created object's **first `Ancestors` entry** is the change ID of the version it restores (the edited version), as a conflict copy's is the loser's; re-ID maps it like any other, and rows 6 and 7 compare only versions of the same object, so the cross-object reference is harmless there. A device that kept that object deleted and sees such a re-created object tells its user. Two re-created objects with the same first `Ancestors` entry are flagged as duplicate restores.
   - Replays never reach this point (row 6). Tombstones and shards are never subject to the "probably an old version" flag.
 - **Tombstone vs tombstone:** the greater version wins.
 - **Closed header of deterministic merges.** The `ObjectInfo` of a union and of a Kind 8 merge holds exactly `Kind`, `Lamport`, `DeviceId`, `ChangedAt` (if any) and `Ancestors` (if any), with no `WriterVersion` and no other element, as for rebuilt shards (§9.4a).
@@ -1650,3 +1650,9 @@ These settle questions the text left open while planning the implementation. Non
 | Topic | Change | Section |
 |---|---|---|
 | Prompt resolutions | Not deterministic changes: random change IDs, no closed header; concurrent restores create two copies; an overridden "keep deleted" is reported | §10.3 |
+
+### 2026-12-09: link from a restored object to its source
+
+| Topic | Change | Section |
+|---|---|---|
+| Restores | A re-created object's first `Ancestors` entry names the restored version, so an overridden "keep deleted" and duplicate restores can be reported | §8.3, §10.3 |
