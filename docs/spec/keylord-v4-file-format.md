@@ -593,7 +593,7 @@ A deleted object keeps its `object_id` and gets a new change. Body: `0x0001 Dele
 
 Deletion cascades along `Parent`, including unknown Kinds: every descendant becomes a tombstone in the same save, and unknown-Kind descendants are tombstoned too, although they are only carried and never edited. The exception is attachment chunks: when an attachment is deleted, its chunks are removed from the file and recorded directly in the deleted set, exactly as when its content changes (§8.2). A chunk that is live on one side and in the deleted set on the other is simply dropped; the "tombstone vs concurrent edit" prompt is raised for the attachment, never for its chunks. **Tombstones are never pruned outright** (O6). Instead, a tombstone MAY be compacted into the deleted set (§8.4) once **this device received it** more than 365 days ago. That age is taken from the device's own receipt time, never from `DeletedAt`.
 
-**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, with `RestoredFrom` naming the version it restores (§7.2, §10.3), together with any deleted ancestors on its `Parent` chain (also re-created) and its children, which are re-parented. The deleted entries stay deleted.
+**Restoring** a deleted object never revives its `object_id`. The object is **re-created** under a new `object_id`, with `RestoredFrom` naming the version it restores (§7.2, §10.3), together with any deleted ancestors on its `Parent` chain and its deleted descendants (all re-created, each with its own `RestoredFrom`), and its live children, which are re-parented. The deleted entries stay deleted.
 
 ### 8.4 Deleted-set shard (Kind 5)
 
@@ -1669,3 +1669,9 @@ These settle questions the text left open while planning the implementation. Non
 | Topic | Change | Section |
 |---|---|---|
 | `RestoredFrom` | Set only by a restore; covers deleted descendants; conflict copies and chunks never raise the notice or the duplicate flag | §7.2, §10.3 |
+
+### 2026-12-09: restore wording
+
+| Topic | Change | Section |
+|---|---|---|
+| Restores | §8.3 matches §10.3: deleted descendants are re-created, each with its own `RestoredFrom`; live children are re-parented | §8.3 |
