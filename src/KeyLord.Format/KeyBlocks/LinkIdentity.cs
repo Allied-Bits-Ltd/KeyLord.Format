@@ -3,21 +3,25 @@
 namespace KeyLord.Format.KeyBlocks;
 
 /// <summary>
-/// The identity of a lineage link: <c>Epoch</c>, <c>CoreDigest</c>, <c>EpochVerifyKey</c> and <c>PrevCoreDigest</c>,
-/// compared byte-wise. The signature is never compared, because one link can carry several valid signatures.
+/// The identity of a lineage link: <c>Epoch</c>, <c>CoreDigest</c>, <c>EpochVerifyKey</c>, <c>PrevCoreDigest</c>, <c>ReId</c> and
+/// (when <c>ReId</c> is set) <c>IdKeyCommit</c>, compared byte-wise. These are the fields the lineage digest covers. The signature
+/// is never compared, because one link can carry several valid signatures.
 /// </summary>
 public readonly struct LinkIdentity : IEquatable<LinkIdentity>
 {
     private readonly byte[] _coreDigest;
     private readonly byte[] _epochVerifyKey;
     private readonly byte[] _prevCoreDigest;
+    private readonly byte[]? _idKeyCommit;
 
     /// <summary>Initializes a new instance of the <see cref="LinkIdentity"/> struct.</summary>
     /// <param name="epoch">The epoch.</param>
     /// <param name="coreDigest">The core digest.</param>
     /// <param name="epochVerifyKey">The epoch verify key.</param>
     /// <param name="prevCoreDigest">The previous core digest.</param>
-    public LinkIdentity(uint epoch, byte[] coreDigest, byte[] epochVerifyKey, byte[] prevCoreDigest)
+    /// <param name="reId">Whether the epoch re-IDs the vault.</param>
+    /// <param name="idKeyCommit">The ID key commitment; it counts only when <paramref name="reId"/> is true.</param>
+    public LinkIdentity(uint epoch, byte[] coreDigest, byte[] epochVerifyKey, byte[] prevCoreDigest, bool reId, byte[]? idKeyCommit)
     {
         ArgumentNullException.ThrowIfNull(coreDigest);
         ArgumentNullException.ThrowIfNull(epochVerifyKey);
@@ -26,10 +30,15 @@ public readonly struct LinkIdentity : IEquatable<LinkIdentity>
         _coreDigest = coreDigest;
         _epochVerifyKey = epochVerifyKey;
         _prevCoreDigest = prevCoreDigest;
+        ReId = reId;
+        _idKeyCommit = reId ? idKeyCommit : null;
     }
 
     /// <summary>Gets the epoch.</summary>
     public uint Epoch { get; }
+
+    /// <summary>Gets a value indicating whether the epoch re-IDs the vault.</summary>
+    public bool ReId { get; }
 
     /// <summary>Compares two identities.</summary>
     /// <param name="left">The first identity.</param>
@@ -48,7 +57,9 @@ public readonly struct LinkIdentity : IEquatable<LinkIdentity>
         => Epoch == other.Epoch
         && Same(_coreDigest, other._coreDigest)
         && Same(_epochVerifyKey, other._epochVerifyKey)
-        && Same(_prevCoreDigest, other._prevCoreDigest);
+        && Same(_prevCoreDigest, other._prevCoreDigest)
+        && ReId == other.ReId
+        && Same(_idKeyCommit, other._idKeyCommit);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is LinkIdentity other && Equals(other);

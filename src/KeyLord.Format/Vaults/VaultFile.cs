@@ -2,6 +2,7 @@
 
 namespace KeyLord.Format.Vaults;
 
+using System.Security.Cryptography;
 using KeyLord.Format.Crypto;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Objects;
@@ -137,6 +138,7 @@ public static class VaultFile
                 headerBytes,
                 built.KeyBlockBytes,
                 built.KeyBlock,
+                new KeyBlockSummary(built.Header, headerBytes, built.KeyBlockBytes, built.KeyBlock, LineageVerification.Full),
                 keys,
                 manifest,
                 sealedObjects,
@@ -164,13 +166,38 @@ public static class VaultFile
     /// The header or the key block is malformed or cut short (<see cref="FormatError.Corrupt"/>), uses an unsupported version
     /// (<see cref="FormatError.UnsupportedVersion"/>), or the lineage is invalid (<see cref="FormatError.Tampered"/>).
     /// </exception>
-    public static LockedVault ReadLocked(Stream source) => ReadLocked(source, VaultContext.Default);
+    public static LockedVault ReadLocked(Stream source) => ReadLocked(source, VaultContext.Default, null);
+
+    /// <summary>
+    /// Reads the header and the key block of a vault file as <see cref="ReadLocked(Stream)"/> does, and verifies the lineage
+    /// against what a trust store pinned. Structural checks always cover every link. When the links up to the pinned head are
+    /// the pinned ones, only the signatures after it are verified (<see cref="LineageVerification.AfterPin"/>); when the key
+    /// block's digest equals <see cref="LineagePin.VerifiedKeyBlockDigest"/>, no signature is verified
+    /// (<see cref="LineageVerification.PreviouslyVerified"/>). The result tells which case applied
+    /// (<see cref="KeyBlockSummary.LineageVerification"/>); a vault that was not fully verified cannot be saved until
+    /// <see cref="UnlockedVault.VerifyLineage"/> succeeds.
+    /// </summary>
+    /// <param name="source">The file, positioned at its start. It is never disposed; keep it open and unmoved until the unlock.</param>
+    /// <param name="pin">What the trust store pinned; null verifies everything.</param>
+    /// <returns>The locked vault.</returns>
+    /// <exception cref="VaultFormatException">
+    /// The header or the key block is malformed or cut short (<see cref="FormatError.Corrupt"/>), uses an unsupported version
+    /// (<see cref="FormatError.UnsupportedVersion"/>), or the lineage is invalid (<see cref="FormatError.Tampered"/>).
+    /// </exception>
+    public static LockedVault ReadLocked(Stream source, LineagePin? pin) => ReadLocked(source, VaultContext.Default, pin);
 
     /// <summary>Reads the header and the key block of a vault file; the context is handed to the unlocked vault.</summary>
     /// <param name="source">The file, positioned at its start.</param>
     /// <param name="context">The randomness and clock of later saves.</param>
     /// <returns>The locked vault.</returns>
-    internal static LockedVault ReadLocked(Stream source, VaultContext context)
+    internal static LockedVault ReadLocked(Stream source, VaultContext context) => ReadLocked(source, context, null);
+
+    /// <summary>Reads the header and the key block of a vault file, verifying the lineage against a pin.</summary>
+    /// <param name="source">The file, positioned at its start.</param>
+    /// <param name="context">The randomness and clock of later saves.</param>
+    /// <param name="pin">What the trust store pinned; null verifies everything.</param>
+    /// <returns>The locked vault.</returns>
+    internal static LockedVault ReadLocked(Stream source, VaultContext context, LineagePin? pin)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(context);
@@ -184,8 +211,26 @@ public static class VaultFile
         var header = VaultHeader.Parse(headerBytes);
         var keyBlockBytes = reader.ReadExact((int)header.KeyBlockLength, "the key block");
         var keyBlock = KeyBlockCodec.Parse(keyBlockBytes, header);
-        LineageValidator.Validate(header.VaultId, keyBlock);
-        return new LockedVault(source, header, headerBytes, keyBlockBytes, keyBlock, context);
+        LineageVerification verification;
+        if (pin?.VerifiedKeyBlockDigest is { } verified && SameKeyBlock(headerBytes, keyBlockBytes, verified.Span))
+        {
+            LineageValidator.ValidateStructureOnly(header.VaultId, keyBlock);
+            verification = LineageVerification.PreviouslyVerified;
+        }
+        else
+        {
+            verification = LineageValidator.Validate(header.VaultId, keyBlock, pin);
+        }
+
+        return new LockedVault(source, header, headerBytes, keyBlockBytes, keyBlock, context, verification);
+    }
+
+    private static bool SameKeyBlock(byte[] headerBytes, byte[] keyBlockBytes, ReadOnlySpan<byte> verifiedDigest)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(headerBytes);
+        hash.AppendData(keyBlockBytes);
+        return hash.GetHashAndReset().AsSpan().SequenceEqual(verifiedDigest);
     }
 
     private static Id16[] NewDistinctIds(IRandomSource random, int count)

@@ -18,9 +18,60 @@ public static class LineageValidator
     /// <param name="vaultId">The vault identifier from the header.</param>
     /// <param name="keyBlock">The parsed key block.</param>
     /// <exception cref="VaultFormatException">A rule does not hold (<see cref="FormatError.Tampered"/>).</exception>
-    public static void Validate(Id16 vaultId, KeyBlock keyBlock)
+    public static void Validate(Id16 vaultId, KeyBlock keyBlock) => Run(vaultId, keyBlock, 0);
+
+    /// <summary>
+    /// Validates the lineage as <see cref="Validate(Id16, KeyBlock)"/> does, but skips the signatures of the links up to a pinned
+    /// head when the links 1 to <c>pin.Epoch</c> are the pinned ones. The structural rules (consecutive epochs, previous core
+    /// digests, the last link against the core) always run on every link.
+    /// </summary>
+    /// <param name="vaultId">The vault identifier from the header.</param>
+    /// <param name="keyBlock">The parsed key block.</param>
+    /// <param name="pin">What the trust store pinned, or null for none.</param>
+    /// <returns>
+    /// <see cref="LineageVerification.AfterPin"/> when the pin matched and only the links after it were verified;
+    /// <see cref="LineageVerification.Full"/> when every signature was verified (no pin, a pin beyond the head, or a pinned digest that differs).
+    /// </returns>
+    /// <exception cref="VaultFormatException">A rule does not hold (<see cref="FormatError.Tampered"/>).</exception>
+    public static LineageVerification Validate(Id16 vaultId, KeyBlock keyBlock, LineagePin? pin)
     {
         ArgumentNullException.ThrowIfNull(keyBlock);
+        return RunPinned(vaultId, keyBlock, pin);
+    }
+
+    /// <summary>Checks the structure of the lineage and no signature (the key block is byte-identical to a fully verified one).</summary>
+    /// <param name="vaultId">The vault identifier from the header.</param>
+    /// <param name="keyBlock">The parsed key block.</param>
+    /// <exception cref="VaultFormatException">A structural rule does not hold (<see cref="FormatError.Tampered"/>).</exception>
+    internal static void ValidateStructureOnly(Id16 vaultId, KeyBlock keyBlock)
+    {
+        ArgumentNullException.ThrowIfNull(keyBlock);
+        Run(vaultId, keyBlock, uint.MaxValue);
+    }
+
+    private static LineageVerification RunPinned(Id16 vaultId, KeyBlock keyBlock, LineagePin? pin)
+    {
+        var links = Structure(vaultId, keyBlock);
+        var verifiedUpTo = 0u;
+        if (pin is { Epoch: > 0 } && pin.Epoch <= links.Length
+            && LineageDigest.Compute(vaultId, links, pin.Epoch).AsSpan().SequenceEqual(pin.LineageDigest.Span))
+        {
+            verifiedUpTo = pin.Epoch;
+        }
+
+        VerifySignatures(vaultId, links, verifiedUpTo);
+        return verifiedUpTo == 0 ? LineageVerification.Full : LineageVerification.AfterPin;
+    }
+
+    private static void Run(Id16 vaultId, KeyBlock keyBlock, uint verifiedUpTo)
+    {
+        ArgumentNullException.ThrowIfNull(keyBlock);
+        VerifySignatures(vaultId, Structure(vaultId, keyBlock), verifiedUpTo);
+    }
+
+    /// <summary>Checks rules 1, 2, 4 and 5 and returns the links in ascending epoch order.</summary>
+    private static LineageLink[] Structure(Id16 vaultId, KeyBlock keyBlock)
+    {
         var core = keyBlock.Core;
         var links = keyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
 
@@ -44,20 +95,6 @@ public static class LineageValidator
                 throw Tampered("A link does not name the previous core digest.");
             }
 
-            var message = LinkMessage.Build(
-                vaultId,
-                link.Epoch,
-                link.CoreDigest,
-                link.EpochVerifyKey,
-                link.PrevCoreDigest,
-                link.ReId,
-                link.IdKeyCommit ?? Array.Empty<byte>());
-            var verifyKey = previous?.EpochVerifyKey ?? link.EpochVerifyKey;
-            if (!EpochKeyPair.Verify(verifyKey, message, link.LinkSignature))
-            {
-                throw Tampered("A link signature does not verify.");
-            }
-
             previous = link;
         }
 
@@ -77,6 +114,35 @@ public static class LineageValidator
         if (last.ReId != core.ReId || !commitsMatch)
         {
             throw Tampered("The last link's re-ID fields do not match the core.");
+        }
+
+        return links;
+    }
+
+    /// <summary>Verifies the signature of every link whose epoch is above <paramref name="verifiedUpTo"/>.</summary>
+    private static void VerifySignatures(Id16 vaultId, LineageLink[] links, uint verifiedUpTo)
+    {
+        LineageLink? previous = null;
+        foreach (var link in links)
+        {
+            if (link.Epoch > verifiedUpTo)
+            {
+                var message = LinkMessage.Build(
+                    vaultId,
+                    link.Epoch,
+                    link.CoreDigest,
+                    link.EpochVerifyKey,
+                    link.PrevCoreDigest,
+                    link.ReId,
+                    link.IdKeyCommit ?? Array.Empty<byte>());
+                var verifyKey = previous?.EpochVerifyKey ?? link.EpochVerifyKey;
+                if (!EpochKeyPair.Verify(verifyKey, message, link.LinkSignature))
+                {
+                    throw Tampered("A link signature does not verify.");
+                }
+            }
+
+            previous = link;
         }
     }
 

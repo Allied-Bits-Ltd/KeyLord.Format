@@ -960,6 +960,54 @@ public class SaveTests
         Assert.Single(stateObject.Info.Ancestors);
     }
 
+    [Fact]
+    public void Save_AfterPinnedRead_RefusedLineageNotVerified_ThenVerifyLineage_Saves()
+    {
+        using var tv = TestVaults.Build(new TestVaultOptions { ReIdThirdEpoch = true });
+        using var vault = OpenPinned(tv, 3);
+        Assert.False(vault.IsLineageFullyVerified);
+        AssertRefused(EditRefusal.LineageNotVerified, vault, vault.BeginChanges());
+        var path = Path.Combine(Path.GetTempPath(), "kl-pinned-" + Guid.NewGuid().ToString("N") + ".vault");
+        try
+        {
+            var ex = Assert.Throws<EditRefusedException>(() => vault.SaveToFile(vault.BeginChanges(), TestVaults.Writer(), path));
+            Assert.Equal(EditRefusal.LineageNotVerified, ex.Reason);
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        vault.VerifyLineage();
+        Assert.True(vault.IsLineageFullyVerified);
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges()));
+        Assert.Equal(2, reopened.Manifest.Revision);
+    }
+
+    [Fact]
+    public void VerifyLineage_TamperedOldSignature_Throws_SaveStillRefused()
+    {
+        using var tv = TestVaults.Build(new TestVaultOptions { ReIdThirdEpoch = true });
+        var signature = tv.KeyBlock.Lineage.Single(static l => l.Epoch == 1).LinkSignature;
+        tv.KeyBlockBytes[tv.KeyBlockBytes.AsSpan().IndexOf(signature) + 5] ^= 0x01;
+        using var vault = OpenPinned(tv, 3);
+        Assert.False(vault.IsLineageFullyVerified);
+        var ex = Assert.Throws<VaultFormatException>(() => vault.VerifyLineage());
+        Assert.Equal(FormatError.Tampered, ex.Category);
+        Assert.False(vault.IsLineageFullyVerified);
+        AssertRefused(EditRefusal.LineageNotVerified, vault, vault.BeginChanges());
+    }
+
+    private static UnlockedVault OpenPinned(TestVault tv, uint epoch)
+    {
+        var links = tv.KeyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
+        var pin = new LineagePin(epoch, LineageDigest.Compute(tv.Header.VaultId, links, epoch));
+        var locked = VaultFile.ReadLocked(new MemoryStream(tv.ToBytes()), pin);
+        Assert.Equal(LineageVerification.AfterPin, locked.KeyBlock.LineageVerification);
+        return locked.UnlockWithPassphrase(FirstPassphraseSlot(locked), TestVaults.Passphrase, CachedKdf);
+    }
+
     private static UnlockedVault Open(byte[] file)
     {
         var locked = VaultFile.ReadLocked(new MemoryStream(file), TestVaults.Context("save tests"));

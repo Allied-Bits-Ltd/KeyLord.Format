@@ -46,7 +46,8 @@ public sealed class LockedVault
     /// <param name="keyBlockBytes">The key block bytes.</param>
     /// <param name="keyBlock">The parsed key block, its lineage validated.</param>
     /// <param name="context">The randomness and clock handed to the unlocked vault.</param>
-    internal LockedVault(Stream source, VaultHeader header, byte[] headerBytes, byte[] keyBlockBytes, KeyBlock keyBlock, VaultContext context)
+    /// <param name="verification">How much of the lineage was verified.</param>
+    internal LockedVault(Stream source, VaultHeader header, byte[] headerBytes, byte[] keyBlockBytes, KeyBlock keyBlock, VaultContext context, LineageVerification verification)
     {
         _source = source;
         Header = header;
@@ -54,7 +55,7 @@ public sealed class LockedVault
         _keyBlockBytes = keyBlockBytes;
         _keyBlock = keyBlock;
         _context = context;
-        KeyBlock = new KeyBlockSummary(header, keyBlock);
+        KeyBlock = new KeyBlockSummary(header, headerBytes, keyBlockBytes, keyBlock, verification);
     }
 
     private enum State
@@ -376,7 +377,7 @@ public sealed class LockedVault
         var recipients = CheckRecipients(objects);
         CheckReIdHistory(objects);
         var tree = UnlockedVault.BuildTree(objects);
-        return new UnlockedVault(Header, _headerBytes, _keyBlockBytes, _keyBlock, keys, manifest, sealedObjects, objects, quarantined, recipients, tree, _context);
+        return new UnlockedVault(Header, _headerBytes, _keyBlockBytes, _keyBlock, KeyBlock, keys, manifest, sealedObjects, objects, quarantined, recipients, tree, _context);
     }
 
     private IReadOnlyList<RecipientInfo> CheckRecipients(List<VaultObject> objects)

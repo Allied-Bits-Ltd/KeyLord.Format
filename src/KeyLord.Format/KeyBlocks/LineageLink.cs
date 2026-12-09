@@ -27,8 +27,8 @@ public sealed record LineageLink(
     /// <summary>Gets the ignorable elements of the link this reader does not understand; they are re-emitted unchanged.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; init; } = Array.Empty<TlvElement>();
 
-    /// <summary>Gets the fields that decide link equality; the signature is not among them.</summary>
-    public LinkIdentity Identity => new(Epoch, CoreDigest, EpochVerifyKey, PrevCoreDigest);
+    /// <summary>Gets the six fields that decide link equality, the ones the lineage digest covers; the signature is not among them.</summary>
+    public LinkIdentity Identity => new(Epoch, CoreDigest, EpochVerifyKey, PrevCoreDigest, ReId, IdKeyCommit);
 
     /// <summary>Creates a link and signs its link message.</summary>
     /// <param name="vaultId">The vault identifier.</param>

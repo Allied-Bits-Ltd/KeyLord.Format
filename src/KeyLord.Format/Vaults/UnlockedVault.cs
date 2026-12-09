@@ -42,12 +42,14 @@ public sealed class UnlockedVault : IDisposable
     private Dictionary<Id16, VaultObject> _byId;
     private HashSet<Id16> _sealedIds;
     private bool _disposed;
+    private volatile bool _lineageVerified;
 
     /// <summary>Initializes a new instance of the <see cref="UnlockedVault"/> class. It only stores state; every check runs before.</summary>
     /// <param name="header">The header.</param>
     /// <param name="headerBytes">The encoded 32-byte header.</param>
     /// <param name="keyBlockBytes">The encoded key block.</param>
     /// <param name="keyBlock">The parsed key block.</param>
+    /// <param name="keyBlockSummary">The public summary of the key block, which records how much of the lineage was verified.</param>
     /// <param name="keys">The keys of the current epoch; this instance takes ownership of them.</param>
     /// <param name="manifest">The manifest, with its unknown elements.</param>
     /// <param name="sealedInOrder">The sealed objects in file order, the manifest excluded.</param>
@@ -61,6 +63,7 @@ public sealed class UnlockedVault : IDisposable
         byte[] headerBytes,
         byte[] keyBlockBytes,
         KeyBlock keyBlock,
+        KeyBlockSummary keyBlockSummary,
         VaultKeys keys,
         Manifest manifest,
         IReadOnlyList<SealedObject> sealedInOrder,
@@ -84,7 +87,8 @@ public sealed class UnlockedVault : IDisposable
         Context = context;
         _byId = objects.ToDictionary(static o => o.ObjectId);
         _sealedIds = sealedInOrder.Select(static s => s.ObjectId).ToHashSet();
-        _keyBlockSummary = new KeyBlockSummary(header, keyBlock);
+        _keyBlockSummary = keyBlockSummary;
+        _lineageVerified = keyBlockSummary.LineageVerification != LineageVerification.AfterPin;
         _deviceStates = StatesOf(objects);
     }
 
@@ -111,6 +115,21 @@ public sealed class UnlockedVault : IDisposable
     /// <summary>Gets the public data of the key block, as the trust store pins it.</summary>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
     public KeyBlockSummary KeyBlockSummary => Live(_keyBlockSummary);
+
+    /// <summary>
+    /// Gets a value indicating whether every link signature of the lineage has been verified, now or earlier: true after
+    /// <see cref="LineageVerification.Full"/> and <see cref="LineageVerification.PreviouslyVerified"/>, after a new vault was
+    /// created, and after <see cref="VerifyLineage"/> succeeded. A save is refused while it is false.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public bool IsLineageFullyVerified
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _lineageVerified;
+        }
+    }
 
     /// <summary>Gets the epoch recipients, verified against the slots, one per slot in slot order.</summary>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
@@ -232,6 +251,21 @@ public sealed class UnlockedVault : IDisposable
         var result = SaveEngine.Build(this, changes, writer, options ?? new SaveOptions());
         AtomicFileWriter.Write(path, stream => Write(stream, result), writeOptions);
         Commit(result, changes);
+    }
+
+    /// <summary>
+    /// Verifies every link signature of the lineage, which a read after a pinned head skipped. On success
+    /// <see cref="IsLineageFullyVerified"/> becomes true. It is safe to call from another thread: it reads only the immutable key
+    /// block, and the flag is volatile.
+    /// </summary>
+    /// <exception cref="VaultFormatException">A rule or a signature does not hold (<see cref="FormatError.Tampered"/>); the flag stays false.</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public void VerifyLineage()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var keyBlock = _keyBlock;
+        LineageValidator.Validate(_header.VaultId, keyBlock);
+        _lineageVerified = true;
     }
 
     /// <summary>Finds an object that authenticated and decoded.</summary>

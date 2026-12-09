@@ -91,6 +91,11 @@ internal sealed class SaveEngine
             throw new ArgumentException("The change set belongs to another vault.", nameof(changes));
         }
 
+        if (!vault.IsLineageFullyVerified)
+        {
+            throw new EditRefusedException(EditRefusal.LineageNotVerified);
+        }
+
         if (changes.IsSaved)
         {
             throw new InvalidOperationException("The change set has already been saved; begin a new one.");
