@@ -22,7 +22,8 @@ internal static class ShardSalvage
     /// <summary>
     /// Returns every entry of the first root <c>Body</c> that parses on its own: a container with exactly one well-formed
     /// <c>ObjectId</c> (ObjectRef), <c>FinalChangeId</c> (ChangeRef) and <c>DeletedAt</c> (Timestamp), whose object identifier
-    /// starts with <paramref name="shard"/>. Unknown elements are dropped, and so are later entries for an object already found.
+    /// starts with <paramref name="shard"/>. Unknown elements are dropped. Different entries for one object resolve to the
+    /// greatest by <c>DeletedAt</c>, then <c>FinalChangeId</c>, at the place of the first.
     /// </summary>
     /// <param name="plaintext">The plaintext of the damaged version, which passed AEAD.</param>
     /// <param name="shard">The shard number.</param>
@@ -35,7 +36,7 @@ internal static class ShardSalvage
             return result;
         }
 
-        var seen = new HashSet<Id16>();
+        var positions = new Dictionary<Id16, int>();
         var reader = new TlvReader(body);
         while (true)
         {
@@ -57,10 +58,17 @@ internal static class ShardSalvage
             if (header.Tag == EntryTag
                 && header.Type == TlvType.Container
                 && TryParseEntry(value, out var entry)
-                && FirstByte(entry.ObjectId) == shard
-                && seen.Add(entry.ObjectId))
+                && FirstByte(entry.ObjectId) == shard)
             {
-                result.Add(entry);
+                if (positions.TryGetValue(entry.ObjectId, out var at))
+                {
+                    result[at] = DeletedEntryOrder.Greater(result[at], entry);
+                }
+                else
+                {
+                    positions[entry.ObjectId] = result.Count;
+                    result.Add(entry);
+                }
             }
         }
 

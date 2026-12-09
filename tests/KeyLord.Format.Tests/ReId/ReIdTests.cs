@@ -258,6 +258,175 @@ public class ReIdTests
     }
 
     [Fact]
+    public void MapInPlace_RefInsideBytes_NotMapped()
+    {
+        using var map = NewMap();
+        var sibling = Obj(1);
+        var hidden = IdEl(0x0001, TlvType.ObjectRef, Obj(2));
+
+        byte[] Build(Id16 s) => Concat(
+            Info(ObjectKind.Record),
+            El(0x0002, TlvType.Container, El(0x8001, TlvType.Bytes, hidden), El(0x8002, TlvType.String, hidden.Take(3).ToArray()), IdEl(0x8003, TlvType.ObjectRef, s)),
+            El(0xFFFF, TlvType.Bytes, new byte[1]));
+
+        var actual = Build(sibling);
+        ReIdRewriter.MapInPlace(actual, map);
+
+        Assert.Equal(Build(map.MapId(sibling)), actual);
+    }
+
+    [Fact]
+    public void MapInPlace_ValueFaultsInContainer_StillWalked()
+    {
+        using var map = NewMap();
+        var inner = Obj(1);
+        var change = Change(2);
+
+        // Wrong fixed lengths, a Bool of 2 and invalid UTF-8 are value faults, not structural ones.
+        byte[] Build(Func<Id16, Id16> o, Func<Id16, Id16> c) => Concat(
+            Info(ObjectKind.Record),
+            El(
+                0x0002,
+                TlvType.Container,
+                El(
+                    0x0015,
+                    TlvType.Container,
+                    El(0x0001, TlvType.Int64, new byte[3]),
+                    El(0x0002, TlvType.Bool, new byte[] { 2 }),
+                    El(0x0003, TlvType.String, new byte[] { 0xC3, 0x28 }),
+                    El(0x0004, TlvType.Timestamp, new byte[9]),
+                    IdEl(0x0005, TlvType.ObjectRef, o(inner)),
+                    El(0x0006, TlvType.Container, IdEl(0x0001, TlvType.ChangeRef, c(change))))),
+            El(0xFFFF, TlvType.Bytes, new byte[1]));
+
+        var actual = Build(static x => x, static x => x);
+        ReIdRewriter.MapInPlace(actual, map);
+
+        Assert.Equal(Build(map.MapId, map.MapChange), actual);
+    }
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(17)]
+    public void MapInPlace_RefNot16Bytes_Unchanged(int length)
+    {
+        using var map = NewMap();
+        var sibling = Change(1);
+        var odd = TestBytes.Seq(1, length);
+
+        byte[] Build(Id16 s) => Concat(
+            Info(ObjectKind.Record),
+            El(0x0002, TlvType.Container, El(0x8001, TlvType.ObjectRef, odd), El(0x8002, TlvType.ChangeRef, odd), IdEl(0x8003, TlvType.ChangeRef, s)),
+            El(0xFFFF, TlvType.Bytes, new byte[1]));
+
+        var actual = Build(sibling);
+        ReIdRewriter.MapInPlace(actual, map);
+
+        Assert.Equal(Build(map.MapChange(sibling)), actual);
+    }
+
+    [Fact]
+    public void MapInPlace_BrokenNestedContainer_LeftWhole_ParentAndSiblingsWalked()
+    {
+        using var map = NewMap();
+        var before = Obj(1);
+        var after = Change(2);
+        var parentRef = Obj(3);
+
+        // A child whose type byte is undefined (0x0A) makes its container structurally broken; the ref before it stays too.
+        var broken = Concat(IdEl(0x0001, TlvType.ObjectRef, Obj(4)), new byte[] { 0x02, 0x00, 0x0A, 0, 0, 0, 0 });
+
+        byte[] Build(Func<Id16, Id16> o, Func<Id16, Id16> c) => Concat(
+            Info(ObjectKind.Record, IdEl(0x0006, TlvType.ObjectRef, o(parentRef))),
+            El(
+                0x0002,
+                TlvType.Container,
+                IdEl(0x8001, TlvType.ObjectRef, o(before)),
+                El(0x8002, TlvType.Container, El(0x0001, TlvType.Container, broken)),
+                IdEl(0x8003, TlvType.ChangeRef, c(after))),
+            El(0xFFFF, TlvType.Bytes, new byte[1]));
+
+        var actual = Build(static x => x, static x => x);
+        ReIdRewriter.MapInPlace(actual, map);
+
+        Assert.Equal(Build(map.MapId, map.MapChange), actual);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rebuild_DuplicateEntriesAcrossInputs_GreatestDeletedAtThenFinalChange(bool reversed)
+    {
+        using var map = NewMap();
+        var x = Obj(0x11, 1);
+        var y = Obj(0x11, 2);
+        var a = Input(Change(1), 3, DeviceA, 100, Entry(x, Change(50), 20), Entry(y, Change(60), 7));
+        var b = Input(Change(2), 4, DeviceB, 100, Entry(x, Change(51), 10), Entry(y, Change(61), 7));
+        var greaterYFinal = new[] { map.MapChange(Change(60)), map.MapChange(Change(61)) }.Max();
+
+        var result = ShardRebuilder.Rebuild(reversed ? [b, a] : [a, b], [], Now, Created, map, NoDerived);
+
+        var entries = result.SelectMany(static r => r.Body.Entries).ToDictionary(static e => e.ObjectId);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(new VaultTimestamp(20), entries[map.MapId(x)].DeletedAt);
+        Assert.Equal(map.MapChange(Change(50)), entries[map.MapId(x)].FinalChangeId);
+        Assert.Equal(greaterYFinal, entries[map.MapId(y)].FinalChangeId);
+    }
+
+    [Fact]
+    public void Rebuild_NewEntryGreaterThanInputEntry_ReplacesIt_ChangedAtNow()
+    {
+        using var map = NewMap();
+        var x = Obj(0x11, 1);
+        var input = Input(Change(1), 3, DeviceA, 100, Entry(x, Change(50), 20));
+        var added = Entry(x, Change(51), 30);
+
+        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [added], Now, Created, map, NoDerived));
+
+        var entry = Assert.Single(shard.Body.Entries);
+        Assert.Equal(new VaultTimestamp(30), entry.DeletedAt);
+        Assert.Equal(map.MapChange(Change(51)), entry.FinalChangeId);
+        Assert.Equal(Now, shard.ChangedAt);
+    }
+
+    [Fact]
+    public void Rebuild_NewEntrySmallerThanInputEntry_Ignored_ChangedAtFromInputs()
+    {
+        using var map = NewMap();
+        var x = Obj(0x11, 1);
+        var input = Input(Change(1), 3, DeviceA, 100, Entry(x, Change(50), 20));
+
+        var shard = Assert.Single(ShardRebuilder.Rebuild([input], [Entry(x, Change(51), 10)], Now, Created, map, NoDerived));
+
+        Assert.Equal(new VaultTimestamp(20), Assert.Single(shard.Body.Entries).DeletedAt);
+        Assert.Equal(new VaultTimestamp(100), shard.ChangedAt);
+    }
+
+    [Fact]
+    public void Damaged_SalvageReplacesEntryWithGreater_DamagedIsInput()
+    {
+        var e1 = Entry(Obj(0x11, 1), Change(50), 10);
+        var valid = Input(Change(1), 6, DeviceA, 1000, e1);
+        var later = e1 with { DeletedAt = new VaultTimestamp(11) };
+
+        var input = ShardInput.Damaged(Change(7), valid, [later], NoDerived);
+
+        Assert.Equal(Change(7), input.ChangeId);
+        Assert.Equal(new[] { later }, input.Entries.ToArray());
+    }
+
+    [Fact]
+    public void Damaged_SalvageHoldsSmallerDuplicate_ValidIsInput()
+    {
+        var e1 = Entry(Obj(0x11, 1), Change(50), 10);
+        var valid = Input(Change(1), 6, DeviceA, 1000, e1);
+
+        var input = ShardInput.Damaged(Change(7), valid, [e1 with { DeletedAt = new VaultTimestamp(9) }], NoDerived);
+
+        Assert.Same(valid, input);
+    }
+
+    [Fact]
     public void Rebuild_EntriesMoveToNewFirstByte_SortedByMappedId()
     {
         using var map = NewMap();
@@ -494,7 +663,7 @@ public class ReIdTests
         var e2 = Entry(Obj(0x11, 2), Change(51), 11);
         var valid = Input(Change(1), 6, DeviceA, 1000, e1);
 
-        var input = ShardInput.Damaged(Change(7), valid, [e1 with { DeletedAt = new VaultTimestamp(99) }, e2], NoDerived);
+        var input = ShardInput.Damaged(Change(7), valid, [e1 with { DeletedAt = new VaultTimestamp(9) }, e2], NoDerived);
 
         Assert.Equal(Change(7), input.ChangeId);
         Assert.Equal(6, input.Lamport);

@@ -245,7 +245,8 @@ internal sealed partial class SaveEngine
 
     /// <summary>
     /// Rebuilds a damaged shard from the last valid version this device holds, what was recovered from the damaged version and
-    /// the new entries, in that order of precedence. Unknown elements are dropped. No value of the damaged version is used
+    /// the new entries. Different entries for one object resolve to the greatest by <c>DeletedAt</c>, then
+    /// <c>FinalChangeId</c>, whatever their source. Unknown elements are dropped. No value of the damaged version is used
     /// except its change identifier, which becomes the first ancestor.
     /// </summary>
     private VaultObject RepairShard(DamagedShard damage, IReadOnlyList<DeletedEntry> newEntries)
@@ -260,7 +261,7 @@ internal sealed partial class SaveEngine
         var entries = new Dictionary<Id16, DeletedEntry>();
         foreach (var entry in heldEntries.Concat(damage.Recovered).Concat(newEntries))
         {
-            entries.TryAdd(entry.ObjectId, new DeletedEntry(entry.ObjectId, entry.FinalChangeId, entry.DeletedAt));
+            DeletedEntryOrder.Merge(entries, new DeletedEntry(entry.ObjectId, entry.FinalChangeId, entry.DeletedAt));
         }
 
         // Lamport from valid versions only: a quarantined version's value may be anything a member chose. A version over the
@@ -282,29 +283,34 @@ internal sealed partial class SaveEngine
         return version;
     }
 
-    /// <summary>Adds entries to a valid shard; returns null when nothing is added, so that the shard is copied verbatim.</summary>
+    /// <summary>
+    /// Adds entries to a valid shard. A new entry for an object already listed replaces the stored one only when it is greater
+    /// by <c>DeletedAt</c>, then <c>FinalChangeId</c>. Returns null when nothing is added or replaced, so that the shard is copied
+    /// verbatim.
+    /// </summary>
     private VaultObject? ExtendShard(byte shard, IReadOnlyList<DeletedEntry> newEntries)
     {
         var shardId = DerivedIds.DeletedShard(_keys, shard);
         var stored = _stored.GetValueOrDefault(shardId);
         var existing = stored?.Body as DeletedSetShardBody;
-        var entries = existing?.Entries.ToList() ?? [];
-        var present = entries.Select(static e => e.ObjectId).ToHashSet();
-        var count = entries.Count;
-        foreach (var entry in newEntries)
+        var merged = new Dictionary<Id16, DeletedEntry>();
+        foreach (var entry in existing?.Entries ?? [])
         {
-            if (present.Add(entry.ObjectId))
-            {
-                entries.Add(entry);
-            }
+            merged[entry.ObjectId] = entry;
         }
 
-        if (entries.Count == count)
+        var changed = false;
+        foreach (var entry in newEntries)
+        {
+            changed |= DeletedEntryOrder.Merge(merged, entry);
+        }
+
+        if (!changed)
         {
             return null;
         }
 
-        entries.Sort(static (a, b) => a.ObjectId.CompareTo(b.ObjectId));
+        var entries = merged.Values.OrderBy(static e => e.ObjectId).ToList();
         var body = existing is null ? new DeletedSetShardBody(entries) : existing with { Entries = entries };
         return Seal(stored, shardId, ObjectKind.DeletedSetShard, body, stored?.Info.Parent, clampLamport: true);
     }

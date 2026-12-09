@@ -23,6 +23,8 @@ public class RepairTests
 
     private static readonly VaultTimestamp Earlier = new(1_700_000_000_000);
 
+    private static readonly VaultTimestamp Later = new(Now.UnixMilliseconds + 86_400_000L);
+
     private static readonly Id16 OtherDevice = Id16.Parse("d0d0d0d0-0000-4000-8000-000000000002");
 
     [Fact]
@@ -33,7 +35,9 @@ public class RepairTests
         var chunk = IdStartingWith(Shard, 1);
         var (attachment, _) = AddAttachment(tv, record, chunk);
         var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
-        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard), new DeletedSetShardBody([new DeletedEntry(chunk, IdStartingWith(0x99, 1), Earlier)])));
+
+        // The stored entry is greater than the one the deletion adds (a later DeletedAt), so nothing changes.
+        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard), new DeletedSetShardBody([new DeletedEntry(chunk, IdStartingWith(0x99, 1), Later)])));
         tv.RefreshDeviceState();
         using var vault = Open(tv.ToBytes());
         var before = SealedBytes(vault, shardId);
@@ -48,6 +52,68 @@ public class RepairTests
         Assert.Equal(before, SealedBytes(reopened, shardId));
         Assert.Null(reopened.Find(chunk));
         Assert.Equal(ObjectKind.Tombstone, reopened.Find(attachment)!.Kind);
+    }
+
+    [Fact]
+    public void Save_ShardEntryReplacedByGreaterNewEntry_NewChangeWritten()
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var chunk = IdStartingWith(Shard, 1);
+        var (attachment, _) = AddAttachment(tv, record, chunk);
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        tv.Put(tv.Seal(shardId, tv.Info(ObjectKind.DeletedSetShard), new DeletedSetShardBody([new DeletedEntry(chunk, IdStartingWith(0x99, 1), Earlier)])));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var chunkChange = vault.Find(chunk)!.ChangeId;
+
+        var changes = vault.BeginChanges();
+        changes.Delete(attachment);
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        Assert.Contains(report.Written, w => w.ObjectId == shardId);
+        using var reopened = Open(bytes);
+        Assert.Equal(new[] { new DeletedEntry(chunk, chunkChange, Now) }, Entries(reopened, shardId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Save_RepairedShard_DuplicateAcrossHeldAndSalvaged_GreatestKept(bool heldIsGreater)
+    {
+        using var tv = TestVaults.Build();
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        var x = IdStartingWith(Shard, 1);
+        var small = new DeletedEntry(x, IdStartingWith(0x99, 1), Earlier);
+        var great = new DeletedEntry(x, IdStartingWith(0x99, 2), Later);
+        var (held, salvaged) = heldIsGreater ? (great, small) : (small, great);
+        var plaintext = ShardPlaintext(tv.Info(ObjectKind.DeletedSetShard, lamport: 5, deviceId: OtherDevice), [EntryElement(salvaged), ShortObjectIdEntry()]);
+        tv.Put(tv.SealPlaintext(shardId, plaintext));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        Assert.Single(vault.Quarantined);
+        var options = new SaveOptions { LastValidShard = s => s == Shard ? new HeldShardVersion(IdStartingWith(0x77, 1), [held]) : null };
+
+        var (bytes, _) = SaveWithReport(vault, vault.BeginChanges(), options: options);
+
+        using var reopened = Open(bytes);
+        Assert.Equal(new[] { great }, Entries(reopened, shardId));
+    }
+
+    [Fact]
+    public void ShardSalvage_DuplicateEntries_GreatestKept()
+    {
+        var x = IdStartingWith(Shard, 1);
+        var y = IdStartingWith(Shard, 2);
+        var small = new DeletedEntry(x, IdStartingWith(0x99, 9), Earlier);
+        var great = new DeletedEntry(x, IdStartingWith(0x99, 1), Later);
+        var sameTimeSmall = new DeletedEntry(y, IdStartingWith(0x99, 1), Earlier);
+        var sameTimeGreat = new DeletedEntry(y, IdStartingWith(0x99, 2), Earlier);
+        var plaintext = TlvEncoder.Encode([TlvElement.OfContainer(
+            0x0002,
+            [EntryElement(small), EntryElement(sameTimeGreat), EntryElement(great), EntryElement(sameTimeSmall)])]);
+
+        Assert.Equal(new[] { great, sameTimeGreat }, ShardSalvage.Entries(plaintext, Shard));
     }
 
     [Fact]

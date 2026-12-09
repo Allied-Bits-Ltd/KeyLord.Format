@@ -18,7 +18,8 @@ internal static class ShardRebuilder
     /// <param name="inputs">The old shards, unmapped: valid versions and one input per damaged shard (see <see cref="ShardInput.Damaged"/>).</param>
     /// <param name="newEntries">
     /// Entries added at this ChangeProtection, unmapped (consented deletions of quarantined content objects, chunks of deleted
-    /// attachments). They contribute entries but no inputs; an object already listed by an input keeps that input's entry.
+    /// attachments). They contribute entries but no inputs. Different entries for one object, from inputs or new entries,
+    /// resolve to the greatest by <c>DeletedAt</c>, then mapped <c>FinalChangeId</c>.
     /// </param>
     /// <param name="now">The time stamp of a rebuilt shard that receives new entries or has no inputs.</param>
     /// <param name="coreCreated">
@@ -82,13 +83,12 @@ internal static class ShardRebuilder
             }
         }
 
-        // New entries never displace an input's entry; among themselves the same order-free rule applies.
         var added = new Dictionary<Id16, DeletedEntry>();
         foreach (var entry in newEntries)
         {
             if (Mapped(entry ?? throw new ArgumentException("A new entry is null.", nameof(newEntries)), map, derivedIds) is { } mapped)
             {
-                added[mapped.ObjectId] = added.TryGetValue(mapped.ObjectId, out var other) ? Preferred(other, mapped) : mapped;
+                DeletedEntryOrder.Merge(added, mapped);
             }
         }
 
@@ -112,18 +112,6 @@ internal static class ShardRebuilder
         return derivedIds.Contains(entry.ObjectId)
             ? null
             : new DeletedEntry(map.MapId(entry.ObjectId), map.MapChange(entry.FinalChangeId), entry.DeletedAt);
-    }
-
-    /// <summary>Chooses between two entries for the same object without regard to their order: the smaller final change, then the earlier time.</summary>
-    private static DeletedEntry Preferred(DeletedEntry a, DeletedEntry b)
-    {
-        var order = a.FinalChangeId.CompareTo(b.FinalChangeId);
-        if (order == 0)
-        {
-            order = a.DeletedAt.UnixMilliseconds.CompareTo(b.DeletedAt.UnixMilliseconds);
-        }
-
-        return order <= 0 ? a : b;
     }
 
     private static byte FirstByte(Id16 id)
@@ -157,13 +145,15 @@ internal static class ShardRebuilder
         }
 
         /// <summary>Adds an entry of an input.</summary>
-        public void Offer(DeletedEntry entry)
-            => _entries[entry.ObjectId] = _entries.TryGetValue(entry.ObjectId, out var other) ? Preferred(other, entry) : entry;
+        public void Offer(DeletedEntry entry) => DeletedEntryOrder.Merge(_entries, entry);
 
-        /// <summary>Adds a new entry unless an input lists the object.</summary>
+        /// <summary>
+        /// Adds a new entry after every input entry is in. The shard receives it when it is added or replaces a smaller input
+        /// entry; a new entry that loses to an input entry changes nothing.
+        /// </summary>
         public void AddNew(DeletedEntry entry)
         {
-            if (_entries.TryAdd(entry.ObjectId, entry))
+            if (DeletedEntryOrder.Merge(_entries, entry))
             {
                 _receivesNew = true;
             }

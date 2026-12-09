@@ -14,10 +14,11 @@ internal sealed record ShardInput(Id16 ChangeId, long Lamport, Id16 DeviceId, Va
 {
     /// <summary>
     /// Builds the one input that stands for a damaged shard (quarantined, over the unknown-data limit, or squatted). No
-    /// intermediate repaired version is built: its entries are those of the last valid version held, then every salvaged entry
-    /// for an object not already listed; its change identifier is the damaged version's; its Lamport and time stamp are those
+    /// intermediate repaired version is built: its entries are those of the last valid version held merged with every salvaged
+    /// entry, where different entries for one object resolve to the greatest by <c>DeletedAt</c>, then <c>FinalChangeId</c>; its
+    /// change identifier is the damaged version's; its Lamport and time stamp are those
     /// of the last valid version held (0 and none without one); its device is the nil UUID. When the salvage adds no entry
-    /// beyond the last valid version, that valid version itself is the input, so a device holding the damaged shard and one
+    /// beyond the last valid version (none added and none replaced), that valid version itself is the input, so a device holding the damaged shard and one
     /// holding only the valid version rebuild the same shard.
     /// </summary>
     /// <param name="damagedChangeId">The change identifier of the damaged version.</param>
@@ -32,30 +33,29 @@ internal sealed record ShardInput(Id16 ChangeId, long Lamport, Id16 DeviceId, Va
     {
         ArgumentNullException.ThrowIfNull(salvaged);
         ArgumentNullException.ThrowIfNull(derivedIds);
-        var entries = new List<DeletedEntry>();
-        var listed = new HashSet<Id16>();
+        var entries = new Dictionary<Id16, DeletedEntry>();
         foreach (var entry in lastValid?.Entries ?? [])
         {
-            if (entry is not null && listed.Add(entry.ObjectId))
+            if (entry is not null)
             {
-                entries.Add(entry);
+                DeletedEntryOrder.Merge(entries, entry);
             }
         }
 
-        var validCount = entries.Count;
+        var changed = false;
         foreach (var entry in salvaged)
         {
-            if (entry is not null && !derivedIds.Contains(entry.ObjectId) && listed.Add(entry.ObjectId))
+            if (entry is not null && !derivedIds.Contains(entry.ObjectId))
             {
-                entries.Add(entry);
+                changed |= DeletedEntryOrder.Merge(entries, entry);
             }
         }
 
-        if (lastValid is not null && entries.Count == validCount)
+        if (lastValid is not null && !changed)
         {
             return lastValid;
         }
 
-        return new ShardInput(damagedChangeId, lastValid?.Lamport ?? 0, Id16.Nil, lastValid?.ChangedAt, entries);
+        return new ShardInput(damagedChangeId, lastValid?.Lamport ?? 0, Id16.Nil, lastValid?.ChangedAt, entries.Values.OrderBy(static e => e.ObjectId).ToArray());
     }
 }
