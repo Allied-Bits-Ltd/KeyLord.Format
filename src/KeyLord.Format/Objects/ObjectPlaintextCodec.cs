@@ -93,6 +93,25 @@ public static class ObjectPlaintextCodec
             throw new ArgumentException("The body must be a container with tag 0x0002.", nameof(body));
         }
 
+        var root = new List<TlvElement> { InfoElement(info), body };
+        if (unknownRootElements is not null)
+        {
+            foreach (var element in unknownRootElements)
+            {
+                root.Add(element ?? throw new ArgumentException("An unknown root element is null.", nameof(unknownRootElements)));
+            }
+        }
+
+        return root;
+    }
+
+    /// <summary>Builds the <c>0x0001 ObjectInfo</c> element exactly as <see cref="Encode"/> writes it.</summary>
+    /// <param name="info">The common header.</param>
+    /// <returns>The element; encoded alone, it gives the complete element bytes that deterministic change identifiers hash.</returns>
+    /// <exception cref="ArgumentException">The header breaks a format rule.</exception>
+    internal static TlvElement InfoElement(ObjectInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
         if (info.Kind <= 0)
         {
             throw new ArgumentException("The Kind must be positive.", nameof(info));
@@ -149,16 +168,7 @@ public static class ObjectPlaintextCodec
 
         infoChildren.AddRange(info.UnknownElements ?? []);
 
-        var root = new List<TlvElement> { TlvElement.OfContainer(InfoTag, infoChildren), body };
-        if (unknownRootElements is not null)
-        {
-            foreach (var element in unknownRootElements)
-            {
-                root.Add(element ?? throw new ArgumentException("An unknown root element is null.", nameof(unknownRootElements)));
-            }
-        }
-
-        return root;
+        return TlvElement.OfContainer(InfoTag, infoChildren);
     }
 
     /// <summary>Decodes an object plaintext and reports why it failed.</summary>

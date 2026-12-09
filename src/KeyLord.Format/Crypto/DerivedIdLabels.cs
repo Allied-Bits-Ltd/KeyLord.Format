@@ -29,6 +29,17 @@ internal static class DerivedIdLabels
         return label;
     }
 
+    /// <summary>Gets the label from which re-ID maps an object identifier.</summary>
+    /// <param name="objectId">The object identifier before the re-ID.</param>
+    /// <returns>The label bytes: <c>"KLREID4"</c> followed by the identifier.</returns>
+    public static byte[] ReIdObject(Id16 objectId)
+    {
+        var label = new byte[23];
+        Encoding.ASCII.GetBytes("KLREID4", label);
+        objectId.WriteTo(label.AsSpan(7));
+        return label;
+    }
+
     /// <summary>Gets the label of the epoch recipients record. Each access returns a fresh array.</summary>
     public static byte[] EpochRecipients => Encoding.ASCII.GetBytes("KLRCP4");
 

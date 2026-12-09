@@ -10,6 +10,7 @@ using KeyLord.Format.IO;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.ReId;
 
 /// <summary>
 /// An open vault: its header, key block, manifest and objects, with the keys of the current epoch. Dispose it to lock the
@@ -338,6 +339,32 @@ public sealed class UnlockedVault : IDisposable
         }
 
         return cached.View.Contains(objectId);
+    }
+
+    /// <summary>
+    /// Returns the re-ID mapping of a re-ID epoch, built from that epoch's entry in the verified re-ID key history (Kind 9). The
+    /// caller maps its device-local state with it: pending edits, seen change identifiers, review items and UI state.
+    /// </summary>
+    /// <param name="epoch">A re-ID epoch of the lineage.</param>
+    /// <returns>The mapping; the caller disposes it, which wipes its copy of the ID key.</returns>
+    /// <exception cref="ArgumentException">The history has no entry for that epoch, or the entry does not match the lineage.</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public ReIdMap ReIdMapFor(uint epoch)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var history = _objects.FirstOrDefault(static o => o.Kind == ObjectKind.ReIdKeyHistory)?.Body as ReIdKeyHistoryBody;
+        var entry = history?.Entries.FirstOrDefault(e => e.Epoch == epoch)
+            ?? throw new ArgumentException("The re-ID key history has no entry for this epoch.", nameof(epoch));
+
+        // The history was checked against the lineage on open; the check is repeated because it is cheap.
+        var link = _keyBlock.Lineage.FirstOrDefault(l => l.Epoch == epoch && l.ReId);
+        if (link?.IdKeyCommit is not { } commit
+            || !CryptographicOperations.FixedTimeEquals(KeyDerivation.IdKeyCommit(entry.IdKey.Span), commit))
+        {
+            throw new ArgumentException("The re-ID key history entry does not match the lineage.", nameof(epoch));
+        }
+
+        return new ReIdMap(epoch, SecretBuffer.CopyOf(entry.IdKey.Span));
     }
 
     /// <summary>Tells whether the file holds an object with the given identifier, decoded or quarantined.</summary>
