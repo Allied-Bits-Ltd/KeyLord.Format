@@ -351,21 +351,44 @@ public static partial class BodyCodec
 
     private static GroupValue? ParseGroup(TlvElement raw, out MalformedGroupReason? fault)
     {
+        var parts = AnalyzeGroup(raw.Value, out var groupUnknown, out fault);
+        if (parts is null)
+        {
+            return null;
+        }
+
+        return new GroupValue(parts.Select(static part => new GroupPart(
+            First(part, PartIdTag)!.AsString(),
+            DecodeScalar(part.First(static c => IsValueTag(c.Tag)))!)
+        {
+            UnknownElements = part.Where(static c => c.Tag != PartIdTag && !IsValueTag(c.Tag)).Select(static c => c.Detach()).ToArray(),
+        }).ToArray())
+        {
+            UnknownElements = groupUnknown.Select(static c => c.Detach()).ToArray(),
+        };
+    }
+
+    /// <summary>
+    /// Checks a group's contents without copying or decoding any value: the elements it returns are views of the given bytes.
+    /// </summary>
+    /// <returns>The parts (their elements), or null when the group is malformed, with the reason in <paramref name="fault"/>.</returns>
+    private static List<List<TlvElement>>? AnalyzeGroup(ReadOnlyMemory<byte> value, out List<TlvElement> groupUnknown, out MalformedGroupReason? fault)
+    {
         fault = null;
-        if (raw.Value.Length > FormatLimits.MaxGroupLength)
+        groupUnknown = [];
+        if (value.Length > FormatLimits.MaxGroupLength)
         {
             fault = MalformedGroupReason.TooLarge;
             return null;
         }
 
-        var top = ParseLevel(raw.Value);
+        var top = ParseLevel(value);
         if (top is null)
         {
             fault = MalformedGroupReason.InvalidContent;
             return null;
         }
 
-        var groupUnknown = new List<TlvElement>();
         var parts = new List<List<TlvElement>>();
         var groupNested = false;
         foreach (var child in top)
@@ -419,15 +442,7 @@ public static partial class BodyCodec
             return null;
         }
 
-        return new GroupValue(parts.Select(static part => new GroupPart(
-            First(part, PartIdTag)!.AsString(),
-            DecodeScalar(part.First(static c => IsValueTag(c.Tag)))!)
-        {
-            UnknownElements = part.Where(static c => c.Tag != PartIdTag && !IsValueTag(c.Tag)).Select(static c => c.Detach()).ToArray(),
-        }).ToArray())
-        {
-            UnknownElements = groupUnknown.Select(static c => c.Detach()).ToArray(),
-        };
+        return parts;
     }
 
     private static MalformedGroupReason? FindGroupFault(List<List<TlvElement>> parts, bool groupNested)
@@ -581,13 +596,20 @@ public static partial class BodyCodec
     private static long GroupUnknownBytes(TlvElement field)
     {
         var group = field.Children.FirstOrDefault(static c => c.Tag == GroupTag);
-        if (group is null || DecodeGroup(group, inCustomField: false) is not GroupValue value)
+        if (group is null)
         {
             return 0;
         }
 
-        return value.UnknownElements.Sum(static e => (long)e.EncodedLength)
-            + value.Parts.Sum(static p => p.UnknownElements.Sum(static e => (long)e.EncodedLength));
+        // Only views of the bytes are used here: nothing is copied or decoded, so no secret is left behind in a transient copy.
+        var parts = AnalyzeGroup(group.Value, out var groupUnknown, out _);
+        if (parts is null)
+        {
+            return 0;
+        }
+
+        return groupUnknown.Sum(static e => (long)e.EncodedLength)
+            + parts.Sum(static part => part.Where(static c => c.Tag != PartIdTag && !IsValueTag(c.Tag)).Sum(static e => (long)e.EncodedLength));
     }
 
     private static RecordExpiry DecodeExpiry(TlvElement element)

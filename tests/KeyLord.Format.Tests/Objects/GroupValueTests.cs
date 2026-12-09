@@ -403,6 +403,28 @@ public class GroupValueTests
         Assert.True(ok.IsEditable);
     }
 
+    [Fact]
+    public void Group_CountingUnknownBytes_DoesNotCopyPartValues()
+    {
+        var group = new GroupValue(
+        [
+            new GroupPart("a", new BinaryValue(new byte[60_000])),
+            new GroupPart("b", new BinaryValue(new byte[60_000])),
+        ]);
+        var record = NewRecord([new RecordField("key", group)]);
+        var info = new ObjectInfo(ObjectKind.Record, 1, Device, Stamp, [], null, null, null);
+        var plaintext = ObjectPlaintextCodec.Decode(ObjectPlaintextCodec.Encode(info, BodyCodec.Encode(record)));
+        var children = plaintext.Body.Children;
+        Assert.Equal(0, BodyCodec.GroupUnknownBytes(ObjectKind.Record, children));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var counted = BodyCodec.GroupUnknownBytes(ObjectKind.Record, children);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, counted);
+        Assert.True(allocated < 20_000, "Counting allocated " + allocated + " bytes.");
+    }
+
     public static TheoryData<string, MalformedGroupReason> FaultClasses => new()
     {
         { "critical_tag", MalformedGroupReason.InvalidContent },
