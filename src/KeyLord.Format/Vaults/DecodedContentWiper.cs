@@ -9,7 +9,7 @@ using KeyLord.Format.Objects.Bodies;
 using KeyLord.Format.Tlv;
 
 /// <summary>
-/// Wipes the byte arrays that decoding copied into decoded objects: binary field values, identifier keys and the bytes of
+/// Wipes the byte arrays that decoding copied into decoded objects: binary field values and group parts, identifier keys and the bytes of
 /// elements this reader does not know. Strings cannot be wiped.
 /// </summary>
 internal static class DecodedContentWiper
@@ -81,9 +81,25 @@ internal static class DecodedContentWiper
 
     private static void Wipe(FieldValue value)
     {
-        if (value is BinaryValue binary)
+        switch (value)
         {
-            Wipe(binary.Bytes);
+            case BinaryValue binary:
+                Wipe(binary.Bytes);
+                break;
+            case GroupValue group:
+                foreach (var part in group.Parts)
+                {
+                    Wipe(part.Value);
+                    Wipe(part.UnknownElements);
+                }
+
+                Wipe(group.UnknownElements);
+                break;
+            case MalformedGroupValue malformed:
+                Wipe(malformed.Raw);
+                break;
+            default:
+                break;
         }
     }
 

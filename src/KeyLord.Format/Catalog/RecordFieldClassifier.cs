@@ -68,7 +68,7 @@ public static class RecordFieldClassifier
     public static (bool Masked, bool Searchable) ClassifyCustom(CustomField field)
     {
         ArgumentNullException.ThrowIfNull(field);
-        bool binary = field.Value is BinaryValue;
+        bool binary = field.Value is BinaryValue or GroupValue or MalformedGroupValue;
         return (field.Secret || binary, !field.Secret && !binary);
     }
 }

@@ -56,6 +56,12 @@ public static class FormatLimits
     /// <summary>Maximum length of a binary field value in bytes.</summary>
     public const int MaxBinaryLength = 65_536;
 
+    /// <summary>Maximum number of parts in a group.</summary>
+    public const int MaxGroupParts = 16;
+
+    /// <summary>Maximum length of a group's value in bytes (256 KiB).</summary>
+    public const int MaxGroupLength = 262_144;
+
     /// <summary>Maximum length of a certificate value in bytes.</summary>
     public const int MaxCertificateLength = 65_536;
 

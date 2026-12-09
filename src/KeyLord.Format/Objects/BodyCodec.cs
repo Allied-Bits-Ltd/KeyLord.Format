@@ -36,6 +36,9 @@ public static partial class BodyCodec
     private const ushort FlagTag = 0x0012;
     private const ushort DateTag = 0x0013;
     private const ushort BinaryTag = 0x0014;
+    private const ushort GroupTag = 0x0015;
+    private const ushort PartTag = 0x0001;
+    private const ushort PartIdTag = 0x0001;
     private const ushort AttachmentNameTag = 0x0002;
     private const ushort AttachmentSizeTag = 0x0003;
     private const ushort Sha256Tag = 0x0004;
@@ -56,8 +59,8 @@ public static partial class BodyCodec
     private static readonly ushort[] RecordTags =
         [TitleTag, CreatedTag, ModifiedTag, LabelTag, CardTypeTag, CatalogVersionTag, FieldTag, CustomFieldTag, NotesTag, ExpiryTag, HistoryTag];
 
-    private static readonly ushort[] FieldElementTags = [FieldIdTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag];
-    private static readonly ushort[] CustomFieldElementTags = [CaptionTag, SecretTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag];
+    private static readonly ushort[] FieldElementTags = [FieldIdTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag, GroupTag];
+    private static readonly ushort[] CustomFieldElementTags = [CaptionTag, SecretTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag, GroupTag];
     private static readonly ushort[] ExpiryElementTags = [ExpiresAtTag, WarnDaysTag];
     private static readonly ushort[] HistoryElementTags = [HistoryItemTag];
     private static readonly ushort[] HistoryItemElementTags = [ChangedAtTag, HistoryFieldTag];
@@ -261,7 +264,7 @@ public static partial class BodyCodec
             throw Corrupt();
         }
 
-        return new RecordField(id, DecodeValue(element.Children))
+        return new RecordField(id, DecodeValue(element.Children, inCustomField: false))
         {
             UnknownElements = UnknownOf(element.Children, FieldElementTags),
         };
@@ -275,26 +278,18 @@ public static partial class BodyCodec
             throw Corrupt();
         }
 
-        return new CustomField(caption, First(element.Children, SecretTag)!.AsBool(), DecodeValue(element.Children))
+        return new CustomField(caption, First(element.Children, SecretTag)!.AsBool(), DecodeValue(element.Children, inCustomField: true))
         {
             UnknownElements = UnknownOf(element.Children, CustomFieldElementTags),
         };
     }
 
-    private static FieldValue DecodeValue(IReadOnlyList<TlvElement> children)
+    private static FieldValue DecodeValue(IReadOnlyList<TlvElement> children, bool inCustomField)
     {
         FieldValue? value = null;
         foreach (var child in children)
         {
-            FieldValue? candidate = child.Tag switch
-            {
-                TextTag => new TextValue(child.AsString()),
-                IntegerTag => new IntegerValue(child.AsInt64()),
-                FlagTag => new FlagValue(child.AsBool()),
-                DateTag => new DateValue(child.AsTimestamp()),
-                BinaryTag => new BinaryValue(child.AsBytes().ToArray()),
-                _ => null,
-            };
+            var candidate = child.Tag == GroupTag ? DecodeGroup(child, inCustomField) : DecodeScalar(child);
             if (candidate is null)
             {
                 continue;
@@ -309,6 +304,183 @@ public static partial class BodyCodec
         }
 
         return value ?? throw Corrupt();
+    }
+
+    private static FieldValue? DecodeScalar(TlvElement child) => child.Tag switch
+    {
+        TextTag => new TextValue(child.AsString()),
+        IntegerTag => new IntegerValue(child.AsInt64()),
+        FlagTag => new FlagValue(child.AsBool()),
+        DateTag => new DateValue(child.AsTimestamp()),
+        BinaryTag => new BinaryValue(child.AsBytes().ToArray()),
+        _ => null,
+    };
+
+    private static bool IsValueTag(ushort tag) => tag is >= TextTag and <= BinaryTag;
+
+    private static TlvType ValueTypeOf(ushort tag) => tag switch
+    {
+        TextTag => TlvType.String,
+        IntegerTag => TlvType.Int64,
+        FlagTag => TlvType.Bool,
+        DateTag => TlvType.Timestamp,
+        _ => TlvType.Bytes,
+    };
+
+    /// <summary>
+    /// Decodes a Group. A group that breaks a rule of the format becomes a <see cref="MalformedGroupValue"/> (its field is
+    /// unknown, the record stays valid). Elements that no rule explains (an unknown critical tag, a wrong type) are corrupt.
+    /// </summary>
+    private static FieldValue DecodeGroup(TlvElement element, bool inCustomField)
+    {
+        // Pass 1: the structure. Anything unexplained is corrupt, whatever the group's other faults are.
+        var groupUnknown = new List<TlvElement>();
+        var parts = new List<TlvElement>();
+        var groupNested = false;
+        foreach (var child in element.Children)
+        {
+            if (child.Tag == PartTag)
+            {
+                if (child.Type != TlvType.Container)
+                {
+                    throw Corrupt();
+                }
+
+                parts.Add(child);
+            }
+            else if (child.Tag == GroupTag)
+            {
+                groupNested = true;
+            }
+            else if (child.IsIgnorable)
+            {
+                groupUnknown.Add(child);
+            }
+            else
+            {
+                throw Corrupt();
+            }
+        }
+
+        foreach (var part in parts)
+        {
+            foreach (var child in part.Children)
+            {
+                var known = child.Tag == PartIdTag
+                    ? child.Type == TlvType.String
+                    : IsValueTag(child.Tag)
+                        ? child.Type == ValueTypeOf(child.Tag)
+                        : child.Tag == GroupTag ? child.Type == TlvType.Container : child.IsIgnorable;
+                if (!known)
+                {
+                    throw Corrupt();
+                }
+            }
+        }
+
+        MalformedGroupReason? reason = inCustomField ? MalformedGroupReason.InCustomField : FindGroupFault(element, parts, groupNested);
+        if (reason is { } fault)
+        {
+            return new MalformedGroupValue(fault, WithRawBytes(element));
+        }
+
+        return new GroupValue(parts.Select(static part => new GroupPart(
+            First(part.Children, PartIdTag)!.AsString(),
+            DecodeScalar(part.Children.First(static c => IsValueTag(c.Tag)))!)
+        {
+            UnknownElements = part.Children.Where(static c => c.Tag != PartIdTag && !IsValueTag(c.Tag)).Select(static c => c.Detach()).ToArray(),
+        }).ToArray())
+        {
+            UnknownElements = groupUnknown.Select(static c => c.Detach()).ToArray(),
+        };
+    }
+
+    private static MalformedGroupReason? FindGroupFault(TlvElement element, List<TlvElement> parts, bool groupNested)
+    {
+        if (element.EncodedLength - TlvHeader.Size > FormatLimits.MaxGroupLength)
+        {
+            return MalformedGroupReason.TooLarge;
+        }
+
+        if (groupNested)
+        {
+            return MalformedGroupReason.NestedGroup;
+        }
+
+        if (parts.Count == 0)
+        {
+            return MalformedGroupReason.NoParts;
+        }
+
+        if (parts.Count > FormatLimits.MaxGroupParts)
+        {
+            return MalformedGroupReason.TooManyParts;
+        }
+
+        var ids = new List<string>(parts.Count);
+        foreach (var part in parts)
+        {
+            if (part.Children.Any(static c => c.Tag == GroupTag))
+            {
+                return MalformedGroupReason.NestedGroup;
+            }
+
+            var idElements = part.Children.Where(static c => c.Tag == PartIdTag).ToArray();
+            if (idElements.Length != 1)
+            {
+                return MalformedGroupReason.InvalidPartId;
+            }
+
+            var id = idElements[0].AsString();
+            if (!IsValidFieldId(id))
+            {
+                return MalformedGroupReason.InvalidPartId;
+            }
+
+            var values = part.Children.Where(static c => IsValueTag(c.Tag)).ToArray();
+            if (values.Length != 1)
+            {
+                return MalformedGroupReason.PartValueCount;
+            }
+
+            var value = values[0];
+            if ((value.Tag == TextTag && value.EncodedLength - TlvHeader.Size > FormatLimits.MaxStringLength)
+                || (value.Tag == BinaryTag && value.EncodedLength - TlvHeader.Size > FormatLimits.MaxBinaryLength))
+            {
+                return MalformedGroupReason.PartValueTooLarge;
+            }
+
+            ids.Add(id);
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < ids.Count; i++)
+        {
+            if (!seen.Add(ids[i]))
+            {
+                return MalformedGroupReason.DuplicatePartId;
+            }
+
+            // The identifiers are ASCII here, so the ordinal order is the order of the raw bytes.
+            if (i > 0 && string.CompareOrdinal(ids[i - 1], ids[i]) > 0)
+            {
+                return MalformedGroupReason.PartsOutOfOrder;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns a detached copy of the element that carries its exact encoding, building the encoding when the element was made in memory.</summary>
+    private static TlvElement WithRawBytes(TlvElement element)
+    {
+        if (element.Raw is not null)
+        {
+            return element.Detach();
+        }
+
+        var bytes = TlvEncoder.Encode([element]);
+        return TlvElement.Decoded(element.Tag, element.Type, bytes.AsMemory(TlvHeader.Size), element.Children, bytes);
     }
 
     private static RecordExpiry DecodeExpiry(TlvElement element)
@@ -549,6 +721,11 @@ public static partial class BodyCodec
             throw new ArgumentException("A custom field caption is too long.", nameof(field));
         }
 
+        if (field.Value is GroupValue)
+        {
+            throw new ArgumentException("A custom field never holds a group.", nameof(field));
+        }
+
         var value = EncodeValue(field.Value);
         if (value is null)
         {
@@ -585,9 +762,80 @@ public static partial class BodyCodec
                 }
 
                 return TlvElement.OfBytes(BinaryTag, binary.Bytes);
+            case GroupValue group:
+                return EncodeGroup(group);
+            case MalformedGroupValue malformed:
+                return malformed.Raw;
             default:
                 throw new ArgumentException("The value type is not supported.", nameof(value));
         }
+    }
+
+    private static TlvElement? EncodeGroup(GroupValue group)
+    {
+        ArgumentNullException.ThrowIfNull(group.Parts);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var part in group.Parts)
+        {
+            ArgumentNullException.ThrowIfNull(part);
+            if (part.PartId is null || !IsValidFieldId(part.PartId))
+            {
+                throw new ArgumentException("A part identifier does not match the required pattern.", nameof(group));
+            }
+
+            if (!seen.Add(part.PartId))
+            {
+                throw new ArgumentException("Two parts of a group share an identifier.", nameof(group));
+            }
+
+            if (part.Value is GroupValue or MalformedGroupValue)
+            {
+                throw new ArgumentException("A group never holds another group.", nameof(group));
+            }
+        }
+
+        var elements = new List<TlvElement>();
+        foreach (var part in group.Parts.OrderBy(static p => p.PartId, StringComparer.Ordinal))
+        {
+            var value = part.Value is BinaryValue { Bytes.IsEmpty: true } ? null : EncodeValue(part.Value);
+            if (value is null)
+            {
+                if (Extra(part.UnknownElements).Count > 0)
+                {
+                    throw new ArgumentException("An empty part carries elements that would be lost.", nameof(group));
+                }
+
+                continue;
+            }
+
+            var children = new List<TlvElement> { TlvElement.OfString(PartIdTag, part.PartId), value };
+            children.AddRange(Extra(part.UnknownElements));
+            elements.Add(TlvElement.OfContainer(PartTag, children));
+        }
+
+        if (elements.Count == 0)
+        {
+            if (Extra(group.UnknownElements).Count > 0)
+            {
+                throw new ArgumentException("An empty group carries elements that would be lost.", nameof(group));
+            }
+
+            return null;
+        }
+
+        if (elements.Count > FormatLimits.MaxGroupParts)
+        {
+            throw new ArgumentException("A group has too many parts.", nameof(group));
+        }
+
+        elements.AddRange(Extra(group.UnknownElements));
+        var element = TlvElement.OfContainer(GroupTag, elements);
+        if (element.EncodedLength - TlvHeader.Size > FormatLimits.MaxGroupLength)
+        {
+            throw new ArgumentException("A group is too long.", nameof(group));
+        }
+
+        return element;
     }
 
     private static TlvElement EncodeExpiry(RecordExpiry expiry)

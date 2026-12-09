@@ -22,7 +22,8 @@ internal static class ObjectSchemas
         new TlvTagRule(0x0011, TlvType.Int64),
         new TlvTagRule(0x0012, TlvType.Bool),
         new TlvTagRule(0x0013, TlvType.Timestamp),
-        new TlvTagRule(0x0014, TlvType.Bytes, MaxLength: FormatLimits.MaxBinaryLength));
+        new TlvTagRule(0x0014, TlvType.Bytes, MaxLength: FormatLimits.MaxBinaryLength),
+        new TlvTagRule(0x0015, TlvType.Container, Children: TlvSchema.Open) { LenientChildren = true });
 
     private static readonly TlvSchema CustomFieldSchema = TlvSchema.Of(
         new TlvTagRule(0x0001, TlvType.String, MaxLength: MaxCaptionBytes),
@@ -31,7 +32,8 @@ internal static class ObjectSchemas
         new TlvTagRule(0x0011, TlvType.Int64),
         new TlvTagRule(0x0012, TlvType.Bool),
         new TlvTagRule(0x0013, TlvType.Timestamp),
-        new TlvTagRule(0x0014, TlvType.Bytes, MaxLength: FormatLimits.MaxBinaryLength));
+        new TlvTagRule(0x0014, TlvType.Bytes, MaxLength: FormatLimits.MaxBinaryLength),
+        new TlvTagRule(0x0015, TlvType.Container, Children: TlvSchema.Open) { LenientChildren = true });
 
     private static readonly TlvSchema ExpirySchema = TlvSchema.Of(
         new TlvTagRule(0x0001, TlvType.Timestamp, MinCount: 1),
