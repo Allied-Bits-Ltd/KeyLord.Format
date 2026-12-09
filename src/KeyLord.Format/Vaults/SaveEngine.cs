@@ -306,10 +306,10 @@ internal sealed class SaveEngine
             }
         }
 
+        // Shards are derived-ID objects (Kind 5): an ObjectRef never names them, so they are not listed as introduced.
         foreach (var shard in BuildShards())
         {
             changed.Add(shard.ObjectId, shard);
-            introduced.Add(new IntroducedPair(shard.ObjectId, shard.ChangeId));
         }
 
         var stateId = DerivedIds.DeviceState(_keys, _writer.DeviceId);
@@ -381,7 +381,13 @@ internal sealed class SaveEngine
         };
         var manifest = VaultAssembler.BuildManifest(info, _vault.HeaderBytes, _vault.KeyBlockBytes, sealedInOrder, _vault.FullManifest.UnknownElements);
         var sealedManifest = VaultAssembler.SealManifest(_keys, _keyBlockId, manifest, _random);
-        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects));
+        var report = new SaveReport(
+            _vault.KeyBlock.Lineage[^1].Identity,
+            _keyBlockId,
+            _now,
+            changed.Values.Select(static v => new ObjectChange(v.ObjectId, v.ChangeId)).OrderBy(static c => c.ObjectId).ToArray(),
+            sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray());
+        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report);
     }
 
     private AttachmentBody AttachmentBodyFor(Pending pending, List<VaultObject> chunks)
@@ -744,9 +750,11 @@ internal sealed class SaveEngine
 /// <param name="SealedInOrder">The sealed objects, ascending by identifier, quarantined ones included.</param>
 /// <param name="Objects">The decoded objects, ascending by identifier.</param>
 /// <param name="Tree">The tree view of the objects.</param>
+/// <param name="Report">What the save wrote and saw; handed to the caller once the write succeeded.</param>
 internal sealed record SaveResult(
     Manifest Manifest,
     SealedObject SealedManifest,
     IReadOnlyList<SealedObject> SealedInOrder,
     IReadOnlyList<VaultObject> Objects,
-    VaultTree Tree);
+    VaultTree Tree,
+    SaveReport Report);

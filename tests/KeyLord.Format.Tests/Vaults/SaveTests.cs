@@ -571,6 +571,99 @@ public class SaveTests
     }
 
     [Fact]
+    public void Save_Report_HeadIsCurrentLinkAndKeyBlockId()
+    {
+        var file = TestVaults.CreateNewBytes(out var created);
+        created.Dispose();
+        using var vault = Open(file);
+
+        var (bytes, report) = SaveWithReport(vault, vault.BeginChanges());
+
+        Assert.Equal(vault.KeyBlock.Lineage[^1].Identity, report.Head);
+        Assert.Equal(vault.KeyBlock.KeyBlockId, report.KeyBlockId);
+        Assert.Equal(Now, report.SavedAt);
+        Assert.Empty(report.Repairs);
+        Assert.Empty(report.HistoryTrims);
+        Assert.Empty(report.DevicesNoticedAbsent);
+        Assert.Empty(report.LiveObjectsInSalvagedEntries);
+        using var reopened = Open(bytes);
+        Assert.Equal(reopened.KeyBlock.Lineage[^1].Identity, report.Head);
+    }
+
+    [Fact]
+    public void Save_Report_WrittenListsEveryNewVersion()
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var (attachment, _, _) = AddAttachment(tv, record, 10, [IdStartingWith(0x44, 1)]);
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var content = new byte[(2 * FormatLimits.ChunkSize) + 100];
+        new DeterministicRandom("report content").Fill(content);
+
+        var changes = vault.BeginChanges();
+        changes.Update(record, (RecordBody)vault.Find(record)!.Body with { Title = "edited" });
+        changes.ReplaceAttachmentContent(attachment, new MemoryStream(content));
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        using var reopened = Open(bytes);
+        var newChunks = Assert.IsType<AttachmentBody>(reopened.Find(attachment)!.Body).Chunks;
+        Assert.Equal(3, newChunks.Count);
+        var shardId = DerivedIds.DeletedShard(reopened.Keys, 0x44);
+        var stateId = DerivedIds.DeviceState(reopened.Keys, TestVaults.DeviceId);
+        var expected = new[] { record, attachment, shardId, stateId }.Concat(newChunks).Order().ToArray();
+        Assert.Equal(expected, report.Written.Select(static w => w.ObjectId).Order().ToArray());
+        var heads = reopened.SealedInOrder.ToDictionary(static s => s.ObjectId, static s => s.ChangeId);
+        Assert.All(report.Written, w => Assert.Equal(heads[w.ObjectId], w.ChangeId));
+    }
+
+    [Fact]
+    public void Save_Report_SeenIsHeadOfEveryObjectInFile_QuarantinedIncluded()
+    {
+        using var tv = TestVaults.Build();
+        tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var quarantined = tv.NewObjectId();
+        tv.Put(tv.SealPlaintext(quarantined, new byte[] { 9, 9 }));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+
+        var changes = vault.BeginChanges();
+        changes.AddFolder(Folder("new"), null);
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        using var reopened = Open(bytes);
+        Assert.Contains(report.Seen, s => s.ObjectId == quarantined);
+        Assert.Equal(
+            reopened.SealedInOrder.Select(static s => (s.ObjectId, s.ChangeId)).Order().ToArray(),
+            report.Seen.Select(static s => (s.ObjectId, s.ChangeId)).Order().ToArray());
+    }
+
+    [Fact]
+    public void Save_Introduced_ExcludesShards()
+    {
+        using var tv = TestVaults.Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        var (attachment, _, _) = AddAttachment(tv, record, 10, [IdStartingWith(0x45, 1)]);
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+
+        var changes = vault.BeginChanges();
+        changes.ReplaceAttachmentContent(attachment, new MemoryStream(new byte[] { 1, 2, 3 }));
+        var (bytes, report) = SaveWithReport(vault, changes);
+
+        using var reopened = Open(bytes);
+        var shardId = DerivedIds.DeletedShard(reopened.Keys, 0x45);
+        Assert.Contains(report.Written, w => w.ObjectId == shardId);
+        var state = OwnState(reopened);
+        Assert.DoesNotContain(state.Introduced, p => p.Object == shardId);
+        Assert.DoesNotContain(state.Introduced, p => p.Object == DerivedIds.DeviceState(reopened.Keys, TestVaults.DeviceId));
+        Assert.Contains(state.Introduced, p => p.Object == attachment);
+        var heads = reopened.SealedInOrder.Select(s => (s.ObjectId, s.ChangeId, reopened.Find(s.ObjectId)?.Kind ?? ObjectKind.Record)).ToArray();
+        Assert.Equal(HeadsDigest.Compute(heads), state.HeadsDigest.ToArray());
+        Assert.Contains(heads, h => h.ObjectId == shardId);
+    }
+
+    [Fact]
     public void Save_DeviceState_IntroducedAndHeadsDigestMatchRecomputation()
     {
         using var tv = TestVaults.Build();
@@ -846,7 +939,7 @@ public class SaveTests
     }
 
     [Fact]
-    public void SaveToFile_ReplaceFails_VaultStateUnchanged_TargetUnchanged()
+    public void SaveToFile_ReplaceFails_ThrowsWithoutReport_VaultUnchanged()
     {
         var file = TestVaults.CreateNewBytes(out var created);
         created.Dispose();
@@ -864,8 +957,10 @@ public class SaveTests
             if (OperatingSystem.IsWindows())
             {
                 using var held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None);
-                var ex = Record.Exception(() => vault.SaveToFile(changes, TestVaults.Writer(), target));
+                SaveReport? report = null;
+                var ex = Record.Exception(() => report = vault.SaveToFile(changes, TestVaults.Writer(), target));
                 Assert.True(ex is IOException or UnauthorizedAccessException, ex?.ToString() ?? "no exception");
+                Assert.Null(report);
             }
             else
             {
@@ -873,8 +968,10 @@ public class SaveTests
                 File.SetUnixFileMode(directory.FullName, UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
                 try
                 {
-                    var ex = Record.Exception(() => vault.SaveToFile(changes, TestVaults.Writer(), target));
+                    SaveReport? report = null;
+                    var ex = Record.Exception(() => report = vault.SaveToFile(changes, TestVaults.Writer(), target));
                     Assert.True(ex is IOException or UnauthorizedAccessException, ex?.ToString() ?? "no exception");
+                    Assert.Null(report);
                 }
                 finally
                 {
@@ -886,7 +983,8 @@ public class SaveTests
             Assert.Same(objects, vault.Objects);
             Assert.Equal(file, File.ReadAllBytes(target));
 
-            vault.SaveToFile(changes, TestVaults.Writer(), target);
+            var saved = vault.SaveToFile(changes, TestVaults.Writer(), target);
+            Assert.Equal(vault.KeyBlock.Lineage[^1].Identity, saved.Head);
             Assert.Equal(2, vault.Manifest.Revision);
             using var reopened = Open(File.ReadAllBytes(target));
             Assert.Equal(2, reopened.Manifest.Revision);
@@ -1012,6 +1110,13 @@ public class SaveTests
     {
         var locked = VaultFile.ReadLocked(new MemoryStream(file), TestVaults.Context("save tests"));
         return locked.UnlockWithPassphrase(FirstPassphraseSlot(locked), TestVaults.Passphrase, CachedKdf);
+    }
+
+    private static (byte[] Bytes, SaveReport Report) SaveWithReport(UnlockedVault vault, VaultChangeSet changes, WriterIdentity? writer = null, SaveOptions? options = null)
+    {
+        using var destination = new MemoryStream();
+        var report = vault.Save(changes, writer ?? TestVaults.Writer(), destination, options);
+        return (destination.ToArray(), report);
     }
 
     private static byte[] SaveBytes(UnlockedVault vault, VaultChangeSet changes, WriterIdentity? writer = null, SaveOptions? options = null)

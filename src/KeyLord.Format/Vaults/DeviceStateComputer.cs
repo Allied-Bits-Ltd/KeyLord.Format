@@ -9,6 +9,10 @@ using KeyLord.Format.Objects.Bodies;
 internal static class DeviceStateComputer
 {
     /// <summary>Computes the device state a save writes.</summary>
+    /// <remarks>
+    /// Quarantined states of other devices are counted in the object count and the heads digest like every other object: their
+    /// Kind is unknown, so they cannot be told from objects of another Kind.
+    /// </remarks>
     /// <param name="previous">The device's state before the save, or null when it has none yet.</param>
     /// <param name="epoch">The current epoch.</param>
     /// <param name="now">The save time.</param>

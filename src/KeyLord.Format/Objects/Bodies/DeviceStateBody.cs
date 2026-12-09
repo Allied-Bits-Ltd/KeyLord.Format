@@ -10,8 +10,13 @@ using KeyLord.Format.Tlv;
 /// <param name="HeadsDigest">SHA-256 over the sorted (object, head change) pairs of all objects except device states; 32 bytes.</param>
 /// <param name="ObjectCount">The number of objects the device held, excluding the manifest and device states.</param>
 /// <param name="SavedAt">When the device saved; unverified.</param>
-/// <param name="Merged">For every other device, the highest counter of its state that this device had merged; the writer sorts the entries by device identifier.</param>
-/// <param name="Introduced">The changes this save introduced, excluding device states; kept in the order of the writer.</param>
+/// <param name="Merged">
+/// For every other device, the highest counter of its state that this device had merged; the writer sorts the entries by device
+/// identifier. A state counts as merged when every change it introduced is held; <paramref name="Introduced"/> omits the
+/// derived-identifier objects (Kinds 5, 6, 8 and 9), so <c>Merged</c> can advance without holding changes to those, and only the
+/// heads digest divergence check covers them.
+/// </param>
+/// <param name="Introduced">The changes this save introduced, excluding objects of Kinds 5, 6, 8 and 9 (their identifiers are derived and no reference names them); kept in the order of the writer.</param>
 /// <param name="IntroducedTruncated">True if the save introduced more pairs than <paramref name="Introduced"/> lists.</param>
 /// <param name="DeviceLabel">A free-text label of the device; unverified.</param>
 public sealed record DeviceStateBody(

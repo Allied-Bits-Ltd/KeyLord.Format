@@ -202,6 +202,7 @@ public sealed class UnlockedVault : IDisposable
     /// <param name="writer">The writing application and device.</param>
     /// <param name="destination">The stream to write the whole file to; it is flushed but not disposed.</param>
     /// <param name="options">Device-local state; null for none.</param>
+    /// <returns>What the save wrote and saw, returned only after the write (and the atomic replacement) succeeded.</returns>
     /// <exception cref="EditRefusedException">A change is not allowed; nothing was written.</exception>
     /// <exception cref="ArgumentException">
     /// The change set belongs to another vault, the destination is not writable, or a body, name or writer value breaks a format
@@ -209,7 +210,7 @@ public sealed class UnlockedVault : IDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">The change set has already been saved, or a content stream cannot be read again.</exception>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
-    public void Save(VaultChangeSet changes, WriterIdentity writer, Stream destination, SaveOptions? options = null)
+    public SaveReport Save(VaultChangeSet changes, WriterIdentity writer, Stream destination, SaveOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         ArgumentNullException.ThrowIfNull(writer);
@@ -224,6 +225,7 @@ public sealed class UnlockedVault : IDisposable
         Write(destination, result);
         destination.Flush();
         Commit(result, changes);
+        return result.Report;
     }
 
     /// <summary>
@@ -235,13 +237,14 @@ public sealed class UnlockedVault : IDisposable
     /// <param name="path">The vault file to create or replace.</param>
     /// <param name="writeOptions">Backup and fallback settings of the atomic replacement; null for the defaults.</param>
     /// <param name="options">Device-local state; null for none.</param>
+    /// <returns>What the save wrote and saw, returned only after the write (and the atomic replacement) succeeded.</returns>
     /// <exception cref="EditRefusedException">A change is not allowed; nothing was written.</exception>
     /// <exception cref="ArgumentException">The change set belongs to another vault, or a value breaks a format rule.</exception>
     /// <exception cref="InvalidOperationException">The change set has already been saved, or a content stream cannot be read again.</exception>
     /// <exception cref="IOException">The file could not be replaced.</exception>
     /// <exception cref="UnauthorizedAccessException">The file or its folder cannot be written.</exception>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
-    public void SaveToFile(VaultChangeSet changes, WriterIdentity writer, string path, AtomicWriteOptions? writeOptions = null, SaveOptions? options = null)
+    public SaveReport SaveToFile(VaultChangeSet changes, WriterIdentity writer, string path, AtomicWriteOptions? writeOptions = null, SaveOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         ArgumentNullException.ThrowIfNull(writer);
@@ -251,6 +254,7 @@ public sealed class UnlockedVault : IDisposable
         var result = SaveEngine.Build(this, changes, writer, options ?? new SaveOptions());
         AtomicFileWriter.Write(path, stream => Write(stream, result), writeOptions);
         Commit(result, changes);
+        return result.Report;
     }
 
     /// <summary>
