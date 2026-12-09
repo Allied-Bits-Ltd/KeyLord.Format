@@ -37,6 +37,12 @@ public sealed record RecordBody(
 
     /// <summary>Gets the elements of the history container that this reader does not know, kept so that they are written back unchanged.</summary>
     public IReadOnlyList<TlvElement> HistoryUnknownElements { get; init; } = [];
+
+    /// <summary>Gets the log of changes to key parts, oldest first, in the order they were written (never sorted by time). At most <see cref="FormatLimits.MaxKeyChanges"/> entries.</summary>
+    public IReadOnlyList<KeyChange> KeyChanges { get; init; } = [];
+
+    /// <summary>Gets the elements of the key-change container that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> KeyChangesUnknownElements { get; init; } = [];
 }
 
 /// <summary>The value of a field, in one of the five storage kinds.</summary>
@@ -122,6 +128,23 @@ public sealed record RecordExpiry(VaultTimestamp ExpiresAt, long? WarnDays)
 /// <param name="ChangedAt">When the change was made, if known.</param>
 /// <param name="Fields">The earlier values, 1 to 32 of them.</param>
 public sealed record HistoryItem(VaultTimestamp? ChangedAt, IReadOnlyList<RecordField> Fields)
+{
+    /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
+    public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
+}
+
+/// <summary>One entry of the key-change log of a record: a key part whose value was added, replaced or removed.</summary>
+/// <param name="ChangedAt">When the change was made; informational only.</param>
+/// <param name="FieldId">The identifier of the field that holds the key: a lowercase letter followed by up to 63 lowercase letters, digits or underscores.</param>
+/// <param name="PartId">The identifier of the part of the field, with the same pattern as <paramref name="FieldId"/>.</param>
+/// <param name="OldFingerprint">The 32-byte fingerprint of the earlier value; null if the part was added.</param>
+/// <param name="NewFingerprint">The 32-byte fingerprint of the new value; null if the part was removed.</param>
+public sealed record KeyChange(
+    VaultTimestamp ChangedAt,
+    string FieldId,
+    string PartId,
+    ReadOnlyMemory<byte>? OldFingerprint,
+    ReadOnlyMemory<byte>? NewFingerprint)
 {
     /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];

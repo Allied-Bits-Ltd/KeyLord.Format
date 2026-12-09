@@ -46,6 +46,16 @@ internal static class ObjectSchemas
     private static readonly TlvSchema HistorySchema = TlvSchema.Of(
         new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: HistoryItemSchema, MaxCount: FormatLimits.MaxHistoryItems));
 
+    private static readonly TlvSchema KeyChangeSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Timestamp, MinCount: 1),
+        new TlvTagRule(0x0002, TlvType.String, MaxLength: 64, MinCount: 1),
+        new TlvTagRule(0x0003, TlvType.Bytes) { ExactLength = 32 },
+        new TlvTagRule(0x0004, TlvType.Bytes) { ExactLength = 32 },
+        new TlvTagRule(0x0005, TlvType.String, MaxLength: 64, MinCount: 1));
+
+    private static readonly TlvSchema KeyChangesSchema = TlvSchema.Of(
+        new TlvTagRule(0x0001, TlvType.Container, Repeatable: true, Children: KeyChangeSchema, MaxCount: FormatLimits.MaxKeyChanges));
+
     private static readonly TlvSchema FolderSchema = TlvSchema.Of(
         new TlvTagRule(0x0003, TlvType.String, MaxLength: FormatLimits.MaxStringLength, MinCount: 1),
         new TlvTagRule(0x0004, TlvType.Timestamp, MinCount: 1),
@@ -63,7 +73,8 @@ internal static class ObjectSchemas
         new TlvTagRule(0x0023, TlvType.Container, Repeatable: true, Children: CustomFieldSchema),
         new TlvTagRule(0x0025, TlvType.String, MaxLength: FormatLimits.MaxNotesLength),
         new TlvTagRule(0x0026, TlvType.Container, Children: ExpirySchema),
-        new TlvTagRule(0x0028, TlvType.Container, Children: HistorySchema));
+        new TlvTagRule(0x0028, TlvType.Container, Children: HistorySchema),
+        new TlvTagRule(0x0029, TlvType.Container, Children: KeyChangesSchema));
 
     private static readonly TlvSchema TombstoneSchema = TlvSchema.Of(
         new TlvTagRule(0x0001, TlvType.Timestamp, MinCount: 1),

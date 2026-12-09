@@ -56,6 +56,9 @@ public static class FormatLimits
     /// <summary>Maximum length of a binary field value in bytes.</summary>
     public const int MaxBinaryLength = 65_536;
 
+    /// <summary>Maximum number of entries in the key-change log of a record.</summary>
+    public const int MaxKeyChanges = 64;
+
     /// <summary>Maximum number of parts in a group.</summary>
     public const int MaxGroupParts = 16;
 

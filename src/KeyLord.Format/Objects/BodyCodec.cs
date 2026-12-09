@@ -21,6 +21,14 @@ public static partial class BodyCodec
     private const ushort NotesTag = 0x0025;
     private const ushort ExpiryTag = 0x0026;
     private const ushort HistoryTag = 0x0028;
+    private const ushort KeyChangesTag = 0x0029;
+    private const ushort KeyChangeTag = 0x0001;
+    private const ushort KeyChangeChangedAtTag = 0x0001;
+    private const ushort KeyChangeFieldIdTag = 0x0002;
+    private const ushort OldFingerprintTag = 0x0003;
+    private const ushort NewFingerprintTag = 0x0004;
+    private const ushort KeyChangePartIdTag = 0x0005;
+    private const int FingerprintLength = 32;
     private const ushort HistoryItemTag = 0x0001;
     private const ushort HistoryFieldTag = 0x0002;
     private const ushort FieldIdTag = 0x0001;
@@ -57,13 +65,18 @@ public static partial class BodyCodec
     private static readonly ushort[] FolderTags = [TitleTag, CreatedTag, ModifiedTag, LabelTag];
 
     private static readonly ushort[] RecordTags =
-        [TitleTag, CreatedTag, ModifiedTag, LabelTag, CardTypeTag, CatalogVersionTag, FieldTag, CustomFieldTag, NotesTag, ExpiryTag, HistoryTag];
+        [TitleTag, CreatedTag, ModifiedTag, LabelTag, CardTypeTag, CatalogVersionTag, FieldTag, CustomFieldTag, NotesTag, ExpiryTag, HistoryTag, KeyChangesTag];
 
     private static readonly ushort[] FieldElementTags = [FieldIdTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag, GroupTag];
     private static readonly ushort[] CustomFieldElementTags = [CaptionTag, SecretTag, TextTag, IntegerTag, FlagTag, DateTag, BinaryTag, GroupTag];
     private static readonly ushort[] ExpiryElementTags = [ExpiresAtTag, WarnDaysTag];
     private static readonly ushort[] HistoryElementTags = [HistoryItemTag];
     private static readonly ushort[] HistoryItemElementTags = [ChangedAtTag, HistoryFieldTag];
+    private static readonly ushort[] KeyChangesElementTags = [KeyChangeTag];
+
+    private static readonly ushort[] KeyChangeElementTags =
+        [KeyChangeChangedAtTag, KeyChangeFieldIdTag, OldFingerprintTag, NewFingerprintTag, KeyChangePartIdTag];
+
     private static readonly ushort[] TombstoneTags = [DeletedAtTag, PreviousKindTag];
 
     private static readonly ushort[] AttachmentTags =
@@ -238,6 +251,7 @@ public static partial class BodyCodec
     {
         var expiryElement = First(children, ExpiryTag);
         var historyElement = First(children, HistoryTag);
+        var keyChangesElement = First(children, KeyChangesTag);
         return new RecordBody(
             First(children, TitleTag)!.AsString(),
             First(children, CreatedTag)!.AsTimestamp(),
@@ -253,6 +267,34 @@ public static partial class BodyCodec
         {
             UnknownElements = UnknownOf(children, RecordTags),
             HistoryUnknownElements = historyElement is null ? [] : UnknownOf(historyElement.Children, HistoryElementTags),
+            KeyChanges = keyChangesElement is null ? [] : DecodeKeyChanges(keyChangesElement),
+            KeyChangesUnknownElements = keyChangesElement is null ? [] : UnknownOf(keyChangesElement.Children, KeyChangesElementTags),
+        };
+    }
+
+    private static KeyChange[] DecodeKeyChanges(TlvElement element) =>
+        element.Children
+            .Where(static c => c.Tag == KeyChangeTag)
+            .Select(static entry => DecodeKeyChange(entry))
+            .ToArray();
+
+    private static ReadOnlyMemory<byte>? Fingerprint(IReadOnlyList<TlvElement> children, ushort tag) =>
+        First(children, tag) is { } element ? new ReadOnlyMemory<byte>(element.AsBytes().ToArray()) : (ReadOnlyMemory<byte>?)null;
+
+    private static KeyChange DecodeKeyChange(TlvElement entry)
+    {
+        var fieldId = First(entry.Children, KeyChangeFieldIdTag)!.AsString();
+        var partId = First(entry.Children, KeyChangePartIdTag)!.AsString();
+        var oldFingerprint = Fingerprint(entry.Children, OldFingerprintTag);
+        var newFingerprint = Fingerprint(entry.Children, NewFingerprintTag);
+        if (!IsValidFieldId(fieldId) || !IsValidFieldId(partId) || (oldFingerprint is null && newFingerprint is null))
+        {
+            throw Corrupt();
+        }
+
+        return new KeyChange(First(entry.Children, KeyChangeChangedAtTag)!.AsTimestamp(), fieldId, partId, oldFingerprint, newFingerprint)
+        {
+            UnknownElements = UnknownOf(entry.Children, KeyChangeElementTags),
         };
     }
 
@@ -763,6 +805,12 @@ public static partial class BodyCodec
             throw new ArgumentException("A record has too many history items.", nameof(record));
         }
 
+        ArgumentNullException.ThrowIfNull(record.KeyChanges);
+        if (record.KeyChanges.Count > FormatLimits.MaxKeyChanges)
+        {
+            throw new ArgumentException("A record has too many key changes.", nameof(record));
+        }
+
         var children = new List<TlvElement>
         {
             Limited(TitleTag, record.Title, FormatLimits.MaxStringLength),
@@ -813,8 +861,54 @@ public static partial class BodyCodec
             children.Add(TlvElement.OfContainer(HistoryTag, items));
         }
 
+        var changes = record.KeyChanges.Select(static change => EncodeKeyChange(change)).Concat(Extra(record.KeyChangesUnknownElements)).ToList();
+        if (changes.Count > 0)
+        {
+            children.Add(TlvElement.OfContainer(KeyChangesTag, changes));
+        }
+
         children.AddRange(Extra(record.UnknownElements));
         return TlvElement.OfContainer(BodyTag, children);
+    }
+
+    private static TlvElement EncodeKeyChange(KeyChange change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        if (change.FieldId is null || !IsValidFieldId(change.FieldId) || change.PartId is null || !IsValidFieldId(change.PartId))
+        {
+            throw new ArgumentException("A key change identifier does not match the required pattern.", nameof(change));
+        }
+
+        if (change.OldFingerprint is null && change.NewFingerprint is null)
+        {
+            throw new ArgumentException("A key change carries no fingerprint.", nameof(change));
+        }
+
+        var children = new List<TlvElement>
+        {
+            TlvElement.OfTimestamp(KeyChangeChangedAtTag, change.ChangedAt),
+            TlvElement.OfString(KeyChangeFieldIdTag, change.FieldId),
+            TlvElement.OfString(KeyChangePartIdTag, change.PartId),
+        };
+        AddFingerprint(children, OldFingerprintTag, change.OldFingerprint);
+        AddFingerprint(children, NewFingerprintTag, change.NewFingerprint);
+        children.AddRange(Extra(change.UnknownElements));
+        return TlvElement.OfContainer(KeyChangeTag, children);
+    }
+
+    private static void AddFingerprint(List<TlvElement> children, ushort tag, ReadOnlyMemory<byte>? fingerprint)
+    {
+        if (fingerprint is not { } value)
+        {
+            return;
+        }
+
+        if (value.Length != FingerprintLength)
+        {
+            throw new ArgumentException("A fingerprint is not 32 bytes long.", nameof(fingerprint));
+        }
+
+        children.Add(TlvElement.OfBytes(tag, value));
     }
 
     private static TlvElement? EncodeField(ushort tag, RecordField field)

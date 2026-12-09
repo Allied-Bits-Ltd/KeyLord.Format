@@ -48,6 +48,12 @@ internal static class DecodedContentWiper
                 }
 
                 Wipe(record.HistoryUnknownElements);
+                foreach (var change in record.KeyChanges)
+                {
+                    Wipe(change.UnknownElements);
+                }
+
+                Wipe(record.KeyChangesUnknownElements);
                 break;
             case ReIdKeyHistoryBody history:
                 foreach (var entry in history.Entries)
