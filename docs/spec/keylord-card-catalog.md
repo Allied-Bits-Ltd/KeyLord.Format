@@ -164,7 +164,7 @@ Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, *
 | `kl.bank_account` | Bank account | `bank_name`: text · `holder_name`: text · `iban`: text (validator `iban`) · `bic`: text (validator `bic`) · `account_number`: text · `routing_number`: text · `url`: url R · `username`: text · `password`: text S H G |
 | `kl.identity` | Identity document | `document_type`: choice (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text · `document_number`: text · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date · `birth_date`: date · `nationality`: text |
 | `kl.wifi` | Wi-Fi network | `ssid`: text Q · `password`: text S H G · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
-| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `private_key`: multiline S · `ssh_key`: ssh_key S H R (`maxCount` 4) · `key_text`: multiline S H |
+| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `ssh_key`: ssh_key S H R (`maxCount` 4) · `key_text`: multiline S H |
 | `kl.email_account` | Email account | `email`: email · `username`: text · `password`: text S H G · `incoming_server`: hostname · `incoming_port`: integer (1–65535) · `outgoing_server`: hostname · `outgoing_port`: integer (1–65535) |
 | `kl.license` | Software license | `product`: text · `license_key`: multiline S · `licensed_to`: text · `email`: email · `purchase_date`: date · `order_number`: text |
 | `kl.note` | Secure note | none (the record's Notes is the content) |
@@ -179,7 +179,7 @@ Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, *
 
 Every field ID used by any card, with its single meaning and storage kind (rule R2).
 
-**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `private_key`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, `key_text`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts" (rule R9): only the parts the format marks secret are masked, and its non-secret parts may be searched.
+**Secret fields** (masked, never searched, copied with clipboard auto-clear): `password`, `totp`, `card_number`, `cvv`, `pin`, `license_key`, `seed_phrase`, `api_secret`, `connection_string`, `key_text`, and the group fields `ssh_key`, `certificate`, `pkcs12`. For a group field, `secret` means "has secret parts" (rule R9): only the parts the format marks secret are masked, and its non-secret parts may be searched.
 **History fields** (old values kept in the record's History): `password`, `pin`, `api_secret`, `ssh_key`, `certificate`, `pkcs12`, `key_text`.
 
 The S and H flags in §5.1 just repeat these lists (rule R9).
@@ -209,7 +209,6 @@ The S and H flags in §5.1 just repeat these lists (rule R9).
 | `hostname` | Text | server address |
 | `port`, `incoming_port`, `outgoing_port` | Integer | TCP port |
 | `protocol` | Text | access protocol (choice) |
-| `private_key` | Text | private key in PEM or OpenSSH text form |
 | `incoming_server`, `outgoing_server` | Text | mail server addresses |
 | `product`, `licensed_to`, `order_number` | Text | license data |
 | `license_key` | Text | license key |
@@ -338,3 +337,11 @@ Catalog version 1 had not been released when the group formats and key cards wer
 |---|---|---|
 | `key_text` | New registry field (multiline, secret, history) on `kl.ssh_key`, `kl.certificate` and `kl.server`, holding key values that couldn't be decoded or converted | §4.1, §5.1, §5.2 |
 | PuTTY | Converted only with the user's passphrase; never stored as `.ppk` | §4.1 |
+
+Catalog version 1 is still unreleased, so it stays version 1.
+
+### 2026-12-09: server card private key
+
+| Topic | Change | Section |
+|---|---|---|
+| `private_key` | Removed from `kl.server` and the registry: server keys go to `ssh_key`, or to `key_text` if they don't decode, so every key value has history and the changed-key marker. Catalog version 1 is still unreleased. | §5.1, §5.2 |
