@@ -889,7 +889,7 @@ MapChange(c) = HMAC-SHA256(IdKey(e), "KLRECH4" ‖ c)[0..16]               for e
 **How it is applied.** Re-ID is an **in-place substitution** of the 16-byte values. It never re-encodes or reorders the plaintext, so objects written non-canonically by another implementation still map identically on every device.
 
 **Deleted-set shards after re-ID.** Shards are rebuilt from the mapped entries. Each rebuilt shard *s* has:
-- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ u64(Lamport) ‖ i64(ChangedAt, or 0) ‖ SHA-256(canonical result `Body`))[0..16], so devices whose inputs differ produce different change IDs, never one change ID with two plaintexts;
+- `change_id` = HMAC-SHA256(`IdKey(e)`, `"KLRESH4"` ‖ u8(s) ‖ sorted mapped input change IDs ‖ SHA-256(canonical result `ObjectInfo`) ‖ SHA-256(canonical result `Body`))[0..16]. The result `ObjectInfo` (Lamport, the nil DeviceId, ChangedAt, `Ancestors` in their order) holds no change ID of its own, so it is fully computed before the hash; devices whose inputs differ in any way produce different change IDs, never one change ID with two plaintexts;
 - Lamport = max(inputs) + 1, DeviceId = the nil UUID, ChangedAt = max(inputs);
 - `Ancestors` = the mapped change IDs of the input shards, **newest first by the total order of §10.2** (applied to the mapped change IDs), **at most 32**: only the newest 32 are kept.
 
@@ -1621,3 +1621,9 @@ These settle questions the text left open while planning the implementation. Non
 | Rebuilt shard change ID | Also covers Lamport and ChangedAt | §9.4a |
 | Identical shard entries | Converge on the greater version by the total order; no new change | §8.4, §10.3 |
 | Repaired shard header | Random change ID, Lamport from valid versions + 1, the writer, now; `Ancestors` = damaged, then last valid | §9.2a |
+
+### 2026-12-09: rebuilt shard change ID covers the whole header
+
+| Topic | Change | Section |
+|---|---|---|
+| Rebuilt shard change ID | Covers SHA-256 of the canonical result `ObjectInfo` (Lamport, DeviceId, ChangedAt and `Ancestors` order) instead of Lamport and ChangedAt alone | §9.4a |
