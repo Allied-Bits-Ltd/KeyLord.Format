@@ -2,6 +2,8 @@
 
 namespace KeyLord.Format.Vaults;
 
+using KeyLord.Format.Catalog;
+
 /// <summary>Device-local state that a save takes into account.</summary>
 /// <param name="HighestSeenLamport">
 /// Returns the highest Lamport value of any version of an object that this device has seen, including versions it rejected as
@@ -41,4 +43,10 @@ public sealed record SaveOptions(
     /// holds none names it as its only ancestor.
     /// </summary>
     public Id16? OwnLastStateChangeId { get; init; }
+
+    /// <summary>
+    /// Gets the card catalog whose field registry decides which record fields keep history and which hold key material; null means
+    /// <see cref="CardCatalog.Default"/>.
+    /// </summary>
+    public CardCatalog? Catalog { get; init; }
 }

@@ -50,6 +50,13 @@ public enum EditRefusal
     /// on this instance; call <see cref="UnlockedVault.VerifyLineage"/> first.
     /// </summary>
     LineageNotVerified,
+
+    /// <summary>
+    /// A key-bearing part of a group field (an SSH private or public key, a certificate, a chain, a certificate's private key or a
+    /// PKCS#12 file) is new or changed and does not decode as the key material it must hold, for example a password pasted into a
+    /// key box. Unchanged values are never checked. The refusal names the record.
+    /// </summary>
+    UndecodableKeyValue,
 }
 
 /// <summary>A save refused a change set before anything was written; the vault is unchanged.</summary>
@@ -84,6 +91,7 @@ public sealed class EditRefusedException : InvalidOperationException
         EditRefusal.LamportOverflow => "The object's clock cannot advance any further.",
         EditRefusal.TooManyObjects => "A vault holds at most 500,000 objects.",
         EditRefusal.LineageNotVerified => "The lineage has not been fully verified; call VerifyLineage first.",
+        EditRefusal.UndecodableKeyValue => "A key value does not decode as key material.",
         _ => "The change was refused.",
     };
 }

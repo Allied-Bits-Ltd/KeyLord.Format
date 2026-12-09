@@ -4,9 +4,11 @@ namespace KeyLord.Format.Vaults;
 
 using System.Security.Cryptography;
 using KeyLord.Format.Attachments;
+using KeyLord.Format.Catalog;
 using KeyLord.Format.Crypto;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.Records;
 using KeyLord.Format.Tlv;
 
 /// <summary>
@@ -22,6 +24,7 @@ internal sealed partial class SaveEngine
     private readonly Id16 _keyBlockId;
     private readonly WriterIdentity _writer;
     private readonly SaveOptions _options;
+    private readonly CardCatalog _catalog;
     private readonly IRandomSource _random;
     private readonly DateTimeOffset _clock;
     private readonly List<Id16> _devicesNoticedAbsent = [];
@@ -48,6 +51,7 @@ internal sealed partial class SaveEngine
         _keyBlockId = vault.KeyBlock.KeyBlockId;
         _writer = writer;
         _options = options;
+        _catalog = options.Catalog ?? CardCatalog.Default;
         _random = vault.Context.Random;
         _clock = vault.Context.Time.GetUtcNow();
         _now = VaultTimestamp.FromDateTimeOffset(_clock);
@@ -145,6 +149,11 @@ internal sealed partial class SaveEngine
         {
             case AddOperation add:
                 RequireSuitableParent(add.Body.Kind, add.Parent, add.ObjectId);
+                if (add.Body is RecordBody record && RecordChangeLog.HasUndecodableKeyValue(null, record, _catalog))
+                {
+                    throw Refused(EditRefusal.UndecodableKeyValue, add.ObjectId);
+                }
+
                 AddPending(new Pending(add.ObjectId, null, add.Body.Kind, add.Body, add.Parent));
                 break;
             case AddAttachmentOperation add:
@@ -187,7 +196,22 @@ internal sealed partial class SaveEngine
             throw Refused(EditRefusal.KindChange, id);
         }
 
-        Edit(id).Body = update.Body;
+        var pending = Edit(id);
+        if (update.Body is not RecordBody edited)
+        {
+            pending.Body = update.Body;
+            return;
+        }
+
+        // A record edit is compared with the stored version (none for a record added in this change set): new or changed key
+        // values must decode, and the history and key-change log are written here, never taken from the caller.
+        var stored = pending.Stored?.Body as RecordBody;
+        if (RecordChangeLog.HasUndecodableKeyValue(stored, edited, _catalog))
+        {
+            throw Refused(EditRefusal.UndecodableKeyValue, id);
+        }
+
+        pending.Body = stored is null ? edited : RecordChangeLog.Apply(stored, edited, _catalog, _now);
     }
 
     private void ApplyMove(MoveOperation move)
