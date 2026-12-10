@@ -15,10 +15,14 @@ internal sealed record T0Inputs(string VaultId, string Vdk, long Epoch);
 /// <summary>The seeds, the P-384 scalar and the public keys of one epoch.</summary>
 internal sealed record T0Keys(string EpochSeed, string EpochEcSeed, string EcScalar, string MlDsaPublicKey, string EcPoint, string EpochVerifyKey);
 
-/// <summary>A lineage link message and its signatures made with the epoch key of the vector.</summary>
+/// <summary>
+/// The lineage link of the next epoch and its signatures, made with the epoch key of the vector (the link of epoch N is signed
+/// with the key of epoch N - 1). <c>EvkVdk</c> is the data key of the next epoch, from which its <c>Evk</c> is derived.
+/// </summary>
 internal sealed record T0Link(
     long Epoch,
     string CoreDigest,
+    string EvkVdk,
     string Evk,
     string PrevCoreDigest,
     bool ReId,

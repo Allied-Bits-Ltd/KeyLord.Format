@@ -74,6 +74,7 @@ internal static class VectorGenerator
         var vaultId = Id16.NewUuidV4(random);
         var coreDigest = Fill(random, 32);
         var prevCoreDigest = Fill(random, 32);
+        var nextVdk = Fill(random, 32);
         const uint epoch = 3;
 
         using var mlDsaSeed = KeyDerivation.EpochSeed(vdk, vaultId, epoch);
@@ -86,7 +87,8 @@ internal static class VectorGenerator
         var mlDsaPublicKey = evk.AsSpan(0, MlDsa65.PublicKeyLength).ToArray();
         var point = evk.AsSpan(MlDsa65.PublicKeyLength).ToArray();
 
-        var message = LinkMessage.Build(vaultId, epoch, coreDigest, evk, prevCoreDigest, false, []);
+        var nextEvk = EpochKey(nextVdk, vaultId, epoch + 1);
+        var message = LinkMessage.Build(vaultId, epoch + 1, coreDigest, nextEvk, prevCoreDigest, false, []);
         var deterministic = pair.SignDeterministic(message);
         var hedged = pair.Sign(message, random);
         if (!EpochKeyPair.Verify(evk, message, deterministic) || !EpochKeyPair.Verify(evk, message, hedged)
@@ -105,10 +107,10 @@ internal static class VectorGenerator
         }
 
         var document = new T0File(
-            "Composite epoch keys: EpochSeed and EpochEcSeed of epoch 3, the P-384 scalar, the ML-DSA-65 public key, the P-384 point and the EpochVerifyKey; a lineage link message signed with that epoch key, deterministically (ML-DSA-65 deterministic variant, ECDSA RFC 6979) and hedged; and two signatures with one invalid half.",
+            "Composite epoch keys: EpochSeed and EpochEcSeed of epoch 3, the P-384 scalar, the ML-DSA-65 public key, the P-384 point and the EpochVerifyKey; the lineage link of epoch 4 (its EpochVerifyKey derived from the next data key) signed with that epoch-3 key, deterministically (ML-DSA-65 deterministic variant, ECDSA RFC 6979) and hedged; and two signatures with one invalid half.",
             new T0Inputs(vaultId.ToString(), Hex(vdk), epoch),
             new T0Keys(Hex(mlDsaSeed.Span), Hex(ecSeed.Span), Hex(scalar48), Hex(mlDsaPublicKey), Hex(point), Hex(evk)),
-            new T0Link(epoch, Hex(coreDigest), Hex(evk), Hex(prevCoreDigest), false, Hex(message), Hex(deterministic), Hex(hedged)),
+            new T0Link(epoch + 1, Hex(coreDigest), Hex(nextVdk), Hex(nextEvk), Hex(prevCoreDigest), false, Hex(message), Hex(deterministic), Hex(hedged)),
             [
                 new T0Signature("deterministic", "The deterministic signature.", Hex(deterministic), true),
                 new T0Signature("hedged", "The hedged signature; its ML-DSA-65 randomness comes from the T0 stream.", Hex(hedged), true),
@@ -911,11 +913,11 @@ internal static class VectorGenerator
     /// The public-key blob of synthetic key number <paramref name="n"/>: the SSH string <c>ssh-ed25519</c> and 32 bytes of
     /// SHA-256("KeyLord v4 test vector synthetic key " || n). Not a key of anyone; readers parse only the first SSH string.
     /// </summary>
-    private static byte[] SshBlob(int n)
+    private static byte[] SshBlob(int n, int keyLength = 32)
     {
         var blob = new List<byte>();
         AppendSshString(blob, Utf8.GetBytes("ssh-ed25519"));
-        AppendSshString(blob, SHA256.HashData(Utf8.GetBytes(SeedPrefix + "synthetic key " + n.ToString(CultureInfo.InvariantCulture))));
+        AppendSshString(blob, SHA256.HashData(Utf8.GetBytes(SeedPrefix + "synthetic key " + n.ToString(CultureInfo.InvariantCulture))).AsSpan(0, keyLength).ToArray());
         return [.. blob];
     }
 
@@ -1128,6 +1130,52 @@ internal static class VectorGenerator
             "The base64 without its last character, so its length is not a multiple of 4, does not decode: SHA-256 of its UTF-8 bytes.",
             "public_key",
             "ssh-ed25519 " + encoded[..^1] + " alice@example.com",
+            false);
+        var padded = "ssh-ed25519 " + Convert.ToBase64String(SshBlob(8, 31)) + " alice@example.com";
+        var paddedEncoded = padded.Split(' ')[1];
+        if (!paddedEncoded.EndsWith('=') || paddedEncoded.EndsWith("==", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The padded blob does not end with one '='.");
+        }
+
+        AddFingerprint("public_key_padded", "A key whose 50-byte blob needs one '=' of padding: SHA-256 of the decoded blob.", "public_key", padded, true);
+        AddFingerprint(
+            "public_key_padding_removed",
+            "The same line with its '=' padding removed does not decode: SHA-256 of its UTF-8 bytes.",
+            "public_key",
+            padded.Replace("=", string.Empty, StringComparison.Ordinal),
+            false);
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var lastSymbol = paddedEncoded[^2];
+        var unusedBitSet = alphabet[alphabet.IndexOf(lastSymbol, StringComparison.Ordinal) | 1];
+        if (unusedBitSet == lastSymbol)
+        {
+            throw new InvalidOperationException("The last symbol already has an unused bit set.");
+        }
+
+        AddFingerprint(
+            "public_key_unused_bits",
+            "The padded line with an unused bit of its last base64 symbol set (the symbol before '=') does not decode: SHA-256 of its UTF-8 bytes.",
+            "public_key",
+            "ssh-ed25519 " + paddedEncoded[..^2] + unusedBitSet + "= alice@example.com",
+            false);
+        AddFingerprint(
+            "public_key_type_mismatch",
+            "A line whose first token (ssh-rsa) is not the blob's first SSH string (ssh-ed25519) does not decode: SHA-256 of its UTF-8 bytes.",
+            "public_key",
+            "ssh-rsa " + encoded + " alice@example.com",
+            false);
+        AddFingerprint(
+            "public_key_inner_cr",
+            "A line with a CR inside it (not at either end) does not decode: SHA-256 of its UTF-8 bytes.",
+            "public_key",
+            "ssh-ed25519 " + encoded + " alice\rbob",
+            false);
+        AddFingerprint(
+            "public_key_inner_lf",
+            "A line with an LF inside it (not at either end) does not decode: SHA-256 of its UTF-8 bytes.",
+            "public_key",
+            "ssh-ed25519 " + encoded + " alice\nbob",
             false);
         AddFingerprint("private_key", "A private key (a synthetic encrypted OpenSSH container): SHA-256 of its UTF-8 bytes.", "private_key", SshPrivate(7, 160), true);
         if (fingerprints[0].Fingerprint != fingerprints[1].Fingerprint || fingerprints[0].Fingerprint != fingerprints[2].Fingerprint)
@@ -1554,10 +1602,10 @@ internal static class VectorGenerator
             Add(
                 "link-signature-ecdsa-half",
                 "A",
-                "Flip bit 0 of byte 3,309 of the link LinkSignature, the first byte of its ECDSA half: the ML-DSA-65 half still verifies.",
+                "Flip bit 0 of byte 3,309 of the link LinkSignature, the first byte of its ECDSA half; no other byte changes, so the ML-DSA-65 half still verifies.",
                 "read",
                 "Tampered",
-                Flip(baseA, Locate(baseA, Lineage(), Link(0), Tag(5)) + MlDsa65.SignatureLength));
+                FlipLinkSignatureByte(baseA, vaultA, MlDsa65.SignatureLength));
             Add(
                 "core-epoch-verify-key-p384-half",
                 "A",
@@ -1989,6 +2037,30 @@ internal static class VectorGenerator
         }
 
         return start;
+    }
+
+    /// <summary>
+    /// Flips bit 0 of one byte of the head link's LinkSignature, and checks that the file then differs from the base in exactly
+    /// that byte of the signature.
+    /// </summary>
+    private static byte[] FlipLinkSignatureByte(byte[] file, UnlockedVault vault, int index)
+    {
+        var start = Locate(file, Lineage(), Link(0), Tag(5));
+        var signature = vault.KeyBlock.Lineage[0].LinkSignature;
+        if ((int)BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(start - 4)) != FormatLimits.EpochSignatureLength
+            || !file.AsSpan(start, FormatLimits.EpochSignatureLength).SequenceEqual(signature))
+        {
+            throw new InvalidOperationException("The located bytes are not the link signature.");
+        }
+
+        var flipped = Flip(file, start + index);
+        var differing = Enumerable.Range(0, file.Length).Where(i => file[i] != flipped[i]).ToArray();
+        if (differing.Length != 1 || differing[0] - start != index)
+        {
+            throw new InvalidOperationException("The mutation is not one byte of the link signature.");
+        }
+
+        return flipped;
     }
 
     private static List<TlvElement> SwapFirstTwo(IReadOnlyList<TlvElement> children, ushort tag)

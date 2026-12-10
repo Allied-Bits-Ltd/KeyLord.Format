@@ -426,7 +426,7 @@
     {
       "file": "t7-negative/49-link-signature-ecdsa-half.klv",
       "base": "A",
-      "description": "Flip bit 0 of byte 3,309 of the link LinkSignature, the first byte of its ECDSA half: the ML-DSA-65 half still verifies.",
+      "description": "Flip bit 0 of byte 3,309 of the link LinkSignature, the first byte of its ECDSA half; no other byte changes, so the ML-DSA-65 half still verifies.",
       "stage": "read",
       "expected": "Tampered",
       "observed": null

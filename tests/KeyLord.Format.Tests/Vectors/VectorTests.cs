@@ -132,8 +132,14 @@ public class VectorTests
         var evk = Hex(file.Keys.EpochVerifyKey);
         var message = T0Message(file);
         Assert.Equal(message, Hex(link.Message));
-        Assert.Equal(evk, Hex(link.Evk));
         Assert.False(link.ReId);
+
+        // The link of epoch N is signed with the key of epoch N - 1: the link is for epoch 4, signed with the epoch-3 key.
+        Assert.Equal(file.Inputs.Epoch + 1, link.Epoch);
+        var vaultId = Uuid(file.Inputs.VaultId);
+        Assert.Equal(EpochVerifyKey(Hex(link.EvkVdk), vaultId, (uint)link.Epoch), Hex(link.Evk));
+        Assert.NotEqual(evk, Hex(link.Evk));
+        Assert.False(EpochKeyPair.Verify(Hex(link.Evk), message, Hex(link.DeterministicSignature)));
 
         var signature = Hex(link.DeterministicSignature);
         Assert.Equal(3405, signature.Length);
@@ -835,7 +841,7 @@ public class VectorTests
     public void T5a_FingerprintsRecomputeWithSha256()
     {
         var listing = Load("t5a-key-changes.json", VectorJsonContext.Default.T5aKeyChangesFile);
-        Assert.Equal(7, listing.Fingerprints.Count);
+        Assert.Equal(13, listing.Fingerprints.Count);
         foreach (var c in listing.Fingerprints)
         {
             var expected = c.Decodable && c.PartId == "public_key"
@@ -848,8 +854,12 @@ public class VectorTests
             Assert.Equal(c.Fingerprint, Convert.ToHexStringLower(KeyFingerprint.Compute(FieldFormat.SshKey, c.PartId, value)));
         }
 
-        var same = listing.Fingerprints.Where(static c => c.Name.StartsWith("public_key_", StringComparison.Ordinal) && c.Decodable).Select(static c => c.Fingerprint).Distinct().ToArray();
+        var same = listing.Fingerprints.Where(static c => c.Name.StartsWith("public_key_", StringComparison.Ordinal) && c.Decodable && c.Name != "public_key_padded")
+            .Select(static c => c.Fingerprint).Distinct().ToArray();
         Assert.Single(same);
+        string[] undecodable = ["public_key_padding_removed", "public_key_unused_bits", "public_key_type_mismatch", "public_key_inner_cr", "public_key_inner_lf"];
+        Assert.All(undecodable, name => Assert.False(listing.Fingerprints.Single(c => c.Name == name).Decodable));
+        Assert.EndsWith("=", listing.Fingerprints.Single(static c => c.Name == "public_key_padded").Value.Split(' ')[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1091,6 +1101,22 @@ public class VectorTests
         var recipients = Assert.IsType<EpochRecipientsBody>(Assert.Single(vault.Objects, static o => o.Kind == ObjectKind.EpochRecipients).Body);
         Assert.Equal(slot.SlotId, Assert.Single(recipients.Recipients).SlotId);
         Assert.Equal("T7 record", Assert.IsType<RecordBody>(Assert.Single(vault.Objects, static o => o.Kind == ObjectKind.Record).Body).Title);
+    }
+
+    [Fact]
+    public void T7_LinkSignatureEcdsaHalf_OnlyByte3309Differs()
+    {
+        var index = LoadT7();
+        var c = index.Cases.Single(static c => c.File.EndsWith("-link-signature-ecdsa-half.klv", StringComparison.Ordinal));
+        var baseBytes = File.ReadAllBytes(VectorPath(index.Bases.Single(b => b.Name == c.Base).File));
+        var mutated = File.ReadAllBytes(VectorPath(c.File));
+        var signature = VaultFile.ReadLocked(new MemoryStream(baseBytes)).KeyBlock.Links[0].LinkSignature;
+        var start = baseBytes.AsSpan().IndexOf(signature);
+        Assert.True(start > 0);
+        Assert.Equal(baseBytes.Length, mutated.Length);
+        var differing = Assert.Single(Enumerable.Range(0, baseBytes.Length), i => baseBytes[i] != mutated[i]);
+        Assert.Equal(start + 3309, differing);
+        Assert.Equal(baseBytes[differing] ^ 1, mutated[differing]);
     }
 
     [Fact]

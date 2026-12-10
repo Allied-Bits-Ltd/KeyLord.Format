@@ -41,7 +41,8 @@ The composite epoch key of epoch 3 for a fixed `vault_id` and data key `vdk`.
   `"KeyLord v4 epoch ecdsa" || u32(3)`, 64 bytes), `ec_scalar` (d = (OS2IP(epoch_ec_seed) mod (n - 1)) + 1, with OS2IP
   big-endian; 48 bytes, big-endian), `ml_dsa_public_key` (FIPS 204 KeyGen from `epoch_seed`, 1,952 bytes), `ec_point` (d*G,
   SEC1 uncompressed, 97 bytes) and `epoch_verify_key` (their concatenation, 2,049 bytes).
-- `link`: a lineage link message (epoch 3, `ReId` false) holding that `EpochVerifyKey`, signed with that epoch key.
+- `link`: the lineage link of epoch 4 (`ReId` false), signed with the epoch-3 key above, as in a real lineage (the link of
+  epoch N is signed with the key of epoch N - 1). Its `EpochVerifyKey` is derived from the next epoch's data key `evk_vdk`.
   `deterministic_signature` uses the deterministic variant of ML-DSA-65 and RFC 6979 ECDSA with SHA-384, so it is
   reproducible; `hedged_signature` uses hedged ML-DSA-65 (randomness from the T0 stream) and must also verify. Both ML-DSA
   signatures use the context string `KeyLord v4 epoch link`.
@@ -132,8 +133,9 @@ decimal, bytes and malformed groups in hexadecimal; a well-formed group lists it
   unchanged and changed.
 - `fingerprints`: values of key-bearing parts with their fingerprints. A decodable public-key line gives SHA-256 of the
   decoded blob (comments and surrounding spaces, tabs, CR and LF do not matter); a line that does not decode (not a key,
-  `authorized_keys` options, a base64 length that is not a multiple of 4) and any other key-bearing part give SHA-256 of the
-  stored UTF-8 bytes.
+  `authorized_keys` options, a base64 length that is not a multiple of 4, `=` padding removed, a non-zero unused bit in the
+  last base64 symbol, a first token that differs from the blob's first SSH string, a CR or LF inside the line) and any other
+  key-bearing part give SHA-256 of the stored UTF-8 bytes.
 
 ### T6 (re-ID): `t6-reid.json`
 
@@ -187,6 +189,13 @@ two manifest entries or two Kind 8 recipients swapped, and an ignorable key-bloc
 multi-byte field is bit `n mod 8` of byte `n / 8` in little-endian order. An object or manifest "sealed again" means that its
 plaintext was changed and then sealed again with the correct keys (and the manifest sealed again over it), so only the changed
 part is wrong.
+
+## Objects placed by hand
+
+A few objects are not written through the save API, because no writer produces them: the record with 65 key changes in
+`t5a-cards.klv`, and the tombstone with `PreviousKind` 5 and the deleted-set shard with swapped entries in T7. They are sealed
+directly and listed in a manifest sealed again over them, but no device state's `Introduced` list names them. `Introduced` is
+a truncated, informational list, so a reader must not require an object to appear in it.
 
 ## Regenerating and checking
 

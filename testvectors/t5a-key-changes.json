@@ -306,6 +306,60 @@
       "fingerprint": "ce825fbb74eaac03fbc88bbfc95b9d525d37ff1750b8b72580ff460080d27303"
     },
     {
+      "name": "public_key_padded",
+      "description": "A key whose 50-byte blob needs one \u0027=\u0027 of padding: SHA-256 of the decoded blob.",
+      "format": "ssh_key",
+      "part_id": "public_key",
+      "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAH94ZDVh1Y/YaswWA66/iGt5jdAVESLPl77kD\u002BLZrUqo= alice@example.com",
+      "decodable": true,
+      "fingerprint": "0f353b273ee32661f1d12fd9375e19d6943e979ee83a545a62d34e1a0ac25d7e"
+    },
+    {
+      "name": "public_key_padding_removed",
+      "description": "The same line with its \u0027=\u0027 padding removed does not decode: SHA-256 of its UTF-8 bytes.",
+      "format": "ssh_key",
+      "part_id": "public_key",
+      "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAH94ZDVh1Y/YaswWA66/iGt5jdAVESLPl77kD\u002BLZrUqo alice@example.com",
+      "decodable": false,
+      "fingerprint": "98b7794b5348c215809257571117247d2a8a5fb4b91fd820617ab4ebc49e10ef"
+    },
+    {
+      "name": "public_key_unused_bits",
+      "description": "The padded line with an unused bit of its last base64 symbol set (the symbol before \u0027=\u0027) does not decode: SHA-256 of its UTF-8 bytes.",
+      "format": "ssh_key",
+      "part_id": "public_key",
+      "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAH94ZDVh1Y/YaswWA66/iGt5jdAVESLPl77kD\u002BLZrUqp= alice@example.com",
+      "decodable": false,
+      "fingerprint": "591371a2bda4b63f7849ef51826f083dc905c47f2af8d5371eae715a9c5279e5"
+    },
+    {
+      "name": "public_key_type_mismatch",
+      "description": "A line whose first token (ssh-rsa) is not the blob\u0027s first SSH string (ssh-ed25519) does not decode: SHA-256 of its UTF-8 bytes.",
+      "format": "ssh_key",
+      "part_id": "public_key",
+      "value": "ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIFmEWcsfkuodrabfbP1pW1DprKLSAHnm1/moPLwUbMJy alice@example.com",
+      "decodable": false,
+      "fingerprint": "f8f20b62af322a3f51fdf3ba89f365753fa7449286bad8bba49ea7f7628ceaa7"
+    },
+    {
+      "name": "public_key_inner_cr",
+      "description": "A line with a CR inside it (not at either end) does not decode: SHA-256 of its UTF-8 bytes.",
+      "format": "ssh_key",
+      "part_id": "public_key",
+      "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFmEWcsfkuodrabfbP1pW1DprKLSAHnm1/moPLwUbMJy alice\rbob",
+      "decodable": false,
+      "fingerprint": "ecc5b2a22bc6f8a71d7cd3fbfa08d2dd90522a2d8b4d3030b927ed7575aa20ee"
+    },
+    {
+      "name": "public_key_inner_lf",
+      "description": "A line with an LF inside it (not at either end) does not decode: SHA-256 of its UTF-8 bytes.",
+      "format": "ssh_key",
+      "part_id": "public_key",
+      "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFmEWcsfkuodrabfbP1pW1DprKLSAHnm1/moPLwUbMJy alice\nbob",
+      "decodable": false,
+      "fingerprint": "b110f8f69123dcb4ab2c3cf441a660bec9b8685170c5de3c2aae2a99059fbbf8"
+    },
+    {
       "name": "private_key",
       "description": "A private key (a synthetic encrypted OpenSSH container): SHA-256 of its UTF-8 bytes.",
       "format": "ssh_key",
