@@ -16,7 +16,9 @@ public sealed record ProtectionChange
 {
     /// <summary>
     /// Gets the passphrase slots that remain, each with its current passphrase, which is verified by unwrapping the slot. A
-    /// kept slot keeps its identifier, and keeps its salt unless its passphrase or its parameters change.
+    /// kept slot keeps its identifier, and keeps its salt unless its passphrase or its parameters change. Weak parameters
+    /// (inside the reader bounds, below the writer minimum) are raised to <see cref="KdfParameters.Default"/> with a new
+    /// salt, since the passphrase is available; they never cause a refusal.
     /// </summary>
     public IReadOnlyList<KeptPassphraseSlot> Keep { get; init; } = [];
 
@@ -25,7 +27,7 @@ public sealed record ProtectionChange
 
     /// <summary>
     /// Gets the slots this library cannot rebuild that the user explicitly removes: X.509, device key and OpenPGP slots, slots
-    /// of unknown types and malformed slots. The change is refused while any such slot is not listed here.
+    /// of unknown types, and malformed slots or slots with elements this library does not understand. The change is refused while any such slot is not listed here.
     /// </summary>
     public IReadOnlyList<Id16> RemoveUnsupportedSlots { get; init; } = [];
 
@@ -63,7 +65,10 @@ public sealed record KeptPassphraseSlot(Id16 SlotId, char[] CurrentPassphrase)
     public char[]? NewPassphrase { get; init; }
 #pragma warning restore CA1819
 
-    /// <summary>Gets the new Argon2id parameters, or null to keep the current ones. New parameters get a new salt.</summary>
+    /// <summary>
+    /// Gets the new Argon2id parameters, or null to keep the current ones unless they are below the writer minimum, which are
+    /// raised to <see cref="KdfParameters.Default"/>. New parameters get a new salt.
+    /// </summary>
     public KdfParameters? NewKdf { get; init; }
 
     /// <summary>

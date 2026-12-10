@@ -22,6 +22,8 @@ public class ProtectionPlannerTests
 
     private static readonly Id16 OpaqueId = Id16.Parse("c0c0c0c0-0000-4000-8000-000000000001");
 
+    private static readonly KdfParameters StrongerKdf = new(131_072, 3, 1);
+
     [Theory]
     [InlineData(1u, true)]
     [InlineData(1_023u, true)]
@@ -48,7 +50,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_WrongCurrentPassphraseForSecondKeptSlot_RefusedWithThatSlotId()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { Passphrases = [Alpha, Bravo, Charlie] });
+        using var tv = Build(new TestVaultOptions { Passphrases = [Alpha, Bravo, Charlie] });
         using var vault = Open(tv, Alpha);
         var kdf = new CountingKdf();
         var change = new ProtectionChange
@@ -65,7 +67,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_SlotNotKept_Removed_ReId()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { Passphrases = [Alpha, Bravo] });
+        using var tv = Build(new TestVaultOptions { Passphrases = [Alpha, Bravo] });
         using var vault = Open(tv, Alpha);
 
         using var plan = Plan(vault, new ProtectionChange { Keep = [Kept(SlotOf(tv, Alpha), Alpha)] });
@@ -79,7 +81,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_PassphraseChanged_SameSlotId_NoReId()
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var slotId = SlotOf(tv, TestVaults.Passphrase);
 
@@ -94,7 +96,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_PassphraseChangedTreatedAsRemoval_ReId()
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var slotId = SlotOf(tv, TestVaults.Passphrase);
         var change = new ProtectionChange
@@ -113,7 +115,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_TreatAsRemovalWithoutPassphraseChange_NoReId()
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var slotId = SlotOf(tv, TestVaults.Passphrase);
         var change = new ProtectionChange
@@ -135,7 +137,7 @@ public class ProtectionPlannerTests
     [InlineData("new_passphrase", false)]
     public void Plan_KeptSlotKeepsSaltUnlessPassphraseOrKdfChanged(string change, bool sameSalt)
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var slotId = SlotOf(tv, TestVaults.Passphrase);
         var slot = (PassphraseSlot)tv.KeyBlock.Core.Slots.Single(s => s.SlotId == slotId);
@@ -144,7 +146,7 @@ public class ProtectionPlannerTests
         {
             "hint_only" => kept with { NewHint = "first pet" },
             "label_only" => kept with { Label = "Laptop" },
-            "new_kdf" => kept with { NewKdf = KdfParameters.WriterMinimum },
+            "new_kdf" => kept with { NewKdf = StrongerKdf },
             "new_passphrase" => kept with { NewPassphrase = "a new passphrase".ToCharArray() },
             _ => throw new ArgumentOutOfRangeException(nameof(change)),
         };
@@ -159,17 +161,18 @@ public class ProtectionPlannerTests
         Assert.Equal(sameSalt ? 1 : 2, kdf.Count);
         Assert.Equal(change == "hint_only" ? "first pet" : null, decision.Hint);
         Assert.Equal(change == "label_only" ? "Laptop" : null, decision.Label);
-        Assert.Equal(change == "new_kdf" ? KdfParameters.WriterMinimum : TestVaults.Kdf, decision.Kdf);
+        Assert.Equal(change == "new_kdf" ? StrongerKdf : KdfParameters.WriterMinimum, decision.Kdf);
         var passphrase = change == "new_passphrase" ? "a new passphrase" : TestVaults.Passphrase;
         Assert.Equal(ExpectedSecret(passphrase, decision.KdfSalt, decision.Kdf), decision.SlotSecret.Span.ToArray());
-        Assert.Equal([slotId], plan.ChangedSlotIds);
+        Assert.Equal(change == "label_only" ? [] : [slotId], plan.ChangedSlotIds);
         Assert.False(plan.ReId);
+        Assert.Empty(plan.WeakSlotIds);
     }
 
     [Fact]
     public void Plan_KeptSlotUnchanged_ReusesSlotSecret_OneArgon2PerKeptSlot()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { Passphrases = [Alpha, Bravo] });
+        using var tv = Build(new TestVaultOptions { Passphrases = [Alpha, Bravo] });
         using var vault = Open(tv, Alpha);
         var kdf = new CountingKdf();
         var change = new ProtectionChange { Keep = [Kept(SlotOf(tv, Bravo), Bravo), Kept(SlotOf(tv, Alpha), Alpha)] };
@@ -202,7 +205,7 @@ public class ProtectionPlannerTests
     [InlineData(7L)]
     public void Plan_UnsupportedSlotPresent_Refused(long slotType)
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { OpaqueSlots = [Opaque(slotType)] });
+        using var tv = Build(new TestVaultOptions { OpaqueSlots = [Opaque(slotType)] });
         using var vault = Open(tv);
         var kdf = new CountingKdf();
 
@@ -215,7 +218,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_Type4SlotRemovedExplicitly_ReId()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { OpaqueSlots = [Opaque(SlotTypes.OpenPgp)] });
+        using var tv = Build(new TestVaultOptions { OpaqueSlots = [Opaque(SlotTypes.OpenPgp)] });
         using var vault = Open(tv);
         var change = new ProtectionChange
         {
@@ -233,7 +236,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_MalformedPassphraseSlot_RefusedUnlessRemoved()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { OpaqueSlots = [new TestOpaqueSlot(OpaqueId, SlotTypes.Passphrase, [], new RecipientEntry(OpaqueId))] });
+        using var tv = Build(new TestVaultOptions { OpaqueSlots = [new TestOpaqueSlot(OpaqueId, SlotTypes.Passphrase, [], new RecipientEntry(OpaqueId))] });
         using var vault = Open(tv);
         var keep = new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase), TestVaults.Passphrase)] };
 
@@ -248,7 +251,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_NoSlotsLeft_Refused()
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var kdf = new CountingKdf();
 
@@ -260,14 +263,16 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_ThirtyThreeSlots_Refused()
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var added = Enumerable.Range(1, 32)
             .Select(static i => new PassphraseSlotSpec($"added passphrase {i}".ToCharArray(), Kdf: KdfParameters.WriterMinimum))
             .ToArray();
         var change = new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase), TestVaults.Passphrase)], Add = added };
 
-        AssertRefused(ProtectionRefusal.TooManySlots, vault, change, new CountingKdf());
+        var kdf = new CountingKdf();
+        AssertRefused(ProtectionRefusal.TooManySlots, vault, change, kdf);
+        Assert.Equal(0, kdf.Count);
 
         using var plan = Plan(vault, change with { Add = added[..31] });
         Assert.Equal(31, plan.AddedSlots.Count);
@@ -277,7 +282,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_KeepNamesUnknownSlot_Refused()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { OpaqueSlots = [Opaque(7)] });
+        using var tv = Build(new TestVaultOptions { OpaqueSlots = [Opaque(7)] });
         using var vault = Open(tv);
         var slotId = SlotOf(tv, TestVaults.Passphrase);
         var unknownId = Id16.Parse("c0c0c0c0-0000-4000-8000-0000000000ff");
@@ -307,7 +312,7 @@ public class ProtectionPlannerTests
     {
         var rawId = Id16.Parse("c0c0c0c0-0000-4000-8000-000000000002");
         var options = new TestVaultOptions { RawPassphraseSlots = [new TestRawPassphraseSlot(rawId, KdfIds.Argon2id, new KdfParameters(19_456, 1, 1))] };
-        using var tv = TestVaults.Build(options);
+        using var tv = Build(options);
         using var vault = Open(tv);
         var kdf = new CountingKdf();
         var keepAll = new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase), TestVaults.Passphrase), Kept(rawId, TestVaults.Passphrase)] };
@@ -324,7 +329,7 @@ public class ProtectionPlannerTests
     [Fact]
     public void Plan_AddedSlot_EmptyPassphraseOrBadHint_ArgumentException()
     {
-        using var tv = TestVaults.Build();
+        using var tv = Build();
         using var vault = Open(tv);
         var kept = new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase), TestVaults.Passphrase)] };
 
@@ -342,7 +347,7 @@ public class ProtectionPlannerTests
     [InlineData("kept_hint_contains_new_passphrase")]
     [InlineData("empty_new_passphrase")]
     [InlineData("kdf_below_writer_minimum")]
-    public void Plan_KeptSlotChangeBreaksWriterRules_ArgumentExceptionWithoutNewArgon2(string row)
+    public void Plan_KeptSlotChangeBreaksWriterRules_ArgumentExceptionBeforeAnyArgon2(string row)
     {
         _ = TestVaults.CreateNewBytes(out var vault, slots: [TestVaults.Slot(hint: "first pet")]);
         using (vault)
@@ -362,14 +367,14 @@ public class ProtectionPlannerTests
 
             Assert.ThrowsAny<ArgumentException>(() => ProtectionPlanner.Plan(vault, new ProtectionChange { Keep = [kept] }, kdf.Derive));
 
-            Assert.Equal(1, kdf.Count);
+            Assert.Equal(0, kdf.Count);
         }
     }
 
     [Fact]
     public void Plan_LineageNotVerified_Refused()
     {
-        using var tv = TestVaults.Build(new TestVaultOptions { ReIdThirdEpoch = true });
+        using var tv = Build(new TestVaultOptions { ReIdThirdEpoch = true });
         var links = tv.KeyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
         var pin = new LineagePin(2, LineageDigest.Compute(tv.Header.VaultId, links, 2));
         var locked = VaultFile.ReadLocked(new MemoryStream(tv.ToBytes()), pin);
@@ -435,12 +440,140 @@ public class ProtectionPlannerTests
         Assert.Empty(new ProtectionChangeException(ProtectionRefusal.WrongPassphrase, OpaqueId).ObjectIds);
     }
 
-    private static ProtectionChangeException AssertRefused(ProtectionRefusal reason, UnlockedVault vault, ProtectionChange change, CountingKdf kdf)
+    [Fact]
+    public void Plan_BadNewHintOnSecondKeptSlot_RefusedBeforeAnyKdfRun()
     {
-        var ex = Assert.Throws<ProtectionChangeException>(() => ProtectionPlanner.Plan(vault, change, kdf.Derive).Dispose());
+        using var tv = Build(new TestVaultOptions { Passphrases = [Alpha, Bravo] });
+        using var vault = Open(tv, Alpha);
+        var kdf = new CountingKdf();
+        var change = new ProtectionChange
+        {
+            Keep = [Kept(SlotOf(tv, Alpha), Alpha), Kept(SlotOf(tv, Bravo), Bravo) with { NewHint = "bravo passphrase" }],
+        };
+
+        Assert.Throws<ArgumentException>(() => ProtectionPlanner.Plan(vault, change, kdf.Derive));
+
+        Assert.Equal(0, kdf.Count);
+    }
+
+    [Theory]
+    [InlineData("unchanged")]
+    [InlineData("new_passphrase")]
+    [InlineData("new_kdf")]
+    public void Plan_WeakKeptSlot_RaisedWithNewSalt_NeverRefused(string change)
+    {
+        using var tv = TestVaults.Build();
+        using var vault = Open(tv);
+        var slotId = SlotOf(tv, TestVaults.Passphrase);
+        var slot = (PassphraseSlot)tv.KeyBlock.Core.Slots.Single(s => s.SlotId == slotId);
+        Assert.False(slot.Kdf.IsAllowedForWriters);
+        Assert.True(slot.Kdf.IsWithinReaderBounds);
+        var kept = Kept(slotId, TestVaults.Passphrase);
+        kept = change switch
+        {
+            "unchanged" => kept,
+            "new_passphrase" => kept with { NewPassphrase = "a new passphrase".ToCharArray() },
+            "new_kdf" => kept with { NewKdf = StrongerKdf },
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        var kdf = new CountingKdf();
+
+        using var plan = ProtectionPlanner.Plan(vault, new ProtectionChange { Keep = [kept] }, kdf.Derive);
+
+        var decision = Assert.Single(plan.KeptSlots);
+        var expectedKdf = change == "new_kdf" ? StrongerKdf : KdfParameters.Default;
+        Assert.Equal(expectedKdf, decision.Kdf);
+        Assert.False(decision.KdfSalt.Span.SequenceEqual(slot.KdfSalt.Span));
+        Assert.Equal(PassphraseSlot.MaxSaltLength, decision.KdfSalt.Length);
+        Assert.Equal(2, kdf.Count);
+        var passphrase = change == "new_passphrase" ? "a new passphrase" : TestVaults.Passphrase;
+        Assert.Equal(ExpectedSecret(passphrase, decision.KdfSalt, expectedKdf), decision.SlotSecret.Span.ToArray());
+        Assert.Equal([slotId], plan.ChangedSlotIds);
+        Assert.Empty(plan.WeakSlotIds);
+        Assert.False(plan.ReId);
+    }
+
+    [Fact]
+    public void Plan_KeptSlotWithUnknownKdfId_RefusedWrongPassphraseWithoutKdf_RemovedWhenNotKept()
+    {
+        var rawId = Id16.Parse("c0c0c0c0-0000-4000-8000-000000000003");
+        using var tv = Build(new TestVaultOptions { RawPassphraseSlots = [new TestRawPassphraseSlot(rawId, 3, KdfParameters.WriterMinimum)] });
+        using var vault = Open(tv);
+        var kdf = new CountingKdf();
+
+        var ex = AssertRefused(ProtectionRefusal.WrongPassphrase, vault, new ProtectionChange { Keep = [Kept(rawId, TestVaults.Passphrase)] }, kdf);
+
+        Assert.Equal(rawId, ex.SlotId);
+        Assert.Equal(0, kdf.Count);
+        using var plan = Plan(vault, new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase), TestVaults.Passphrase)] });
+        Assert.Equal([rawId], plan.RemovedSlotIds);
+        Assert.True(plan.ReId);
+    }
+
+    [Fact]
+    public void Plan_NewKdfEqualToCurrent_NoChange_EmptyHintAndLabelRemove()
+    {
+        var spec = new PassphraseSlotSpec(TestVaults.Passphrase.ToCharArray(), "first pet", "Laptop", KdfParameters.WriterMinimum);
+        _ = TestVaults.CreateNewBytes(out var vault, slots: [spec]);
+        using (vault)
+        {
+            var slot = (PassphraseSlot)vault.KeyBlock.Core.Slots.Single();
+            var kdf = new CountingKdf();
+
+            using (var same = ProtectionPlanner.Plan(vault, new ProtectionChange { Keep = [Kept(slot.SlotId, TestVaults.Passphrase) with { NewKdf = KdfParameters.WriterMinimum }] }, kdf.Derive))
+            {
+                var decision = Assert.Single(same.KeptSlots);
+                Assert.Equal(slot.KdfSalt.ToArray(), decision.KdfSalt.ToArray());
+                Assert.Equal("first pet", decision.Hint);
+                Assert.Equal("Laptop", decision.Label);
+                Assert.Empty(same.ChangedSlotIds);
+                Assert.Equal(1, kdf.Count);
+            }
+
+            using var removed = Plan(vault, new ProtectionChange { Keep = [Kept(slot.SlotId, TestVaults.Passphrase) with { NewHint = string.Empty, Label = string.Empty }] });
+            var cleared = Assert.Single(removed.KeptSlots);
+            Assert.Null(cleared.Hint);
+            Assert.Null(cleared.Label);
+            Assert.Equal(slot.KdfSalt.ToArray(), cleared.KdfSalt.ToArray());
+            Assert.Equal([slot.SlotId], removed.ChangedSlotIds);
+        }
+    }
+
+    [Fact]
+    public void Plan_Refused_EverySecretDerivedSoFarIsWiped()
+    {
+        using var tv = Build(new TestVaultOptions { Passphrases = [Alpha, Bravo] });
+        using var vault = Open(tv, Alpha);
+
+        var wrong = new RecordingKdf();
+        var change = new ProtectionChange { Keep = [Kept(SlotOf(tv, Alpha), Alpha), Kept(SlotOf(tv, Bravo), "not bravo")] };
+        AssertRefused(ProtectionRefusal.WrongPassphrase, vault, change, wrong.Derive);
+        Assert.Equal(2, wrong.Returned.Count);
+
+        var failing = new RecordingKdf { ThrowOnCall = 2 };
+        var newPassphrase = new ProtectionChange { Keep = [Kept(SlotOf(tv, Alpha), Alpha) with { NewPassphrase = "a new passphrase".ToCharArray() }] };
+        Assert.Throws<CryptographicException>(() => ProtectionPlanner.Plan(vault, newPassphrase, failing.Derive));
+        Assert.Single(failing.Returned);
+
+        foreach (var buffer in wrong.Returned.Concat(failing.Returned))
+        {
+            Assert.Throws<ObjectDisposedException>(() => buffer.Span.Length);
+        }
+    }
+
+    private static ProtectionChangeException AssertRefused(ProtectionRefusal reason, UnlockedVault vault, ProtectionChange change, CountingKdf kdf)
+        => AssertRefused(reason, vault, change, kdf.Derive);
+
+    private static ProtectionChangeException AssertRefused(ProtectionRefusal reason, UnlockedVault vault, ProtectionChange change, KdfFunction deriveKey)
+    {
+        var ex = Assert.Throws<ProtectionChangeException>(() => ProtectionPlanner.Plan(vault, change, deriveKey).Dispose());
         Assert.Equal(reason, ex.Reason);
         return ex;
     }
+
+    /// <summary>Builds a test vault whose passphrase slots use the writer minimum, so kept slots are not raised.</summary>
+    private static TestVault Build(TestVaultOptions? options = null)
+        => TestVaults.Build((options ?? new TestVaultOptions()) with { PassphraseKdf = KdfParameters.WriterMinimum });
 
     private static ProtectionPlan Plan(UnlockedVault vault, ProtectionChange change) => ProtectionPlanner.Plan(vault, change, CachedKdf);
 
@@ -511,6 +644,28 @@ public class ProtectionPlannerTests
         }
 
         return SecretBuffer.CopyOf(value);
+    }
+
+    /// <summary>Keeps every buffer it returns, so a test can check that they were wiped; throws on the given call.</summary>
+    private sealed class RecordingKdf
+    {
+        private int _calls;
+
+        public List<SecretBuffer> Returned { get; } = [];
+
+        public int ThrowOnCall { get; init; }
+
+        public SecretBuffer Derive(ReadOnlySpan<byte> password, ReadOnlySpan<byte> salt, KdfParameters p, int tagLength)
+        {
+            if (++_calls == ThrowOnCall)
+            {
+                throw new CryptographicException("Derivation failed.");
+            }
+
+            var buffer = CachedKdf(password, salt, p, tagLength);
+            Returned.Add(buffer);
+            return buffer;
+        }
     }
 
     /// <summary>Counts the key derivations a call runs.</summary>

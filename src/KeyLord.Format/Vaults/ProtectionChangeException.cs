@@ -15,8 +15,9 @@ public enum ProtectionRefusal
     EpochCapReached,
 
     /// <summary>
-    /// The core holds a slot this library cannot rebuild (an X.509, device key or OpenPGP slot, a slot of an unknown type, or a
-    /// malformed slot) that is not listed in <see cref="ProtectionChange.RemoveUnsupportedSlots"/>. The refusal names the first
+    /// The core holds a slot this library cannot rebuild (an X.509, device key or OpenPGP slot, a slot of an unknown type, a
+    /// malformed slot, or a slot with elements this library does not understand) that is not listed in
+    /// <see cref="ProtectionChange.RemoveUnsupportedSlots"/>. The refusal names the first
     /// such slot in slot order.
     /// </summary>
     UnsupportedSlots,

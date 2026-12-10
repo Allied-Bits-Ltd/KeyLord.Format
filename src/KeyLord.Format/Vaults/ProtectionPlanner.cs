@@ -19,10 +19,12 @@ internal static class ProtectionPlanner
     /// <item>the epoch is below the cap;</item>
     /// <item>every slot that is not a well-formed passphrase slot is listed for removal;</item>
     /// <item>every listed slot identifier is in the core and listed once, and every kept slot is a passphrase slot;</item>
-    /// <item>each kept slot, in the order given, unwraps with its current passphrase to the current data key (one Argon2id run per slot; the first failure stops);</item>
-    /// <item>the new and changed slots follow the writer rules, and 1 to 32 slots remain.</item>
+    /// <item>the new and changed slots follow the writer rules, and 1 to 32 slots remain (no key derivation);</item>
+    /// <item>each kept slot, in the order given, unwraps with its current passphrase to the current data key (one Argon2id run per slot; the first failure stops).</item>
     /// </list>
-    /// Then it derives the slot secrets of kept slots whose passphrase or parameters change, under a new salt.
+    /// Then it derives the slot secrets of kept slots whose passphrase or parameters change, under a new salt. A kept slot with
+    /// weak parameters (inside the reader bounds, below the writer minimum) and no new parameters is raised to
+    /// <see cref="KdfParameters.Default"/>: one more Argon2id run, never a refusal.
     /// </summary>
     /// <param name="vault">The open vault; it is not changed.</param>
     /// <param name="change">The change.</param>
@@ -77,11 +79,11 @@ internal static class ProtectionPlanner
             keptSlots[i] = passphraseSlot;
         }
 
+        var resolved = ValidateChanges(vault, change, keptSlots);
         var secrets = new SecretBuffer?[keptSlots.Length];
         try
         {
             VerifyKeptSlots(vault, change, keptSlots, secrets, deriveKey);
-            var resolved = ValidateChanges(vault, change, keptSlots);
             var decisions = new KeptSlotPlan[keptSlots.Length];
             for (var i = 0; i < decisions.Length; i++)
             {
@@ -102,10 +104,8 @@ internal static class ProtectionPlanner
                     secrets[i] = derived;
                 }
 
-                var changed = passphraseChanged
-                    || kdfChanged
-                    || !string.Equals(hint, slot.Hint, StringComparison.Ordinal)
-                    || !string.Equals(label, CurrentLabel(vault, slot.SlotId), StringComparison.Ordinal);
+                // A changed slot is one whose salt, parameters or hint change; the label lives in the epoch recipients.
+                var changed = passphraseChanged || kdfChanged || !string.Equals(hint, slot.Hint, StringComparison.Ordinal);
                 decisions[i] = new KeptSlotPlan(slot.SlotId, salt, kdf, hint, label, secrets[i]!, passphraseChanged, changed);
             }
 
@@ -117,6 +117,7 @@ internal static class ProtectionPlanner
                 change.Add.ToArray(),
                 removed,
                 decisions.Where(static d => d.Changed).Select(static d => d.SlotId).ToArray(),
+                decisions.Where(static d => !d.Kdf.IsAllowedForWriters).Select(static d => d.SlotId).ToArray(),
                 reId);
             Array.Clear(secrets);
             return plan;
@@ -197,7 +198,10 @@ internal static class ProtectionPlanner
 
             NewVaultSpec.CheckString(kept.Label, nameof(change));
             var label = kept.Label is null ? CurrentLabel(vault, slot.SlotId) : kept.Label.Length == 0 ? null : kept.Label;
-            resolved[i] = (hint, label, kept.NewKdf ?? slot.Kdf);
+
+            // Every kept slot's passphrase is available here, so weak parameters (inside the reader bounds, below the writer
+            // minimum) are raised to the defaults, with a new salt; they never cause a refusal.
+            resolved[i] = (hint, label, kept.NewKdf ?? (slot.Kdf.IsAllowedForWriters ? slot.Kdf : KdfParameters.Default));
         }
 
         foreach (var spec in change.Add)
@@ -252,12 +256,12 @@ internal static class ProtectionRules
 /// <summary>What a ChangeProtection does with one kept passphrase slot.</summary>
 /// <param name="SlotId">The slot identifier, unchanged.</param>
 /// <param name="KdfSalt">The salt: the current one, or 32 new bytes when the passphrase or the parameters change.</param>
-/// <param name="Kdf">The Argon2id parameters.</param>
+/// <param name="Kdf">The Argon2id parameters: the new ones, else the current ones, raised to the defaults when they are below the writer minimum.</param>
 /// <param name="Hint">The hint, or null.</param>
 /// <param name="Label">The label of the slot's epoch-recipients entry, or null.</param>
 /// <param name="SlotSecret">The slot secret S for <see cref="KdfSalt"/> and <see cref="Kdf"/>: reused from the unwrap, or newly derived. The plan owns it.</param>
 /// <param name="PassphraseChanged">Whether the passphrase changes.</param>
-/// <param name="Changed">Whether anything changes: the passphrase, the parameters, the hint or the label.</param>
+/// <param name="Changed">Whether the slot changes: its salt, parameters or hint. A label change alone does not count.</param>
 internal sealed record KeptSlotPlan(
     Id16 SlotId,
     ReadOnlyMemory<byte> KdfSalt,
@@ -275,19 +279,22 @@ internal sealed class ProtectionPlan : IDisposable
     /// <param name="keptSlots">The kept slots, in the order of <see cref="ProtectionChange.Keep"/>; the plan takes their secrets.</param>
     /// <param name="addedSlots">The slots to add.</param>
     /// <param name="removedSlotIds">The slots of the current core that are not kept, in slot order.</param>
-    /// <param name="changedSlotIds">The kept slots with any change.</param>
+    /// <param name="changedSlotIds">The kept slots whose salt, parameters or hint change.</param>
+    /// <param name="weakSlotIds">The kept slots that stay below the writer minimum.</param>
     /// <param name="reId">Whether the new epoch re-IDs the vault.</param>
     internal ProtectionPlan(
         IReadOnlyList<KeptSlotPlan> keptSlots,
         IReadOnlyList<PassphraseSlotSpec> addedSlots,
         IReadOnlyList<Id16> removedSlotIds,
         IReadOnlyList<Id16> changedSlotIds,
+        IReadOnlyList<Id16> weakSlotIds,
         bool reId)
     {
         KeptSlots = keptSlots;
         AddedSlots = addedSlots;
         RemovedSlotIds = removedSlotIds;
         ChangedSlotIds = changedSlotIds;
+        WeakSlotIds = weakSlotIds;
         ReId = reId;
     }
 
@@ -300,7 +307,10 @@ internal sealed class ProtectionPlan : IDisposable
     /// <summary>Gets the slots of the current core that the new core does not have, in slot order.</summary>
     public IReadOnlyList<Id16> RemovedSlotIds { get; }
 
-    /// <summary>Gets the kept slots whose passphrase, parameters, hint or label change, in the order of <see cref="ProtectionChange.Keep"/>.</summary>
+    /// <summary>
+    /// Gets the kept slots whose salt, parameters or hint change (a new passphrase always gets a new salt), in the order of
+    /// <see cref="ProtectionChange.Keep"/>. A label-only change is not a slot change: the label is in the epoch recipients.
+    /// </summary>
     public IReadOnlyList<Id16> ChangedSlotIds { get; }
 
     /// <summary>
@@ -308,6 +318,13 @@ internal sealed class ProtectionPlan : IDisposable
     /// and <see cref="ProtectionChange.TreatPassphraseChangeAsRemoval"/> is set.
     /// </summary>
     public bool ReId { get; }
+
+    /// <summary>
+    /// Gets the kept slots whose parameters stay below the writer minimum, so the app can warn that they are weak and offer an
+    /// upgrade. Raising a slot needs its passphrase; this request takes every kept slot's passphrase and raises every weak
+    /// kept slot, so the list is always empty today. It exists for kept slots whose passphrase is not entered.
+    /// </summary>
+    public IReadOnlyList<Id16> WeakSlotIds { get; }
 
     /// <inheritdoc/>
     public void Dispose()

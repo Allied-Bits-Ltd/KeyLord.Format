@@ -90,6 +90,9 @@ internal sealed record TestVaultOptions
     /// <summary>Gets the opaque slots added to the core.</summary>
     public IReadOnlyList<TestOpaqueSlot> OpaqueSlots { get; init; } = [];
 
+    /// <summary>Gets the Argon2id parameters of the passphrase slots; null means <see cref="TestVaults.Kdf"/>.</summary>
+    public KdfParameters? PassphraseKdf { get; init; }
+
     /// <summary>Gets the passphrase slots with random wrap fields added to the core, each with a Kind 8 entry.</summary>
     public IReadOnlyList<TestRawPassphraseSlot> RawPassphraseSlots { get; init; } = [];
 
@@ -290,7 +293,7 @@ internal sealed class TestVault : IDisposable
                     passphraseIds[i],
                     options.Passphrases[i],
                     null,
-                    TestVaults.Kdf,
+                    options.PassphraseKdf ?? TestVaults.Kdf,
                     c.Vdk,
                     c.VaultId,
                     c.Epoch,
