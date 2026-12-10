@@ -5,6 +5,7 @@ namespace KeyLord.Format.Tests.KeyBlocks;
 using KeyLord.Format.Crypto;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Tests.TestSupport;
+using KeyLord.Format.Tlv;
 using Xunit;
 using static KeyLord.Format.Tests.KeyBlocks.KeyBlockFixture;
 
@@ -55,6 +56,50 @@ public class KeyBlockBuilderTests
         var message = LinkMessage.Build(VaultId, 2, link2.CoreDigest, link2.EpochVerifyKey, link2.PrevCoreDigest, false, ReadOnlySpan<byte>.Empty);
         Assert.True(EpochKeyPair.Verify(genesis.Keys.EpochKey.PublicKey, message, link2.LinkSignature));
         Assert.False(EpochKeyPair.Verify(next.Keys.EpochKey.PublicKey, message, link2.LinkSignature));
+    }
+
+    [Fact]
+    public void Builder_CarriedUnknownsWithin64KiB_Written()
+    {
+        using var vdk1 = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
+        using var vdk2 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
+        using var genesis = BuildGenesis(vdk1);
+        var links = genesis.KeyBlock.Lineage.Select(static l => l with { UnknownElements = [TlvElement.OfBytes(0x8003, new byte[] { 3 })] }).ToArray();
+        TlvElement[] root = [TlvElement.OfBytes(0x8001, new byte[] { 1 })];
+        TlvElement[] lineage = [TlvElement.OfBytes(0x8002, new byte[] { 2 })];
+
+        using var next = KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, links, genesis.Keys.EpochKey, reId: false, Random(), rootUnknownElements: root, lineageUnknownElements: lineage);
+
+        Assert.False(next.UnknownsDropped);
+        Assert.Equal(TlvEncoder.Encode(root), TlvEncoder.Encode(next.KeyBlock.UnknownElements));
+        Assert.Equal(TlvEncoder.Encode(lineage), TlvEncoder.Encode(next.KeyBlock.LineageUnknownElements));
+        Assert.Single(next.KeyBlock.Lineage[0].UnknownElements);
+        Assert.Empty(next.KeyBlock.Lineage[1].UnknownElements);
+        Assert.Equal(3, next.KeyBlock.UnsignedUnknownElements.Count);
+    }
+
+    [Fact]
+    public void Builder_CarriedUnknownsOver64KiB_AllDropped()
+    {
+        using var vdk1 = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
+        using var vdk2 = SecretBuffer.CopyOf(TestBytes.Seq(0x60, 32));
+        using var genesis = BuildGenesis(vdk1);
+        var links = genesis.KeyBlock.Lineage.Select(static l => l with { UnknownElements = [TlvElement.OfBytes(0x8003, new byte[1])] }).ToArray();
+        TlvElement[] root = [TlvElement.OfBytes(0x8001, new byte[FormatLimits.MaxKeyBlockIgnorableBytes - 7 - 8 + 1])];
+
+        using var next = KeyBlockBuilder.Build(VaultId, 2, Created, vdk2, DummySlots, links, genesis.Keys.EpochKey, reId: false, Random(), rootUnknownElements: root);
+
+        Assert.True(next.UnknownsDropped);
+        Assert.Empty(next.KeyBlock.UnsignedUnknownElements);
+        LineageValidator.Validate(VaultId, next.KeyBlock);
+    }
+
+    [Fact]
+    public void Builder_CriticalExtraRootElement_Throws()
+    {
+        using var vdk = SecretBuffer.CopyOf(TestBytes.Seq(0x10, 32));
+        Assert.Throws<ArgumentException>(
+            () => KeyBlockBuilder.Build(VaultId, 1, Created, vdk, DummySlots, [], null, reId: false, Random(), rootUnknownElements: [TlvElement.OfBytes(0x0009, new byte[] { 1 })]));
     }
 
     [Fact]

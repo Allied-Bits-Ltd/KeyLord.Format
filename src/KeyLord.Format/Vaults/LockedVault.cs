@@ -165,6 +165,47 @@ public sealed class LockedVault
         }
     }
 
+    /// <summary>
+    /// Unlocks the vault with its vault data key, without any slot, and reads the rest of the file with every check of an
+    /// unlock. A writer uses it to read back a file it has just built, before writing it anywhere.
+    /// </summary>
+    /// <param name="vdk">The 32-byte vault data key of the key block's epoch. It is borrowed: the vault gets its own copy.</param>
+    /// <returns>The unlocked vault. The caller disposes it.</returns>
+    /// <exception cref="VaultFormatException">
+    /// <see cref="FormatError.Tampered"/> when the key does not belong to the core; otherwise as for
+    /// <see cref="UnlockWithPassphrase(Id16, ReadOnlySpan{char})"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">This instance is spent, already unlocked, or another unlock is running.</exception>
+    internal UnlockedVault UnlockWithVdk(SecretBuffer vdk)
+    {
+        ArgumentNullException.ThrowIfNull(vdk);
+        if (vdk.Length != 32)
+        {
+            throw new ArgumentException("The data key must be 32 bytes.", nameof(vdk));
+        }
+
+        var previous = (State)Interlocked.CompareExchange(ref _state, (int)State.Spent, (int)State.Ready);
+        if (previous != State.Ready)
+        {
+            throw new InvalidOperationException("This instance cannot be unlocked again; read the file again.");
+        }
+
+#pragma warning disable CA2000 // The keys pass to the unlocked vault, or are disposed in the catch block below.
+        var keys = VaultKeys.FromVdk(SecretBuffer.CopyOf(vdk.Span), Header.VaultId, _keyBlock.Core.Epoch);
+#pragma warning restore CA2000
+        try
+        {
+            var vault = Open(keys);
+            Volatile.Write(ref _state, (int)State.Unlocked);
+            return vault;
+        }
+        catch
+        {
+            keys.Dispose();
+            throw;
+        }
+    }
+
     private static VaultFormatException Tampered(string detail) => new(FormatError.Tampered, detail);
 
     private static VaultFormatException Corrupt(string detail) => new(FormatError.Corrupt, detail);

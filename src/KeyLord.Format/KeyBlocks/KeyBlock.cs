@@ -61,6 +61,9 @@ public sealed class KeyBlock
     /// <summary>Gets the ignorable root elements this reader does not understand.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; }
 
+    /// <summary>Gets the ignorable elements of the <c>Lineage</c> container, outside any link, that this reader does not understand.</summary>
+    public IReadOnlyList<TlvElement> LineageUnknownElements { get; internal init; } = [];
+
     /// <summary>
     /// Gets the ignorable elements anywhere in the key block, outermost only, in the order root, core, slots, lineage container,
     /// links, attribution. The key block holds at most <see cref="FormatLimits.MaxKeyBlockIgnorableBytes"/> bytes of them.

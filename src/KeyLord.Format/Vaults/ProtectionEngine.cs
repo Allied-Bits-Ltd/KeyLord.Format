@@ -1,0 +1,407 @@
+// Copyright (c) Allied Bits Ltd.. Licensed under the Apache License, Version 2.0.
+
+namespace KeyLord.Format.Vaults;
+
+using System.Security.Cryptography;
+using KeyLord.Format.Crypto;
+using KeyLord.Format.KeyBlocks;
+using KeyLord.Format.Objects;
+using KeyLord.Format.Objects.Bodies;
+
+/// <summary>
+/// Builds the file of a new epoch for a ChangeProtection that does not re-ID the vault, entirely in memory, and reads it back
+/// before anything is written. It never changes the vault it starts from.
+/// </summary>
+/// <remarks>
+/// The order follows the procedure: the slot plan; the repairs and deletions a save would make, still in the old epoch (damaged
+/// deleted-set shards and the writer's own state repaired, unreadable quarantined content deleted on request); a fresh data key
+/// and the key block of the next epoch; every object resealed under it, derived-ID objects under their new identifiers, with a
+/// new epoch-recipients object and the writer's state regenerated for the new file; the manifest; and a read-back of the
+/// complete file with the new data key.
+/// </remarks>
+internal sealed class ProtectionEngine
+{
+    private readonly UnlockedVault _vault;
+    private readonly ProtectionChange _change;
+    private readonly WriterIdentity _writer;
+    private readonly IRandomSource _random;
+    private readonly VaultKeys _oldKeys;
+
+    private ProtectionEngine(UnlockedVault vault, ProtectionChange change, WriterIdentity writer)
+    {
+        _vault = vault;
+        _change = change;
+        _writer = writer;
+        _random = vault.Context.Random;
+        _oldKeys = vault.Keys;
+    }
+
+    /// <summary>Builds and verifies the file of the new epoch. Nothing is written and the vault is not changed.</summary>
+    /// <param name="vault">The open vault.</param>
+    /// <param name="change">The protection change.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="options">Device-local state, as for a save.</param>
+    /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
+    /// <param name="maxKeyBlockLength">The longest key block allowed; 8 MiB unless a test sets less.</param>
+    /// <returns>The bytes of the new file, the vault read back from them and the report; the caller disposes the vault.</returns>
+    /// <exception cref="ProtectionChangeException">The change was refused.</exception>
+    /// <exception cref="ArgumentException">A new or changed slot or a writer value breaks a format rule.</exception>
+    /// <exception cref="NotSupportedException">The change removes a recipient, which needs a re-ID.</exception>
+    internal static ProtectionBuild Build(
+        UnlockedVault vault,
+        ProtectionChange change,
+        WriterIdentity writer,
+        SaveOptions options,
+        KdfFunction deriveKey,
+        int maxKeyBlockLength)
+    {
+        ArgumentNullException.ThrowIfNull(vault);
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(deriveKey);
+        writer.Validate();
+        return new ProtectionEngine(vault, change, writer).Run(options, deriveKey, maxKeyBlockLength);
+    }
+
+    private static Id16[] NewSlotIds(IRandomSource random, IEnumerable<Id16> taken, int count)
+    {
+        var used = taken.ToHashSet();
+        var result = new Id16[count];
+        for (var i = 0; i < count; i++)
+        {
+            Id16 id;
+            do
+            {
+                id = Id16.NewUuidV4(random);
+            }
+            while (!used.Add(id));
+            result[i] = id;
+        }
+
+        return result;
+    }
+
+    private static bool HasKeyBlockUnknowns(KeyBlock keyBlock)
+        => keyBlock.UnknownElements.Count > 0
+            || keyBlock.LineageUnknownElements.Count > 0
+            || keyBlock.Lineage.Any(static l => l.UnknownElements.Count > 0);
+
+    private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength)
+    {
+        using var plan = ProtectionPlanner.Plan(_vault, _change, deriveKey);
+        if (plan.ReId)
+        {
+            throw new NotSupportedException("Removing a recipient re-IDs the vault, which this version does not implement yet.");
+        }
+
+        // What sits at a derived identifier of the old epoch is never resealed: the writer's own state and the shards are
+        // repaired by the save step below, everything else there is dropped with its identifier.
+        var oldDerived = DerivedIdSet.For(_oldKeys, _vault, _writer.DeviceId);
+        var unreadable = _vault.Quarantined
+            .Where(q => !q.AuthenticationPassed && !oldDerived.Contains(q.ObjectId))
+            .Select(static q => q.ObjectId)
+            .ToArray();
+        if (unreadable.Length > 0 && !_change.DeleteUnreadableQuarantined)
+        {
+            throw new ProtectionChangeException(ProtectionRefusal.UnreadableQuarantined, objectIds: unreadable);
+        }
+
+        // The repairs and deletions of a save, in the old epoch and in memory only; their result is moved to the new epoch.
+        var changes = _vault.BeginChanges();
+        foreach (var id in unreadable)
+        {
+            changes.DeleteQuarantined(id);
+        }
+
+        var saved = SaveEngine.Build(_vault, changes, _writer, options);
+
+        using var vdk = SecretBuffer.Allocate(32);
+        _random.Fill(vdk.Span);
+        var addedIds = NewSlotIds(_random, _vault.KeyBlock.Core.Slots.Select(static s => s.SlotId), plan.AddedSlots.Count);
+        using var built = BuildKeyBlock(plan, addedIds, vdk, saved.Report.SavedAt, deriveKey, maxKeyBlockLength);
+        var outcome = !HasKeyBlockUnknowns(_vault.KeyBlock) ? KeyBlockUnknownsOutcome.None
+            : _change.PurgeKeyBlockUnknowns ? KeyBlockUnknownsOutcome.Purged
+            : built.UnknownsDropped ? KeyBlockUnknownsOutcome.DroppedOverLimit
+            : KeyBlockUnknownsOutcome.Carried;
+
+        var move = Move(saved, built, oldDerived);
+        var recipients = SealRecipients(plan, addedIds, built, saved.Report.SavedAt);
+        move.AddHead(recipients.ObjectId, recipients.ChangeId, ObjectKind.EpochRecipients);
+        var ownState = SealOwnState(move, built);
+        var sealedInOrder = move.Sealed.Append(recipients.Sealed).Append(ownState).OrderBy(static s => s.ObjectId).ToArray();
+
+        var headerBytes = new byte[VaultHeader.Length];
+        built.Header.WriteTo(headerBytes);
+        var manifest = VaultAssembler.BuildManifest(saved.Manifest.Info, headerBytes, built.KeyBlockBytes, sealedInOrder, saved.Manifest.UnknownElements);
+        var sealedManifest = VaultAssembler.SealManifest(built.Keys, built.KeyBlock.KeyBlockId, manifest, _random);
+        byte[] bytes;
+        using (var file = new MemoryStream())
+        {
+            VaultAssembler.Write(file, headerBytes, built.KeyBlockBytes, sealedManifest, sealedInOrder);
+            bytes = file.ToArray();
+        }
+
+        var reopened = ReadBack(bytes, vdk);
+
+        var written = saved.Report.Written
+            .Select(w => new ObjectChange(move.IdMap.GetValueOrDefault(w.ObjectId, w.ObjectId), w.ChangeId))
+            .Append(new ObjectChange(recipients.ObjectId, recipients.ChangeId))
+            .OrderBy(static w => w.ObjectId)
+            .ToArray();
+        var save = saved.Report with
+        {
+            Head = built.KeyBlock.Lineage[^1].Identity,
+            KeyBlockId = built.KeyBlock.KeyBlockId,
+            Written = written,
+            Seen = sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray(),
+        };
+        var epoch = built.KeyBlock.Core.Epoch;
+        var report = new ProtectionChangeReport(epoch, false, ProtectionRules.IsNearEpochCap(epoch), addedIds, plan.RemovedSlotIds, plan.ChangedSlotIds, save)
+        {
+            WeakSlots = plan.WeakSlotIds,
+            KeyBlockUnknowns = outcome,
+            DroppedDerivedIdQuarantined = move.Dropped,
+        };
+        return new ProtectionBuild(bytes, reopened, report);
+    }
+
+    /// <summary>
+    /// Builds the key block of the next epoch: kept slots rewrapped from their slot secrets, added slots derived from their
+    /// passphrases, the previous links as read, and the new link signed with the current epoch key. The header keeps
+    /// <c>format_minor</c> and the informational flags; no attribution is written. Unsigned unknown elements of the root, the
+    /// <c>Lineage</c> container and the links are carried unless purged; the builder drops them all when they do not fit.
+    /// </summary>
+    private BuiltKeyBlock BuildKeyBlock(ProtectionPlan plan, Id16[] addedIds, SecretBuffer vdk, VaultTimestamp now, KdfFunction deriveKey, int maxKeyBlockLength)
+    {
+        var keyBlock = _vault.KeyBlock;
+        var header = _vault.Header;
+        var purge = _change.PurgeKeyBlockUnknowns;
+        var links = purge
+            ? keyBlock.Lineage.Select(static l => l.UnknownElements.Count == 0 ? l : l with { UnknownElements = [] }).ToArray()
+            : keyBlock.Lineage;
+
+        IReadOnlyList<Slot> CreateSlots(SlotBuildContext context)
+        {
+            var slots = new List<Slot>(plan.KeptSlots.Count + plan.AddedSlots.Count);
+            foreach (var kept in plan.KeptSlots)
+            {
+                slots.Add(PassphraseSlot.CreateFromSecret(kept.SlotId, kept.KdfSalt, kept.Kdf, kept.Hint, kept.SlotSecret, context, _random));
+            }
+
+            for (var i = 0; i < plan.AddedSlots.Count; i++)
+            {
+                var spec = plan.AddedSlots[i];
+                slots.Add(PassphraseSlot.Create(
+                    addedIds[i],
+                    spec.Passphrase,
+                    spec.Hint,
+                    spec.ResolvedKdf,
+                    context.Vdk,
+                    context.VaultId,
+                    context.Epoch,
+                    context.EpochVerifyKey.Span,
+                    _random,
+                    deriveKey: deriveKey));
+            }
+
+            return slots;
+        }
+
+        return KeyBlockBuilder.Build(
+            header.VaultId,
+            keyBlock.Core.Epoch + 1,
+            now,
+            vdk,
+            CreateSlots,
+            links,
+            _oldKeys.EpochKey,
+            reId: false,
+            _random,
+            header.FormatMinor,
+            (ushort)(header.Flags & ~VaultHeader.AttributionFlag),
+            purge ? [] : keyBlock.UnknownElements,
+            purge ? [] : keyBlock.LineageUnknownElements,
+            maxKeyBlockLength);
+    }
+
+    /// <summary>
+    /// Reseals every object of the saved state under the new key block, except the epoch recipients and the writer's own state,
+    /// which are rebuilt. Content objects and quarantined objects that authenticated keep their identifiers; derived-ID objects
+    /// (shards, other devices' states, the re-ID key history) move to their new derived identifiers. Plaintexts and change
+    /// identifiers never change. Quarantined objects at a derived identifier of the old epoch are dropped and reported.
+    /// </summary>
+    private Moved Move(SaveResult saved, BuiltKeyBlock built, IReadOnlySet<Id16> oldDerived)
+    {
+        var newKeys = built.Keys;
+        var oldShards = new Dictionary<Id16, byte>(256);
+        for (var shard = 0; shard <= byte.MaxValue; shard++)
+        {
+            oldShards[DerivedIds.DeletedShard(_oldKeys, (byte)shard)] = (byte)shard;
+        }
+
+        var ownOld = DerivedIds.DeviceState(_oldKeys, _writer.DeviceId);
+        var quarantined = saved.Quarantined.ToDictionary(static q => q.ObjectId);
+        var decoded = saved.Objects.ToDictionary(static o => o.ObjectId);
+        var result = new Moved();
+        foreach (var sealedObject in saved.SealedInOrder)
+        {
+            var id = sealedObject.ObjectId;
+            if (id == ownOld)
+            {
+                result.OwnState = decoded[id];
+                result.IdMap[id] = DerivedIds.DeviceState(newKeys, _writer.DeviceId);
+                continue;
+            }
+
+            if (quarantined.TryGetValue(id, out var damaged))
+            {
+                if (oldDerived.Contains(id))
+                {
+                    result.Dropped.Add(new DroppedQuarantined(id, damaged.ChangeId, damaged.AuthenticationPassed));
+                }
+                else if (damaged.AuthenticationPassed)
+                {
+                    // Its contents may not parse, so they are carried exactly; it stays quarantined in the new file.
+                    result.Add(Reseal(sealedObject, id, built), default);
+                }
+                else
+                {
+                    throw new InvalidOperationException("An unreadable quarantined object was neither deleted nor refused.");
+                }
+
+                continue;
+            }
+
+            var current = decoded[id];
+            Id16? newId = current.Kind switch
+            {
+                ObjectKind.EpochRecipients => null,
+                ObjectKind.ReIdKeyHistory => DerivedIds.ReIdKeyHistory(newKeys),
+                ObjectKind.DeletedSetShard => DerivedIds.DeletedShard(newKeys, oldShards[id]),
+                ObjectKind.DeviceState => DerivedIds.DeviceState(newKeys, current.Info.DeviceId),
+                _ => id,
+            };
+            if (newId is not { } target)
+            {
+                continue;
+            }
+
+            result.Add(Reseal(sealedObject, target, built), current.Kind);
+            if (target != id)
+            {
+                result.IdMap[id] = target;
+            }
+        }
+
+        if (result.OwnState is null)
+        {
+            throw new InvalidOperationException("The saved state has no device state of the writer.");
+        }
+
+        return result;
+    }
+
+    /// <summary>Unseals an object with the old keys and seals the same plaintext and change identifier under the new key block.</summary>
+    private SealedObject Reseal(SealedObject sealedObject, Id16 objectId, BuiltKeyBlock built)
+    {
+        if (!sealedObject.TryUnseal(_oldKeys, out var plaintext))
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            throw new InvalidOperationException("An object that authenticated on open no longer unseals.");
+        }
+
+        try
+        {
+            return SealedObject.Seal(built.Keys, built.KeyBlock.KeyBlockId, objectId, sealedObject.ChangeId, plaintext, _random);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    /// <summary>
+    /// Seals the epoch recipients of the new epoch as a new object: Lamport 1, no ancestors, a random change identifier, the new
+    /// core digest and one entry per passphrase slot with its label.
+    /// </summary>
+    private VaultObject SealRecipients(ProtectionPlan plan, Id16[] addedIds, BuiltKeyBlock built, VaultTimestamp now)
+    {
+        var entries = plan.KeptSlots.Select(static k => new RecipientEntry(k.SlotId, k.Label))
+            .Concat(plan.AddedSlots.Select((spec, i) => new RecipientEntry(addedIds[i], string.IsNullOrEmpty(spec.Label) ? null : spec.Label)))
+            .OrderBy(static r => r.SlotId)
+            .ToArray();
+        var info = new ObjectInfo(ObjectKind.EpochRecipients, 1, _writer.DeviceId, now, [], null, _writer.WriterVersion, null);
+        return VaultAssembler.SealVersion(
+            built.Keys,
+            built.KeyBlock.KeyBlockId,
+            DerivedIds.EpochRecipients(built.Keys),
+            Id16.Random(_random),
+            info,
+            new EpochRecipientsBody(built.KeyBlock.CoreDigest, entries),
+            [],
+            _random);
+    }
+
+    /// <summary>
+    /// Seals the writer's state at its new derived identifier. The save step regenerated it (counter, Lamport, ancestors and
+    /// repair); its epoch, heads digest and object count are set here for the new file.
+    /// </summary>
+    private SealedObject SealOwnState(Moved move, BuiltKeyBlock built)
+    {
+        var own = move.OwnState!;
+        var heads = move.Heads.ToArray();
+        var body = (DeviceStateBody)own.Body with
+        {
+            Epoch = built.KeyBlock.Core.Epoch,
+            HeadsDigest = HeadsDigest.Compute(heads),
+            ObjectCount = heads.LongCount(static h => h.Kind != ObjectKind.DeviceState),
+        };
+        var objectId = DerivedIds.DeviceState(built.Keys, _writer.DeviceId);
+        return VaultAssembler.SealObject(built.Keys, built.KeyBlock.KeyBlockId, objectId, own.ChangeId, own.Info, body, [], _random);
+    }
+
+    private UnlockedVault ReadBack(byte[] bytes, SecretBuffer vdk)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            return VaultFile.ReadLocked(stream, _vault.Context).UnlockWithVdk(vdk);
+        }
+        catch (VaultFormatException ex)
+        {
+            throw new InvalidOperationException("The file of the new epoch did not read back; nothing was written.", ex);
+        }
+    }
+
+    /// <summary>The objects moved to the new epoch.</summary>
+    private sealed class Moved
+    {
+        private readonly List<(Id16 ObjectId, Id16 ChangeId, ObjectKind Kind)> _heads = [];
+
+        public List<SealedObject> Sealed { get; } = [];
+
+        public Dictionary<Id16, Id16> IdMap { get; } = [];
+
+        public List<DroppedQuarantined> Dropped { get; } = [];
+
+        public VaultObject? OwnState { get; set; }
+
+        /// <summary>Gets the heads of the new file except the writer's state; quarantined objects have no Kind.</summary>
+        public IEnumerable<(Id16 ObjectId, Id16 ChangeId, ObjectKind Kind)> Heads => _heads;
+
+        public void Add(SealedObject sealedObject, ObjectKind kind)
+        {
+            Sealed.Add(sealedObject);
+            _heads.Add((sealedObject.ObjectId, sealedObject.ChangeId, kind));
+        }
+
+        public void AddHead(Id16 objectId, Id16 changeId, ObjectKind kind) => _heads.Add((objectId, changeId, kind));
+    }
+}
+
+/// <summary>The verified result of a ChangeProtection before it is written.</summary>
+/// <param name="Bytes">The complete new file.</param>
+/// <param name="Vault">The vault read back from <paramref name="Bytes"/> with the new data key.</param>
+/// <param name="Report">The report, without the backup outcome.</param>
+internal sealed record ProtectionBuild(byte[] Bytes, UnlockedVault Vault, ProtectionChangeReport Report);

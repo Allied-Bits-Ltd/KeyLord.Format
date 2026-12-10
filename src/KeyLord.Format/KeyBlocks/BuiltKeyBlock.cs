@@ -32,6 +32,12 @@ internal sealed class BuiltKeyBlock : IDisposable
     /// <summary>Gets the keys of the new epoch, wiped by <see cref="Dispose"/>.</summary>
     internal VaultKeys Keys { get; }
 
+    /// <summary>
+    /// Gets a value indicating whether the ignorable elements the builder was asked to carry (root, <c>Lineage</c> container and
+    /// links) were all dropped, because they exceeded 64 KiB or the key block with them exceeded its size limit.
+    /// </summary>
+    internal bool UnknownsDropped { get; init; }
+
     /// <summary>Wipes the keys of the epoch.</summary>
     public void Dispose() => Keys.Dispose();
 }

@@ -110,6 +110,15 @@ internal sealed record TestVaultOptions
 
     /// <summary>Gets the fixed time of the vault; null means <see cref="TestVaults.Now"/>.</summary>
     public DateTimeOffset? Clock { get; init; }
+
+    /// <summary>Gets the unknown ignorable elements written at the root of the last key block.</summary>
+    public IReadOnlyList<TlvElement> KeyBlockRootUnknown { get; init; } = [];
+
+    /// <summary>Gets the unknown ignorable elements written in the <c>Lineage</c> container of the last key block.</summary>
+    public IReadOnlyList<TlvElement> LineageUnknown { get; init; } = [];
+
+    /// <summary>Gets the unknown ignorable elements written in every link of the last key block.</summary>
+    public IReadOnlyList<TlvElement> LinkUnknown { get; init; } = [];
 }
 
 /// <summary>A vault under construction. It owns the keys of its current epoch.</summary>
@@ -341,6 +350,23 @@ internal sealed class TestVault : IDisposable
                 vaultId, epoch, now, vdk, CreateSlots, previous.KeyBlock.Lineage, previous.Keys.EpochKey, reId: true, random, formatMinor: options.FormatMinor);
             using var idKey = built.Keys.IdKey();
             history.Add(new ReIdKeyEntry(epoch, idKey.Span.ToArray()));
+        }
+
+        if (options.KeyBlockRootUnknown.Count > 0 || options.LineageUnknown.Count > 0 || options.LinkUnknown.Count > 0)
+        {
+            // The unknown elements are outside the core and the link messages, so the keys and signatures stay valid.
+            var links = built.KeyBlock.Lineage.Select(l => l with { UnknownElements = options.LinkUnknown }).ToArray();
+            var bytes = KeyBlockCodec.TryEncode(
+                built.KeyBlock.Core.EncodedElement.Span,
+                links,
+                null,
+                options.KeyBlockRootUnknown,
+                options.LineageUnknown,
+                FormatLimits.MaxKeyBlockLength) ?? throw new InvalidOperationException("The test key block exceeds 8 MiB.");
+            var header = built.Header with { KeyBlockLength = (uint)bytes.Length };
+#pragma warning disable CA2000 // The same keys as before; the test vault takes them over below.
+            built = new BuiltKeyBlock(header, bytes, KeyBlockCodec.Parse(bytes, header), built.Keys);
+#pragma warning restore CA2000
         }
 
         var vault = new TestVault(built, context, options);

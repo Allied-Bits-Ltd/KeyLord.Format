@@ -260,6 +260,159 @@ public sealed class UnlockedVault : IDisposable
     }
 
     /// <summary>
+    /// Changes the protection of the vault (a ChangeProtection): writes the file of a new epoch with a fresh vault data key, the
+    /// passphrase slots of <paramref name="change"/> and every object resealed under the new key block.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every kept slot's current passphrase is verified first (one Argon2id run each). The whole new file is then built in memory
+    /// and read back with the new data key before the first byte is written. On any exception this vault is unchanged and
+    /// usable, and its keys are intact. After the file has been written and flushed this vault is disposed, which wipes its keys;
+    /// continue with <see cref="ProtectionChangeResult.Vault"/>.
+    /// </para>
+    /// <para>
+    /// Damaged deleted-set shards and this device's own state are repaired as in a save, then moved to the new epoch's
+    /// identifiers. Quarantined objects at identifiers derived from the old epoch are dropped and reported
+    /// (<see cref="ProtectionChangeReport.DroppedDerivedIdQuarantined"/>). Other quarantined objects that authenticated are
+    /// resealed unchanged and stay quarantined; those that did not authenticate cannot be resealed, so the change is refused
+    /// unless <see cref="ProtectionChange.DeleteUnreadableQuarantined"/> is set, which deletes them into the deleted set.
+    /// </para>
+    /// </remarks>
+    /// <param name="change">The new slot set.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="destination">The stream to write the whole file to; it is flushed but not disposed.</param>
+    /// <param name="options">Device-local state, as for a save; null for none.</param>
+    /// <returns>The vault in the new epoch, read back from the written file, and the report.</returns>
+    /// <exception cref="ProtectionChangeException">The change was refused; nothing was written.</exception>
+    /// <exception cref="ArgumentException">
+    /// The destination is not writable, or a new or changed slot or a writer value breaks a format rule.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The change removes a recipient, which needs a re-ID that this version does not implement.</exception>
+    /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public ProtectionChangeResult ChangeProtection(ProtectionChange change, WriterIdentity writer, Stream destination, SaveOptions? options = null)
+        => ChangeProtection(change, writer, destination, options, Argon2id.Derive, FormatLimits.MaxKeyBlockLength);
+
+    /// <summary>
+    /// Changes the protection of the vault as <see cref="ChangeProtection(ProtectionChange, WriterIdentity, Stream, SaveOptions?)"/>
+    /// does and replaces the file atomically. When <paramref name="writeOptions"/> names a backup path, the backup is replaced
+    /// with a copy of the <em>new</em> file after the replacement succeeded, because the old file opens with credentials that
+    /// were just removed or changed (<see cref="ProtectionChangeReport.BackupReplaced"/>).
+    /// </summary>
+    /// <param name="change">The new slot set.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="path">The vault file to create or replace.</param>
+    /// <param name="writeOptions">Backup and fallback settings; null for the defaults.</param>
+    /// <param name="options">Device-local state, as for a save; null for none.</param>
+    /// <returns>The vault in the new epoch, read back from the written file, and the report.</returns>
+    /// <exception cref="ProtectionChangeException">The change was refused; nothing was written.</exception>
+    /// <exception cref="ArgumentException">A new or changed slot or a writer value breaks a format rule.</exception>
+    /// <exception cref="NotSupportedException">The change removes a recipient, which needs a re-ID that this version does not implement.</exception>
+    /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
+    /// <exception cref="IOException">The file could not be replaced; it and the backup are unchanged.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file or its folder cannot be written.</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public ProtectionChangeResult ChangeProtectionToFile(
+        ProtectionChange change,
+        WriterIdentity writer,
+        string path,
+        AtomicWriteOptions? writeOptions = null,
+        SaveOptions? options = null)
+        => ChangeProtectionToFile(change, writer, path, writeOptions, options, Argon2id.Derive);
+
+    /// <summary>Changes the protection with the given key derivation function and key-block size limit.</summary>
+    /// <param name="change">The new slot set.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="destination">The stream to write to.</param>
+    /// <param name="options">Device-local state; null for none.</param>
+    /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
+    /// <param name="maxKeyBlockLength">The longest key block allowed; tests set less than 8 MiB.</param>
+    /// <returns>The vault in the new epoch and the report.</returns>
+    internal ProtectionChangeResult ChangeProtection(
+        ProtectionChange change,
+        WriterIdentity writer,
+        Stream destination,
+        SaveOptions? options,
+        KdfFunction deriveKey,
+        int maxKeyBlockLength = FormatLimits.MaxKeyBlockLength)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(destination);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("The destination is not writable.", nameof(destination));
+        }
+
+        var build = ProtectionEngine.Build(this, change, writer, options ?? new SaveOptions(), deriveKey, maxKeyBlockLength);
+        try
+        {
+            destination.Write(build.Bytes);
+            destination.Flush();
+        }
+        catch
+        {
+            build.Vault.Dispose();
+            throw;
+        }
+
+        Dispose();
+        return new ProtectionChangeResult(build.Vault, build.Report);
+    }
+
+    /// <summary>Changes the protection and replaces the file, with the given key derivation function, size limit and replace step.</summary>
+    /// <param name="change">The new slot set.</param>
+    /// <param name="writer">The writing application and device.</param>
+    /// <param name="path">The vault file to create or replace.</param>
+    /// <param name="writeOptions">Backup and fallback settings; null for the defaults.</param>
+    /// <param name="options">Device-local state; null for none.</param>
+    /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
+    /// <param name="maxKeyBlockLength">The longest key block allowed.</param>
+    /// <param name="replace">The atomic replace step (temporary file, target); null for the platform's.</param>
+    /// <returns>The vault in the new epoch and the report.</returns>
+    internal ProtectionChangeResult ChangeProtectionToFile(
+        ProtectionChange change,
+        WriterIdentity writer,
+        string path,
+        AtomicWriteOptions? writeOptions,
+        SaveOptions? options,
+        KdfFunction deriveKey,
+        int maxKeyBlockLength = FormatLimits.MaxKeyBlockLength,
+        Action<string, string>? replace = null)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var build = ProtectionEngine.Build(this, change, writer, options ?? new SaveOptions(), deriveKey, maxKeyBlockLength);
+        try
+        {
+            // The backup is not handed to the replacement: it would receive the old file before a replacement that may fail.
+            var mainOptions = writeOptions is null ? null : writeOptions with { BackupPath = null };
+            void Content(Stream stream) => stream.Write(build.Bytes);
+            if (replace is null)
+            {
+                AtomicFileWriter.Write(path, Content, mainOptions);
+            }
+            else
+            {
+                AtomicFileWriter.Write(path, Content, mainOptions, replace);
+            }
+        }
+        catch
+        {
+            build.Vault.Dispose();
+            throw;
+        }
+
+        var backupReplaced = writeOptions?.BackupPath is { } backupPath && TryReplaceBackup(backupPath, build.Bytes);
+        Dispose();
+        return new ProtectionChangeResult(build.Vault, build.Report with { BackupReplaced = backupReplaced });
+    }
+
+    /// <summary>
     /// Verifies every link signature of the lineage, which a read after a pinned head skipped. On success
     /// <see cref="IsLineageFullyVerified"/> becomes true. It is safe to call from another thread: it reads only the immutable key
     /// block, and the flag is volatile.
@@ -405,6 +558,25 @@ public sealed class UnlockedVault : IDisposable
             .Where(static o => o.Body is DeviceStateBody)
             .Select(static o => new DeviceStateInfo(o.Info.DeviceId, (DeviceStateBody)o.Body))
             .ToArray();
+
+    /// <summary>Replaces the backup with a copy of the new file; a failure leaves the written vault file valid and is only reported.</summary>
+    private static bool TryReplaceBackup(string backupPath, byte[] bytes)
+    {
+        try
+        {
+            if (Path.GetDirectoryName(Path.GetFullPath(backupPath)) is { Length: > 0 } directory)
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            AtomicFileWriter.Write(backupPath, stream => stream.Write(bytes));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
 
     private static void Wipe(ReadOnlyMemory<byte> data)
     {

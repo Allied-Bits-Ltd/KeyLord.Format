@@ -105,6 +105,7 @@ public static class KeyBlockCodec
             owned,
             root.Where(static e => !e.IsKnown).ToArray())
         {
+            LineageUnknownElements = lineageElement.Unknown.ToArray(),
             UnsignedUnknownElements = unsigned,
         };
     }
@@ -182,9 +183,46 @@ public static class KeyBlockCodec
     /// <param name="lineage">The links; they are written in ascending epoch order. Their epochs must be consecutive.</param>
     /// <param name="attribution">The <c>Attribution</c> container, or null.</param>
     /// <returns>The key block bytes.</returns>
+    /// <exception cref="InvalidOperationException">The key block would exceed 8 MiB.</exception>
     internal static byte[] Encode(ReadOnlySpan<byte> coreElement, IReadOnlyList<LineageLink> lineage, TlvElement? attribution)
+        => TryEncode(coreElement, lineage, attribution, [], [], FormatLimits.MaxKeyBlockLength)
+            ?? throw new InvalidOperationException("The key block exceeds 8 MiB.");
+
+    /// <summary>
+    /// Encodes a key block from an encoded Core element, the lineage, an optional attribution and the ignorable elements of the
+    /// root and of the <c>Lineage</c> container, unless it would be longer than <paramref name="maxLength"/>. The links carry
+    /// their own ignorable elements. Every container is written in canonical order, so the ignorable elements follow the known
+    /// ones.
+    /// </summary>
+    /// <param name="coreElement">The encoded Core element, header included; it is copied unchanged.</param>
+    /// <param name="lineage">The links; they are written in ascending epoch order. Their epochs must be consecutive.</param>
+    /// <param name="attribution">The <c>Attribution</c> container, or null.</param>
+    /// <param name="rootUnknownElements">Ignorable elements of the key-block root, re-emitted unchanged.</param>
+    /// <param name="lineageUnknownElements">Ignorable elements of the <c>Lineage</c> container, re-emitted unchanged.</param>
+    /// <param name="maxLength">The longest key block allowed, at most 8 MiB.</param>
+    /// <returns>The key block bytes, or null when they would be longer than <paramref name="maxLength"/>.</returns>
+    /// <exception cref="ArgumentException">A part is malformed, or an extra element is not ignorable.</exception>
+    internal static byte[]? TryEncode(
+        ReadOnlySpan<byte> coreElement,
+        IReadOnlyList<LineageLink> lineage,
+        TlvElement? attribution,
+        IReadOnlyList<TlvElement> rootUnknownElements,
+        IReadOnlyList<TlvElement> lineageUnknownElements,
+        int maxLength)
     {
         ArgumentNullException.ThrowIfNull(lineage);
+        ArgumentNullException.ThrowIfNull(rootUnknownElements);
+        ArgumentNullException.ThrowIfNull(lineageUnknownElements);
+        if (maxLength is < 1 or > FormatLimits.MaxKeyBlockLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxLength), "The key block limit is 1 to 8 MiB.");
+        }
+
+        if (rootUnknownElements.Concat(lineageUnknownElements).Any(static e => e is null || !e.IsIgnorable))
+        {
+            throw new ArgumentException("Only ignorable elements are re-emitted outside the known ones.", nameof(rootUnknownElements));
+        }
+
         if (coreElement.Length < TlvHeader.Size || coreElement[0] != CoreTag || coreElement[1] != 0 || coreElement[2] != (byte)TlvType.Container)
         {
             throw new ArgumentException("Not an encoded Core element.", nameof(coreElement));
@@ -209,17 +247,18 @@ public static class KeyBlockCodec
             }
         }
 
-        var links = sortedLinks.Select(LinkElement).ToArray();
+        var links = sortedLinks.Select(LinkElement).Concat(lineageUnknownElements).ToArray();
         var tail = new List<TlvElement> { TlvElement.OfContainer(LineageTag, links) };
         if (attribution is not null)
         {
             tail.Add(attribution);
         }
 
+        tail.AddRange(rootUnknownElements);
         var encodedTail = TlvEncoder.Encode(tail);
-        if ((long)coreElement.Length + encodedTail.Length > FormatLimits.MaxKeyBlockLength)
+        if ((long)coreElement.Length + encodedTail.Length > maxLength)
         {
-            throw new InvalidOperationException("The key block exceeds 8 MiB.");
+            return null;
         }
 
         using var builder = new ByteBuilder(coreElement.Length + encodedTail.Length);
