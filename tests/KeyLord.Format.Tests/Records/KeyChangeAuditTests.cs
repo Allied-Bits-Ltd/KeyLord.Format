@@ -528,6 +528,39 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
+    public void Audit_HeldListEmpty_NewerAtCapAfterBulkEdit_MarkOnlyNoAlert()
+    {
+        // 70 keys added in one edit: the writer keeps only the newest 64 entries, so the first 6 additions have no entry.
+        var keys = Enumerable.Range(1, 70).ToArray();
+        var held = Record(Server, []);
+        var newer = Record(Server, keys.Select(static k => Pk(k)).ToArray(), keys.Skip(6).Select(static k => Kc(null, k)).ToArray());
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_HeldListEmpty_NewerBelowCap_StillChecked()
+    {
+        var held = Record(Server, []);
+        var newer = Record(Server, [Pk(1), Pk(2)], Kc(null, 2));
+
+        Assert.True(Descendant(held, newer).Alert);
+    }
+
+    [Fact]
+    public void Audit_PartialOverlapAtCap_StillChecked()
+    {
+        var fillers = Enumerable.Range(0, FormatLimits.MaxKeyChanges).Select(Filler).ToArray();
+        var held = Record(Server, [Pk(1)], fillers);
+        var newer = Record(Server, [Pk(2)], [.. fillers.Skip(1), Kc(3, 2)]);
+
+        Assert.True(Descendant(held, newer).Alert);
+    }
+
+    [Fact]
     public void Audit_CommentOnlyPublicKeyEdit_NothingMarked()
     {
         var held = Record(Server, [Pk(1, "alice")]);

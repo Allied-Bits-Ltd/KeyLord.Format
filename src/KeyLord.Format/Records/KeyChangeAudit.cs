@@ -13,8 +13,9 @@ using KeyLord.Format.Objects.Bodies;
 /// field also marks a changed key. For a descendant, the key-change log is also checked, per field and key-bearing part, as a
 /// multiset replay with no pairing: the entries appended since the device's own version, replayed in appended order over the
 /// multiset of the held version's fingerprints, must each apply and must end at the newer version's multiset; and none of the
-/// entries the device had may be missing other than the oldest, dropped at the cap of 64. The check is a pure function that runs
-/// in time linear in the entries; nothing it computes is stored.
+/// entries the device had may be missing other than the oldest, dropped at the cap of 64. When none of them remains in a newer
+/// list at the cap (also when the device's list is empty), continuity can't be judged and the record is only marked. The check
+/// is a pure function that runs in time linear in the entries; nothing it computes is stored.
 /// </summary>
 public static class KeyChangeAudit
 {
@@ -80,8 +81,9 @@ public static class KeyChangeAudit
     /// dropped because <paramref name="newer"/> holds 64), and the entries appended after them must replay every check. The
     /// checks are every key-bearing part of every group field either version holds, plus every (field, part) pair an appended
     /// entry names, even for a field neither version holds; an entry naming a part that is not key-bearing in its field's group
-    /// format, or a field without a group format, cannot be applied. When the cap removed all of <paramref name="held"/>'s
-    /// entries, continuity cannot be judged and the log passes.
+    /// format, or a field without a group format, cannot be applied. When <paramref name="newer"/> holds 64 entries and none of
+    /// <paramref name="held"/>'s entries remains (also when <paramref name="held"/> has none), continuity cannot be judged and
+    /// the log passes.
     /// </summary>
     private static bool LogIsContinuous(RecordBody held, RecordBody newer, CardCatalog catalog, List<ReplayCheck> checks)
     {
@@ -90,7 +92,10 @@ public static class KeyChangeAudit
             return false;
         }
 
-        if (held.KeyChanges.Count > 0 && kept == 0)
+        // None of the device's own entries remains in a newer list at the cap (including a device whose list is empty): the
+        // cap may have dropped appended entries too, so continuity can't be judged and the record is only marked. When some of
+        // the device's entries remain, only entries it already had were dropped and the replay is complete.
+        if (kept == 0 && newer.KeyChanges.Count >= FormatLimits.MaxKeyChanges)
         {
             return true;
         }

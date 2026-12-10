@@ -1094,6 +1094,14 @@ internal static class VectorGenerator
             true,
             true,
             false);
+        Add(
+            "held_list_empty_newer_at_cap_after_bulk_edit",
+            "The held version has no entries; one edit added 70 keys, so the writer kept only the newest 64 entries (absent -> 7 ... absent -> 70): none of the device's entries remains in a list at the cap, so continuity can't be judged: changed, no alert.",
+            Keys(server, []),
+            Keys(server, Enumerable.Range(1, 70).ToArray(), Enumerable.Range(7, 64).Select(static k => ((int?)null, (int?)k)).ToArray()),
+            true,
+            true,
+            false);
         Add("reordered_ssh_keys", "Two ssh_key values swapped in order, one with a new comment: nothing is marked.", Keys(server, [1, 2]), Keys(server, [2, 1], comment: "moved"), true, false, false);
         Add(
             "undecodable_public_key",
