@@ -1003,7 +1003,7 @@ A sealed object (§7.1) plus its `vault_id`.
 - A received version whose Lamport exceeds the highest seen for that object by more than 2³², or exceeds 2⁶², is quarantined.
 - Total order of versions: (Lamport, DeviceId, change_id), compared numerically, then by raw bytes.
 - `DeviceId` is shown as unverified.
-- A device that sees another writer using its own `device_id` regenerates its `device_id`. Another writer is detected when a valid version of the device's own state is neither its last known own state nor a descendant of it (one whose `Ancestors` contain that change ID). A descendant it can't account for, such as its own version lost in a crash before the trust store was updated, is counted, within the jump bound of §8.5 (§9.2a).
+- A device that sees another writer using its own `device_id` regenerates its `device_id`. Versions that §10.3 row 6 classifies as replays or older, and any version whose `Counter` isn't above the `Counter` the device has recorded for itself, are never another writer: they are ignored, as replays are, so a provider replaying old copies can't force a regeneration. Another writer is detected when a valid version of the device's own state has a higher `Counter` and is neither its last known own state nor a descendant of it (one whose `Ancestors` contain that change ID). A descendant it can't account for, such as its own version lost in a crash before the trust store was updated, is counted, within the jump bound of §8.5 (§9.2a).
 
 ### 10.3 Merging two versions of one object
 
@@ -1764,3 +1764,9 @@ These settle questions the text left open while planning the implementation. Non
 |---|---|---|
 | Another writer | Detected when a valid own-state version is neither the last known own state nor a descendant of it; an unaccounted descendant is counted within the jump bound | §10.2 |
 | Catch-up rebuild | KLRESH4 uses `IdKey` of the head epoch, whether or not the head re-IDed | §9.4a |
+
+### 2026-12-10: replays are never another writer
+
+| Topic | Change | Section |
+|---|---|---|
+| Another writer | Replays, older versions and versions whose `Counter` isn't above the device's recorded one are ignored, never taken as another writer | §10.2 |
