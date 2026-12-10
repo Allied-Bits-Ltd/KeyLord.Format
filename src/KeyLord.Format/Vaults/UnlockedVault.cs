@@ -277,6 +277,15 @@ public sealed class UnlockedVault : IDisposable
     /// resealed unchanged and stay quarantined; those that did not authenticate cannot be resealed, so the change is refused
     /// unless <see cref="ProtectionChange.DeleteUnreadableQuarantined"/> is set, which deletes them into the deleted set.
     /// </para>
+    /// <para>
+    /// A change that removes a slot, or changes a passphrase with <see cref="ProtectionChange.TreatPassphraseChangeAsRemoval"/>,
+    /// re-IDs the vault: every object and change identifier is renamed under the new epoch's ID key, in the headers and in place
+    /// in the plaintexts (quarantined objects only in their headers), the deleted-set shards are rebuilt from their mapped
+    /// entries, and the re-ID key history records the new key. <see cref="ProtectionChangeReport.ObjectIdMap"/> and
+    /// <see cref="ProtectionChangeReport.ChangeIdMap"/> list the renaming of the objects carried; <see cref="ReIdMapFor"/> maps
+    /// any other device-local identifier. For the rebuild to match other devices', <see cref="SaveOptions.LastValidShard"/>
+    /// must give the held version's clock values.
+    /// </para>
     /// </remarks>
     /// <param name="change">The new slot set.</param>
     /// <param name="writer">The writing application and device.</param>
@@ -287,7 +296,6 @@ public sealed class UnlockedVault : IDisposable
     /// <exception cref="ArgumentException">
     /// The destination is not writable, or a new or changed slot or a writer value breaks a format rule.
     /// </exception>
-    /// <exception cref="NotSupportedException">The change removes a recipient, which needs a re-ID that this version does not implement.</exception>
     /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
     public ProtectionChangeResult ChangeProtection(ProtectionChange change, WriterIdentity writer, Stream destination, SaveOptions? options = null)
@@ -307,7 +315,6 @@ public sealed class UnlockedVault : IDisposable
     /// <returns>The vault in the new epoch, read back from the written file, and the report.</returns>
     /// <exception cref="ProtectionChangeException">The change was refused; nothing was written.</exception>
     /// <exception cref="ArgumentException">A new or changed slot or a writer value breaks a format rule.</exception>
-    /// <exception cref="NotSupportedException">The change removes a recipient, which needs a re-ID that this version does not implement.</exception>
     /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
     /// <exception cref="IOException">The file could not be replaced; it and the backup are unchanged.</exception>
     /// <exception cref="UnauthorizedAccessException">The file or its folder cannot be written.</exception>

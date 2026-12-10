@@ -47,8 +47,10 @@ public sealed record DroppedQuarantined(Id16 ObjectId, Id16 ChangeId, bool Authe
 /// <param name="ChangedSlots">The kept slots whose salt, parameters or hint changed.</param>
 /// <param name="Save">
 /// What was written and seen, as for a save: the head and key block of the new epoch, the new versions written (the epoch
-/// recipients, this device's state and repaired or extended deleted-set shards, under their new identifiers), every object of
-/// the new file, and the repairs made. Repairs name the damaged objects by their identifiers in the old epoch.
+/// recipients, this device's state and repaired or extended deleted-set shards, under their new identifiers; under re-ID also
+/// the re-ID key history and the rebuilt shards), every object of the new file, and the repairs made. Repairs name the damaged
+/// objects by their identifiers in the old epoch; under re-ID, the live objects that salvaged entries name are given by their
+/// new identifiers.
 /// </param>
 public sealed record ProtectionChangeReport(
     uint Epoch,
@@ -62,10 +64,19 @@ public sealed record ProtectionChangeReport(
     /// <summary>Gets the kept slots whose parameters stay below the writer minimum, so the application can warn and offer an upgrade.</summary>
     public IReadOnlyList<Id16> WeakSlots { get; init; } = [];
 
-    /// <summary>Gets the renaming of object identifiers by a re-ID (old to new); empty when the change does not re-ID.</summary>
+    /// <summary>
+    /// Gets the renaming of object identifiers by a re-ID (old to new) for every object carried into the new file: content
+    /// objects and authenticated quarantined objects through the mapping, other devices' states to their new derived
+    /// identifiers. Objects rebuilt or written anew (this device's state, the shards, the epoch recipients and the re-ID key
+    /// history) and dropped objects are not listed. Empty when the change does not re-ID.
+    /// </summary>
     public IReadOnlyDictionary<Id16, Id16> ObjectIdMap { get; init; } = new Dictionary<Id16, Id16>();
 
-    /// <summary>Gets the renaming of change identifiers by a re-ID (old to new); empty when the change does not re-ID.</summary>
+    /// <summary>
+    /// Gets the renaming of change identifiers by a re-ID (old to new) for the head of every object in
+    /// <see cref="ObjectIdMap"/>. Other change identifiers (ancestors, seen changes) map through
+    /// <see cref="UnlockedVault.ReIdMapFor"/>. Empty when the change does not re-ID.
+    /// </summary>
     public IReadOnlyDictionary<Id16, Id16> ChangeIdMap { get; init; } = new Dictionary<Id16, Id16>();
 
     /// <summary>

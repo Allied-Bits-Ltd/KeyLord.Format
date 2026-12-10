@@ -9,6 +9,7 @@ using KeyLord.Format.Crypto;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
 using KeyLord.Format.Records;
+using KeyLord.Format.ReId;
 using KeyLord.Format.Tlv;
 
 /// <summary>
@@ -42,11 +43,13 @@ internal sealed partial class SaveEngine
     private readonly HashSet<Id16> _repaired = [];
     private readonly SortedSet<Id16> _liveInSalvagedEntries = [];
     private readonly Id16 _ownStateId;
+    private readonly bool _shardsForReId;
     private IReadOnlySet<Id16>? _derivedIds;
     private bool _ownCounterAtCap;
 
-    private SaveEngine(UnlockedVault vault, WriterIdentity writer, SaveOptions options)
+    private SaveEngine(UnlockedVault vault, WriterIdentity writer, SaveOptions options, bool shardsForReId)
     {
+        _shardsForReId = shardsForReId;
         _vault = vault;
         _keys = vault.Keys;
         _keyBlockId = vault.KeyBlock.KeyBlockId;
@@ -95,9 +98,13 @@ internal sealed partial class SaveEngine
     /// <param name="changes">The change set of this vault.</param>
     /// <param name="writer">The writing application and device.</param>
     /// <param name="options">Device-local state.</param>
+    /// <param name="shardsForReId">
+    /// True for a ChangeProtection that re-IDs the vault: no shard version is built; the shards are described instead as the
+    /// inputs and new entries of their rebuild (<see cref="SaveResult.ReIdShards"/>), and damaged shards are reported as repaired.
+    /// </param>
     /// <returns>The next state.</returns>
     /// <exception cref="EditRefusedException">A change is not allowed.</exception>
-    internal static SaveResult Build(UnlockedVault vault, VaultChangeSet changes, WriterIdentity writer, SaveOptions options)
+    internal static SaveResult Build(UnlockedVault vault, VaultChangeSet changes, WriterIdentity writer, SaveOptions options, bool shardsForReId = false)
     {
         ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(changes);
@@ -120,7 +127,7 @@ internal sealed partial class SaveEngine
 
         writer.Validate();
         NewVaultSpec.CheckString(changes.VaultName, nameof(changes.VaultName));
-        var engine = new SaveEngine(vault, writer, options);
+        var engine = new SaveEngine(vault, writer, options, shardsForReId);
         foreach (var operation in changes.Operations)
         {
             engine.Apply(operation);
@@ -400,8 +407,10 @@ internal sealed partial class SaveEngine
         }
 
         // Shards are derived-ID objects (Kind 5): an ObjectRef never names them, so they are not listed as introduced. A shard
-        // to which nothing is added is copied verbatim; a damaged one is repaired at every save.
-        foreach (var shard in BuildShards())
+        // to which nothing is added is copied verbatim; a damaged one is repaired at every save. Under re-ID no version is built
+        // here: the shards are rebuilt in the new epoch from the inputs collected instead.
+        var reIdShards = _shardsForReId ? CollectReIdShards() : null;
+        foreach (var shard in _shardsForReId ? [] : BuildShards())
         {
             changed.Add(shard.ObjectId, shard);
         }
@@ -476,7 +485,10 @@ internal sealed partial class SaveEngine
         var quarantinedAfter = _vault.Quarantined
             .Where(q => !_repaired.Contains(q.ObjectId) && !_removedQuarantined.ContainsKey(q.ObjectId))
             .ToArray();
-        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report, quarantinedAfter);
+        return new SaveResult(manifest, sealedManifest, sealedInOrder, objects, UnlockedVault.BuildTree(objects), report, quarantinedAfter)
+        {
+            ReIdShards = reIdShards,
+        };
     }
 
     private AttachmentBody AttachmentBodyFor(Pending pending, List<VaultObject> chunks)
@@ -865,4 +877,19 @@ internal sealed record SaveResult(
     IReadOnlyList<VaultObject> Objects,
     VaultTree Tree,
     SaveReport Report,
-    IReadOnlyList<QuarantinedObject> Quarantined);
+    IReadOnlyList<QuarantinedObject> Quarantined)
+{
+    /// <summary>
+    /// Gets the inputs and new entries of the shard rebuild of a ChangeProtection that re-IDs the vault; null for any other save.
+    /// When it is set, the result holds no new shard version and the old shards stay in it unchanged.
+    /// </summary>
+    public ReIdShardWork? ReIdShards { get; init; }
+}
+
+/// <summary>What the shards of a re-ID epoch are rebuilt from. Every identifier is unmapped.</summary>
+/// <param name="Inputs">
+/// One input per old shard: each valid shard as it is, and one per damaged shard (its last valid version held and what was
+/// salvaged), or that valid version when the salvage adds nothing.
+/// </param>
+/// <param name="NewEntries">The entries added by this change: deleted quarantined content objects and the chunks deleted with them.</param>
+internal sealed record ReIdShardWork(IReadOnlyList<ShardInput> Inputs, IReadOnlyList<DeletedEntry> NewEntries);

@@ -5,6 +5,7 @@ namespace KeyLord.Format.Vaults;
 using System.Security.Cryptography;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.ReId;
 
 /// <content>
 /// The device-owned objects: the writer's own device state, regenerated at every save and repaired when damaged, and the
@@ -24,17 +25,15 @@ internal sealed partial class SaveEngine
     private List<VaultObject> BuildShards()
     {
         var added = new SortedDictionary<byte, List<DeletedEntry>>();
-        var removed = _removedChunks.Values.Select(static c => (c.ObjectId, c.ChangeId))
-            .Concat(_removedQuarantined.Values.Select(static q => (q.ObjectId, q.ChangeId)));
-        foreach (var (objectId, changeId) in removed)
+        foreach (var entry in NewDeletedEntries())
         {
-            var shard = FirstByte(objectId);
+            var shard = FirstByte(entry.ObjectId);
             if (!added.TryGetValue(shard, out var list))
             {
                 added[shard] = list = [];
             }
 
-            list.Add(new DeletedEntry(objectId, changeId, _now));
+            list.Add(entry);
         }
 
         var damaged = FindDamagedShards();
@@ -54,6 +53,79 @@ internal sealed partial class SaveEngine
 
         return result;
     }
+
+    /// <summary>
+    /// Collects what the shards of a re-ID epoch are rebuilt from, instead of building shard versions: every valid shard as an
+    /// input, one input per damaged shard, and the entries this change adds. No intermediate repaired version is built. A damaged
+    /// shard's input holds the entries of the last valid version this device holds and those salvaged from it, with the damaged
+    /// change identifier and the clock of that valid version; when the salvage adds nothing, the valid version itself is the
+    /// input. A shard that is valid but over the unknown-data limit is itself the last valid version held. Every damaged shard is
+    /// reported as repaired, and live objects that its entries name are reported.
+    /// </summary>
+    private ReIdShardWork CollectReIdShards()
+    {
+        var shardIds = new Dictionary<Id16, byte>(256);
+        for (var shard = 0; shard <= byte.MaxValue; shard++)
+        {
+            shardIds[DerivedIds.DeletedShard(_keys, (byte)shard)] = (byte)shard;
+        }
+
+        var damaged = FindDamagedShards();
+        var inputs = new List<ShardInput>();
+        foreach (var stored in _stored.Values)
+        {
+            if (stored.Kind == ObjectKind.DeletedSetShard
+                && shardIds.TryGetValue(stored.ObjectId, out var shard)
+                && !damaged.ContainsKey(shard))
+            {
+                inputs.Add(InputOf(stored));
+            }
+        }
+
+        foreach (var (shard, damage) in damaged)
+        {
+            ShardInput? lastValid;
+            if (damage.ValidLamport is not null)
+            {
+                lastValid = InputOf(_stored[damage.Id]);
+            }
+            else if (_options.LastValidShard?.Invoke(shard) is { } held)
+            {
+                var entries = (held.Entries ?? [])
+                    .Where(e => e is not null && FirstByte(e.ObjectId) == shard)
+                    .Select(static e => new DeletedEntry(e.ObjectId, e.FinalChangeId, e.DeletedAt))
+                    .ToArray();
+                lastValid = new ShardInput(held.ChangeId, held.Lamport, held.DeviceId, held.ChangedAt, entries);
+            }
+            else
+            {
+                lastValid = null;
+            }
+
+            NoteLiveObjects(lastValid?.Entries ?? []);
+            NoteLiveObjects(damage.Recovered);
+            inputs.Add(ShardInput.Damaged(damage.ChangeId, lastValid, damage.Recovered, DerivedIdentifiers));
+            _repairs.Add(new RepairNotice(damage.Id, RepairTarget.DeletedSetShard, damage.Cause) { SalvagedEntries = damage.Recovered.Count });
+            _repaired.Add(damage.Id);
+        }
+
+        return new ReIdShardWork(inputs, NewDeletedEntries());
+
+        static ShardInput InputOf(VaultObject stored)
+            => new(
+                stored.ChangeId,
+                stored.Info.Lamport,
+                stored.Info.DeviceId,
+                stored.Info.ChangedAt,
+                ((DeletedSetShardBody)stored.Body).Entries.Select(static e => new DeletedEntry(e.ObjectId, e.FinalChangeId, e.DeletedAt)).ToArray());
+    }
+
+    /// <summary>The deleted-set entries this save adds: the chunks it removes and the quarantined objects it deletes.</summary>
+    private List<DeletedEntry> NewDeletedEntries()
+        => _removedChunks.Values.Select(static c => (c.ObjectId, c.ChangeId))
+            .Concat(_removedQuarantined.Values.Select(static q => (q.ObjectId, q.ChangeId)))
+            .Select(r => new DeletedEntry(r.ObjectId, r.ChangeId, _now))
+            .ToList();
 
     /// <summary>
     /// Builds this device's own state, regenerated from scratch. Its counter is one more than the highest of the trust store's

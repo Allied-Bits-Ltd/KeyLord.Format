@@ -7,17 +7,27 @@ using KeyLord.Format.Crypto;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.ReId;
+using KeyLord.Format.Tlv;
 
 /// <summary>
-/// Builds the file of a new epoch for a ChangeProtection that does not re-ID the vault, entirely in memory, and reads it back
-/// before anything is written. It never changes the vault it starts from.
+/// Builds the file of a new epoch for a ChangeProtection, entirely in memory, and reads it back before anything is written. It
+/// never changes the vault it starts from.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The order follows the procedure: the slot plan; the repairs and deletions a save would make, still in the old epoch (damaged
 /// deleted-set shards and the writer's own state repaired, unreadable quarantined content deleted on request); a fresh data key
 /// and the key block of the next epoch; every object resealed under it, derived-ID objects under their new identifiers, with a
 /// new epoch-recipients object and the writer's state regenerated for the new file; the manifest; and a read-back of the
 /// complete file with the new data key.
+/// </para>
+/// <para>
+/// When the change removes a recipient (or a passphrase change counts as one), the new epoch re-IDs the vault: every object
+/// identifier and change identifier is renamed under the new epoch's ID key, in the headers and in place in every plaintext
+/// (quarantined objects only in their headers); the deleted-set shards are rebuilt from their mapped entries, damaged shards
+/// included, with no intermediate repaired version; and the re-ID key history gets a new version with the new epoch's key.
+/// </para>
 /// </remarks>
 internal sealed class ProtectionEngine
 {
@@ -47,7 +57,6 @@ internal sealed class ProtectionEngine
     /// <returns>The bytes of the new file, the vault read back from them and the report; the caller disposes the vault.</returns>
     /// <exception cref="ProtectionChangeException">The change was refused.</exception>
     /// <exception cref="ArgumentException">A new or changed slot or a writer value breaks a format rule.</exception>
-    /// <exception cref="NotSupportedException">The change removes a recipient, which needs a re-ID.</exception>
     internal static ProtectionBuild Build(
         UnlockedVault vault,
         ProtectionChange change,
@@ -117,10 +126,12 @@ internal sealed class ProtectionEngine
         IReadOnlyList<SealedObject> sealedInOrder,
         ProtectionPlan plan,
         Id16[] addedIds,
-        KeyBlockUnknownsOutcome outcome)
+        KeyBlockUnknownsOutcome outcome,
+        ReIdMap? map)
     {
         var written = saved.Report.Written
             .Select(w => new ObjectChange(move.IdMap.GetValueOrDefault(w.ObjectId, w.ObjectId), w.ChangeId))
+            .Concat(move.NewVersions)
             .Append(new ObjectChange(recipients.ObjectId, recipients.ChangeId))
             .OrderBy(static w => w.ObjectId)
             .ToArray();
@@ -130,26 +141,28 @@ internal sealed class ProtectionEngine
             KeyBlockId = built.KeyBlock.KeyBlockId,
             Written = written,
             Seen = sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray(),
+            LiveObjectsInSalvagedEntries = map is null
+                ? saved.Report.LiveObjectsInSalvagedEntries
+                : saved.Report.LiveObjectsInSalvagedEntries.Select(map.MapId).Order().ToArray(),
         };
         var epoch = built.KeyBlock.Core.Epoch;
-        return new ProtectionChangeReport(epoch, false, ProtectionRules.IsNearEpochCap(epoch), addedIds, plan.RemovedSlotIds, plan.ChangedSlotIds, save)
+        return new ProtectionChangeReport(epoch, map is not null, ProtectionRules.IsNearEpochCap(epoch), addedIds, plan.RemovedSlotIds, plan.ChangedSlotIds, save)
         {
             WeakSlots = plan.WeakSlotIds,
             KeyBlockUnknowns = outcome,
             DroppedDerivedIdQuarantined = move.Dropped,
+            ObjectIdMap = move.ReIdObjects,
+            ChangeIdMap = move.ReIdChanges,
         };
     }
 
     private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength, Func<SealedObject[], SealedObject[]>? alterSealed)
     {
         using var plan = ProtectionPlanner.Plan(_vault, _change, deriveKey);
-        if (plan.ReId)
-        {
-            throw new NotSupportedException("Removing a recipient re-IDs the vault, which this version does not implement yet.");
-        }
 
         // What sits at a derived identifier of the old epoch is never resealed: the writer's own state and the shards are
-        // repaired by the save step below, everything else there is dropped with its identifier.
+        // repaired by the save step below (under re-ID the shards are rebuilt instead), everything else there is dropped with
+        // its identifier.
         var oldDerived = DerivedIdSet.For(_oldKeys, _vault, _writer.DeviceId);
         var unreadable = _vault.Quarantined
             .Where(q => !q.AuthenticationPassed && !oldDerived.Contains(q.ObjectId))
@@ -167,7 +180,7 @@ internal sealed class ProtectionEngine
             changes.DeleteQuarantined(id);
         }
 
-        var saved = SaveEngine.Build(_vault, changes, _writer, options);
+        var saved = SaveEngine.Build(_vault, changes, _writer, options, shardsForReId: plan.ReId);
 
         using var vdk = SecretBuffer.Allocate(32);
         _random.Fill(vdk.Span);
@@ -178,10 +191,11 @@ internal sealed class ProtectionEngine
             : built.UnknownsDropped ? KeyBlockUnknownsOutcome.DroppedOverLimit
             : KeyBlockUnknownsOutcome.Carried;
 
-        var move = Move(saved, built, oldDerived);
+        using var map = plan.ReId ? new ReIdMap(built.KeyBlock.Core.Epoch, built.Keys.IdKey()) : null;
+        var move = map is null ? Move(saved, built, oldDerived) : MoveReId(saved, built, oldDerived, map);
         var recipients = SealRecipients(plan, addedIds, built, saved.Report.SavedAt);
         move.AddHead(recipients.ObjectId, recipients.ChangeId, ObjectKind.EpochRecipients);
-        var ownState = SealOwnState(move, built);
+        var ownState = SealOwnState(move, built, map);
         var sealedInOrder = move.Sealed.Append(recipients.Sealed).Append(ownState).OrderBy(static s => s.ObjectId).ToArray();
         var assembled = alterSealed?.Invoke(sealedInOrder) ?? sealedInOrder;
 
@@ -200,7 +214,7 @@ internal sealed class ProtectionEngine
         try
         {
             CheckReadBack(reopened, sealedInOrder, move.CarriedQuarantined);
-            return new ProtectionBuild(bytes, reopened, Report(saved, built, move, recipients, sealedInOrder, plan, addedIds, outcome));
+            return new ProtectionBuild(bytes, reopened, Report(saved, built, move, recipients, sealedInOrder, plan, addedIds, outcome, map));
         }
         catch
         {
@@ -259,7 +273,7 @@ internal sealed class ProtectionEngine
             CreateSlots,
             links,
             _oldKeys.EpochKey,
-            reId: false,
+            plan.ReId,
             _random,
             header.FormatMinor,
             (ushort)(header.Flags & ~VaultHeader.AttributionFlag),
@@ -346,8 +360,182 @@ internal sealed class ProtectionEngine
         return result;
     }
 
-    /// <summary>Unseals an object with the old keys and seals the same plaintext and change identifier under the new key block.</summary>
-    private SealedObject Reseal(SealedObject sealedObject, Id16 objectId, BuiltKeyBlock built)
+    /// <summary>
+    /// Moves every object to a re-ID epoch. Content objects that decoded (Kinds 1 to 4 and 7, and unknown Kinds) are renamed
+    /// through the mapping and their plaintexts mapped in place; quarantined objects that authenticated only get their header
+    /// identifiers mapped. Other devices' states get their new derived identifiers, mapped change identifiers and plaintexts
+    /// mapped in place. The writer's state, the epoch recipients and the shards are rebuilt; the re-ID key history gets a new
+    /// version. Quarantined objects at a derived identifier of the old epoch are dropped and reported.
+    /// </summary>
+    private Moved MoveReId(SaveResult saved, BuiltKeyBlock built, IReadOnlySet<Id16> oldDerived, ReIdMap map)
+    {
+        var newKeys = built.Keys;
+        var oldShards = new HashSet<Id16>(256);
+        for (var shard = 0; shard <= byte.MaxValue; shard++)
+        {
+            oldShards.Add(DerivedIds.DeletedShard(_oldKeys, (byte)shard));
+        }
+
+        var ownOld = DerivedIds.DeviceState(_oldKeys, _writer.DeviceId);
+        var quarantined = saved.Quarantined.ToDictionary(static q => q.ObjectId);
+        var decoded = saved.Objects.ToDictionary(static o => o.ObjectId);
+        var result = new Moved();
+        SealedObject? oldHistory = null;
+        foreach (var sealedObject in saved.SealedInOrder)
+        {
+            var id = sealedObject.ObjectId;
+            if (id == ownOld)
+            {
+                result.OwnState = decoded[id];
+                result.IdMap[id] = DerivedIds.DeviceState(newKeys, _writer.DeviceId);
+                continue;
+            }
+
+            if (oldShards.Contains(id))
+            {
+                // Valid or damaged, every old shard is an input of the rebuild below.
+                continue;
+            }
+
+            if (quarantined.TryGetValue(id, out var damaged))
+            {
+                if (oldDerived.Contains(id))
+                {
+                    result.Dropped.Add(new DroppedQuarantined(id, damaged.ChangeId, damaged.AuthenticationPassed));
+                }
+                else if (damaged.AuthenticationPassed)
+                {
+                    // Its contents may not parse, so only its header identifiers are mapped; it stays quarantined.
+                    var target = map.MapId(id);
+                    result.AddMapped(Reseal(sealedObject, target, built, map, mapPlaintext: false), default, sealedObject);
+                    result.CarriedQuarantined.Add(target);
+                }
+                else
+                {
+                    throw new InvalidOperationException("An unreadable quarantined object was neither deleted nor refused.");
+                }
+
+                continue;
+            }
+
+            var current = decoded[id];
+            switch (current.Kind)
+            {
+                case ObjectKind.EpochRecipients:
+                    break;
+                case ObjectKind.ReIdKeyHistory:
+                    oldHistory = sealedObject;
+                    break;
+                case ObjectKind.DeviceState:
+                    result.AddMapped(Reseal(sealedObject, DerivedIds.DeviceState(newKeys, current.Info.DeviceId), built, map), current.Kind, sealedObject);
+                    break;
+                case ObjectKind.DeletedSetShard:
+                    throw new InvalidOperationException("A deleted-set shard sits outside the shard identifiers.");
+                default:
+                    result.AddMapped(Reseal(sealedObject, map.MapId(id), built, map), current.Kind, sealedObject);
+                    break;
+            }
+        }
+
+        if (result.OwnState is null)
+        {
+            throw new InvalidOperationException("The saved state has no device state of the writer.");
+        }
+
+        var history = SealHistory(oldHistory, built, map, saved.Report.SavedAt);
+        result.Add(history.Sealed, ObjectKind.ReIdKeyHistory);
+        result.NewVersions.Add(new ObjectChange(history.ObjectId, history.ChangeId));
+
+        // The decoded copy holds every ID key of the history; only its sealed bytes are kept.
+        DecodedContentWiper.Wipe(history);
+
+        var work = saved.ReIdShards ?? throw new InvalidOperationException("The saved state has no shard inputs for the re-ID.");
+        foreach (var shard in ShardRebuilder.Rebuild(work.Inputs, work.NewEntries, saved.Report.SavedAt, built.KeyBlock.Core.Created, map, oldDerived))
+        {
+            // Sealed with exactly the closed header the change identifier covers.
+            var shardId = DerivedIds.DeletedShard(newKeys, shard.Shard);
+            var sealedShard = VaultAssembler.SealObject(newKeys, built.KeyBlock.KeyBlockId, shardId, shard.ChangeId, shard.Info, shard.Body, [], _random);
+            result.Add(sealedShard, ObjectKind.DeletedSetShard);
+            result.NewVersions.Add(new ObjectChange(shardId, shard.ChangeId));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Seals the new version of the re-ID key history: the old entries (when there is a history) and the new epoch's ID key,
+    /// Lamport one above the old version's (1 without one), the mapped old change identifier as the only ancestor, and a random
+    /// change identifier. The old version's plaintext is mapped in place first, so carried unknown elements keep no old
+    /// reference.
+    /// </summary>
+    private VaultObject SealHistory(SealedObject? oldHistory, BuiltKeyBlock built, ReIdMap map, VaultTimestamp now)
+    {
+        var epoch = built.KeyBlock.Core.Epoch;
+        var newKey = built.Keys.IdKey();
+        var keyBytes = newKey.Span.ToArray();
+        newKey.Dispose();
+        byte[]? plaintext = null;
+        try
+        {
+            ObjectInfo info;
+            ReIdKeyHistoryBody body;
+            IReadOnlyList<TlvElement> unknownRoot;
+            if (oldHistory is null)
+            {
+                info = new ObjectInfo(ObjectKind.ReIdKeyHistory, 1, _writer.DeviceId, now, [], null, _writer.WriterVersion, null);
+                body = new ReIdKeyHistoryBody([new ReIdKeyEntry(epoch, keyBytes)]);
+                unknownRoot = [];
+            }
+            else
+            {
+                if (!oldHistory.TryUnseal(_oldKeys, out plaintext))
+                {
+                    throw new InvalidOperationException("An object that authenticated on open no longer unseals.");
+                }
+
+                ReIdRewriter.MapInPlace(plaintext, map);
+                var decoded = ObjectPlaintextCodec.Decode(plaintext);
+                var old = (ReIdKeyHistoryBody)BodyCodec.Decode(ObjectKind.ReIdKeyHistory, decoded.Body);
+                var lamport = decoded.Info.Lamport >= FormatLimits.MaxLamport ? FormatLimits.MaxLamport : decoded.Info.Lamport + 1;
+                info = decoded.Info with
+                {
+                    Lamport = lamport,
+                    DeviceId = _writer.DeviceId,
+                    ChangedAt = now,
+                    Ancestors = [map.MapChange(oldHistory.ChangeId)],
+                    WriterVersion = _writer.WriterVersion,
+                };
+                body = old with { Entries = [.. old.Entries, new ReIdKeyEntry(epoch, keyBytes)] };
+                unknownRoot = decoded.UnknownRootElements;
+            }
+
+            return VaultAssembler.SealVersion(
+                built.Keys,
+                built.KeyBlock.KeyBlockId,
+                DerivedIds.ReIdKeyHistory(built.Keys),
+                Id16.Random(_random),
+                info,
+                body,
+                unknownRoot,
+                _random);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyBytes);
+            if (plaintext is not null)
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Unseals an object with the old keys and seals it under the new key block at <paramref name="objectId"/>. Without a
+    /// mapping the plaintext and change identifier are unchanged. With one, the change identifier is mapped, and so is every
+    /// reference in the plaintext unless <paramref name="mapPlaintext"/> is false (a quarantined object, whose contents may not
+    /// parse).
+    /// </summary>
+    private SealedObject Reseal(SealedObject sealedObject, Id16 objectId, BuiltKeyBlock built, ReIdMap? map = null, bool mapPlaintext = true)
     {
         if (!sealedObject.TryUnseal(_oldKeys, out var plaintext))
         {
@@ -357,7 +545,17 @@ internal sealed class ProtectionEngine
 
         try
         {
-            return SealedObject.Seal(built.Keys, built.KeyBlock.KeyBlockId, objectId, sealedObject.ChangeId, plaintext, _random);
+            var changeId = sealedObject.ChangeId;
+            if (map is not null)
+            {
+                changeId = map.MapChange(changeId);
+                if (mapPlaintext)
+                {
+                    ReIdRewriter.MapInPlace(plaintext, map);
+                }
+            }
+
+            return SealedObject.Seal(built.Keys, built.KeyBlock.KeyBlockId, objectId, changeId, plaintext, _random);
         }
         finally
         {
@@ -389,9 +587,10 @@ internal sealed class ProtectionEngine
 
     /// <summary>
     /// Seals the writer's state at its new derived identifier. The save step regenerated it (counter, Lamport, ancestors and
-    /// repair); its epoch, heads digest and object count are set here for the new file.
+    /// repair); its epoch, heads digest and object count are set here for the new file. Under re-ID its references (the
+    /// ancestors and the introduced pairs) are mapped in place; its own change identifier is new and stays as it is.
     /// </summary>
-    private SealedObject SealOwnState(Moved move, BuiltKeyBlock built)
+    private SealedObject SealOwnState(Moved move, BuiltKeyBlock built, ReIdMap? map)
     {
         var own = move.OwnState!;
         var heads = move.Heads.ToArray();
@@ -402,7 +601,21 @@ internal sealed class ProtectionEngine
             ObjectCount = heads.LongCount(static h => h.Kind != ObjectKind.DeviceState),
         };
         var objectId = DerivedIds.DeviceState(built.Keys, _writer.DeviceId);
-        return VaultAssembler.SealObject(built.Keys, built.KeyBlock.KeyBlockId, objectId, own.ChangeId, own.Info, body, [], _random);
+        if (map is null)
+        {
+            return VaultAssembler.SealObject(built.Keys, built.KeyBlock.KeyBlockId, objectId, own.ChangeId, own.Info, body, [], _random);
+        }
+
+        var plaintext = ObjectPlaintextCodec.Encode(own.Info, BodyCodec.Encode(body));
+        try
+        {
+            ReIdRewriter.MapInPlace(plaintext, map);
+            return SealedObject.Seal(built.Keys, built.KeyBlock.KeyBlockId, objectId, own.ChangeId, plaintext, _random);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
     }
 
     private UnlockedVault ReadBack(byte[] bytes, SecretBuffer vdk)
@@ -437,10 +650,28 @@ internal sealed class ProtectionEngine
         /// <summary>Gets the heads of the new file except the writer's state; quarantined objects have no Kind.</summary>
         public IEnumerable<(Id16 ObjectId, Id16 ChangeId, ObjectKind Kind)> Heads => _heads;
 
+        /// <summary>Gets the new versions written besides the writer's state and the epoch recipients: under re-ID, the re-ID key history and the rebuilt shards.</summary>
+        public List<ObjectChange> NewVersions { get; } = [];
+
+        /// <summary>Gets the renaming of the objects a re-ID carried (old to new identifier); empty without re-ID.</summary>
+        public Dictionary<Id16, Id16> ReIdObjects { get; } = [];
+
+        /// <summary>Gets the renaming of the change identifiers of the objects a re-ID carried; empty without re-ID.</summary>
+        public Dictionary<Id16, Id16> ReIdChanges { get; } = [];
+
         public void Add(SealedObject sealedObject, ObjectKind kind)
         {
             Sealed.Add(sealedObject);
             _heads.Add((sealedObject.ObjectId, sealedObject.ChangeId, kind));
+        }
+
+        /// <summary>Adds an object carried by a re-ID and records its renaming.</summary>
+        public void AddMapped(SealedObject sealedObject, ObjectKind kind, SealedObject old)
+        {
+            Add(sealedObject, kind);
+            IdMap[old.ObjectId] = sealedObject.ObjectId;
+            ReIdObjects[old.ObjectId] = sealedObject.ObjectId;
+            ReIdChanges[old.ChangeId] = sealedObject.ChangeId;
         }
 
         public void AddHead(Id16 objectId, Id16 changeId, ObjectKind kind) => _heads.Add((objectId, changeId, kind));

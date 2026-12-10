@@ -14,7 +14,7 @@ using KeyLord.Format.Tlv;
 using KeyLord.Format.Vaults;
 using Xunit;
 
-public class ChangeProtectionTests
+public partial class ChangeProtectionTests
 {
     private const string Second = "second passphrase here";
     private const byte Shard = 0x42;
@@ -809,20 +809,6 @@ public class ChangeProtectionTests
         Assert.Equal(tv.Header.FormatMinor, reopened.Header.FormatMinor);
         Assert.Equal(tv.Header.Flags, reopened.Header.Flags);
         Assert.Equal(tv.Header.VaultId, reopened.Header.VaultId);
-    }
-
-    [Fact]
-    public void ChangeProtection_RemovalNeedsReId_NotSupportedYet_NothingWritten()
-    {
-        using var tv = Build(new TestVaultOptions { Passphrases = [TestVaults.Passphrase, Second] });
-        using var vault = Open(tv.ToBytes());
-        using var destination = new MemoryStream();
-
-        Assert.Throws<NotSupportedException>(
-            () => vault.ChangeProtection(KeepSlot(tv, TestVaults.Passphrase), TestVaults.Writer(), destination, null, CachedKdf, FormatLimits.MaxKeyBlockLength));
-
-        Assert.Equal(0, destination.Length);
-        AssertUsable(vault);
     }
 
     private static TestVault Build(TestVaultOptions? options = null)
