@@ -455,6 +455,37 @@ public class SaveTests
     }
 
     [Theory]
+    [InlineData("bad_counter")]
+    [InlineData("other_kind")]
+    public void Save_DeleteQuarantined_AuthenticatedAtItsOwnDeviceStateId_RefusedNotEditableKind(string which)
+    {
+        // The device is known only from the quarantined object itself: its readable DeviceId names the identifier it sits at.
+        using var tv = TestVaults.Build();
+        var stateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        if (which == "bad_counter")
+        {
+            tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), new DeviceStateBody(5_000_000, 1, new byte[32], 0, Now, [], [], false, null)));
+        }
+        else
+        {
+            tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.Record, deviceId: OtherDevice), NewRecord("squatter")));
+        }
+
+        tv.RefreshDeviceState();
+        var locked = VaultFile.ReadLocked(new MemoryStream(tv.ToBytes()), TestVaults.Context("save tests"));
+        locked.RecordedDeviceCounter = _ => 1;
+        using var vault = locked.UnlockWithPassphrase(FirstPassphraseSlot(locked), TestVaults.Passphrase, CachedKdf);
+        var quarantined = Assert.Single(vault.Quarantined);
+        Assert.Equal(stateId, quarantined.ObjectId);
+        Assert.Equal(which == "bad_counter" ? QuarantineReason.InvalidCounter : QuarantineReason.InvalidObjectId, quarantined.Reason);
+        Assert.DoesNotContain(vault.DeviceStates, s => s.DeviceId == OtherDevice);
+
+        var changes = vault.BeginChanges();
+        changes.DeleteQuarantined(stateId);
+        AssertRefused(EditRefusal.NotEditableKind, stateId, vault, changes);
+    }
+
+    [Theory]
     [InlineData("shard")]
     [InlineData("own_state")]
     [InlineData("kind9_id")]

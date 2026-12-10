@@ -14,6 +14,7 @@ internal static class ShardSalvage
     private const ushort InfoTag = 0x0001;
     private const ushort BodyTag = 0x0002;
     private const ushort KindTag = 0x0001;
+    private const ushort DeviceIdTag = 0x0003;
     private const ushort EntryTag = 0x0001;
     private const ushort ObjectIdTag = 0x0001;
     private const ushort FinalChangeIdTag = 0x0002;
@@ -108,6 +109,41 @@ internal static class ShardSalvage
         }
 
         return kind;
+    }
+
+    /// <summary>Reads the DeviceId from the root <c>ObjectInfo</c> of a plaintext that may be malformed.</summary>
+    /// <param name="plaintext">The plaintext.</param>
+    /// <returns>The device identifier, or null when it cannot be read.</returns>
+    internal static Id16? DeviceId(ReadOnlySpan<byte> plaintext)
+    {
+        if (!TryFindRootContainer(plaintext, InfoTag, out var info))
+        {
+            return null;
+        }
+
+        Id16? deviceId = null;
+        var reader = new TlvReader(info);
+        try
+        {
+            while (reader.TryRead(out var header, out var value, out _))
+            {
+                if (header.Tag == DeviceIdTag)
+                {
+                    if (deviceId is not null || header.Type != TlvType.Uuid || value.Length != 16)
+                    {
+                        return null;
+                    }
+
+                    deviceId = Id16.FromBytes(value);
+                }
+            }
+        }
+        catch (VaultFormatException)
+        {
+            return null;
+        }
+
+        return deviceId;
     }
 
     /// <summary>Finds the first root container with the given tag; root elements after it need not parse.</summary>

@@ -2,6 +2,7 @@
 
 namespace KeyLord.Format.Vaults;
 
+using System.Security.Cryptography;
 using KeyLord.Format.Crypto;
 
 /// <summary>
@@ -13,8 +14,12 @@ using KeyLord.Format.Crypto;
 internal static class DerivedIdSet
 {
     /// <summary>Computes the derived identifiers for a vault as an open vault knows them.</summary>
-    /// <param name="keys">The keys of the epoch whose identifiers are wanted.</param>
-    /// <param name="vault">The vault; the devices of its states and their <c>Merged</c> entries are the known devices.</param>
+    /// <param name="keys">The keys of the vault's current epoch.</param>
+    /// <param name="vault">
+    /// The vault. The known devices are the devices of its valid states and their <c>Merged</c> entries, and the device of every
+    /// quarantined object that authenticated and sits at the state identifier of the device its readable <c>ObjectInfo</c>
+    /// names (for example a state quarantined for its counter), whatever its Kind.
+    /// </param>
     /// <param name="ownDeviceId">The device of the reader.</param>
     /// <returns>The identifiers.</returns>
     internal static IReadOnlySet<Id16> For(VaultKeys keys, UnlockedVault vault, Id16 ownDeviceId)
@@ -31,6 +36,7 @@ internal static class DerivedIdSet
             }
         }
 
+        devices.UnionWith(QuarantinedStateDevices(keys, vault));
         return For(keys, devices);
     }
 
@@ -59,5 +65,34 @@ internal static class DerivedIdSet
         }
 
         return ids;
+    }
+
+    private static List<Id16> QuarantinedStateDevices(VaultKeys keys, UnlockedVault vault)
+    {
+        var devices = new List<Id16>();
+        foreach (var quarantined in vault.Quarantined)
+        {
+            if (!quarantined.AuthenticationPassed)
+            {
+                continue;
+            }
+
+            var opened = quarantined.Sealed.TryUnseal(keys, out var plaintext);
+            try
+            {
+                if (opened
+                    && ShardSalvage.DeviceId(plaintext) is { } device
+                    && keys.DerivedId(DerivedIdLabels.DeviceState(device)) == quarantined.ObjectId)
+                {
+                    devices.Add(device);
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+
+        return devices;
     }
 }

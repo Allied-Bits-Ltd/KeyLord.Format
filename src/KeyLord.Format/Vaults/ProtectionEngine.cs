@@ -43,6 +43,7 @@ internal sealed class ProtectionEngine
     /// <param name="options">Device-local state, as for a save.</param>
     /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
     /// <param name="maxKeyBlockLength">The longest key block allowed; 8 MiB unless a test sets less.</param>
+    /// <param name="alterSealed">Changes the sealed objects before the file is assembled; null outside tests, which inject sealing faults with it.</param>
     /// <returns>The bytes of the new file, the vault read back from them and the report; the caller disposes the vault.</returns>
     /// <exception cref="ProtectionChangeException">The change was refused.</exception>
     /// <exception cref="ArgumentException">A new or changed slot or a writer value breaks a format rule.</exception>
@@ -53,7 +54,8 @@ internal sealed class ProtectionEngine
         WriterIdentity writer,
         SaveOptions options,
         KdfFunction deriveKey,
-        int maxKeyBlockLength)
+        int maxKeyBlockLength,
+        Func<SealedObject[], SealedObject[]>? alterSealed = null)
     {
         ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(change);
@@ -61,7 +63,7 @@ internal sealed class ProtectionEngine
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(deriveKey);
         writer.Validate();
-        return new ProtectionEngine(vault, change, writer).Run(options, deriveKey, maxKeyBlockLength);
+        return new ProtectionEngine(vault, change, writer).Run(options, deriveKey, maxKeyBlockLength, alterSealed);
     }
 
     private static Id16[] NewSlotIds(IRandomSource random, IEnumerable<Id16> taken, int count)
@@ -87,7 +89,58 @@ internal sealed class ProtectionEngine
             || keyBlock.LineageUnknownElements.Count > 0
             || keyBlock.Lineage.Any(static l => l.UnknownElements.Count > 0);
 
-    private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength)
+    /// <summary>
+    /// Checks the read-back against what was sealed: exactly the objects sealed, with their identifiers and change identifiers,
+    /// and as quarantined only the authenticated quarantined objects that were carried on purpose. An object sealed under a
+    /// wrong key would read back as quarantined, so any other quarantine is a bug and nothing may be written.
+    /// </summary>
+    private static void CheckReadBack(UnlockedVault reopened, IReadOnlyList<SealedObject> sealedInOrder, IReadOnlySet<Id16> carriedQuarantined)
+    {
+        if (!reopened.SealedInOrder.Select(static s => (s.ObjectId, s.ChangeId)).SequenceEqual(sealedInOrder.Select(static s => (s.ObjectId, s.ChangeId))))
+        {
+            throw new InvalidOperationException("The file of the new epoch does not hold the objects that were sealed; nothing was written.");
+        }
+
+        var quarantined = reopened.Quarantined;
+        if (quarantined.Count != carriedQuarantined.Count
+            || quarantined.Any(q => !q.AuthenticationPassed || !carriedQuarantined.Contains(q.ObjectId)))
+        {
+            throw new InvalidOperationException("An object of the new epoch did not read back as it was sealed; nothing was written.");
+        }
+    }
+
+    private static ProtectionChangeReport Report(
+        SaveResult saved,
+        BuiltKeyBlock built,
+        Moved move,
+        VaultObject recipients,
+        IReadOnlyList<SealedObject> sealedInOrder,
+        ProtectionPlan plan,
+        Id16[] addedIds,
+        KeyBlockUnknownsOutcome outcome)
+    {
+        var written = saved.Report.Written
+            .Select(w => new ObjectChange(move.IdMap.GetValueOrDefault(w.ObjectId, w.ObjectId), w.ChangeId))
+            .Append(new ObjectChange(recipients.ObjectId, recipients.ChangeId))
+            .OrderBy(static w => w.ObjectId)
+            .ToArray();
+        var save = saved.Report with
+        {
+            Head = built.KeyBlock.Lineage[^1].Identity,
+            KeyBlockId = built.KeyBlock.KeyBlockId,
+            Written = written,
+            Seen = sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray(),
+        };
+        var epoch = built.KeyBlock.Core.Epoch;
+        return new ProtectionChangeReport(epoch, false, ProtectionRules.IsNearEpochCap(epoch), addedIds, plan.RemovedSlotIds, plan.ChangedSlotIds, save)
+        {
+            WeakSlots = plan.WeakSlotIds,
+            KeyBlockUnknowns = outcome,
+            DroppedDerivedIdQuarantined = move.Dropped,
+        };
+    }
+
+    private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength, Func<SealedObject[], SealedObject[]>? alterSealed)
     {
         using var plan = ProtectionPlanner.Plan(_vault, _change, deriveKey);
         if (plan.ReId)
@@ -130,40 +183,30 @@ internal sealed class ProtectionEngine
         move.AddHead(recipients.ObjectId, recipients.ChangeId, ObjectKind.EpochRecipients);
         var ownState = SealOwnState(move, built);
         var sealedInOrder = move.Sealed.Append(recipients.Sealed).Append(ownState).OrderBy(static s => s.ObjectId).ToArray();
+        var assembled = alterSealed?.Invoke(sealedInOrder) ?? sealedInOrder;
 
         var headerBytes = new byte[VaultHeader.Length];
         built.Header.WriteTo(headerBytes);
-        var manifest = VaultAssembler.BuildManifest(saved.Manifest.Info, headerBytes, built.KeyBlockBytes, sealedInOrder, saved.Manifest.UnknownElements);
+        var manifest = VaultAssembler.BuildManifest(saved.Manifest.Info, headerBytes, built.KeyBlockBytes, assembled, saved.Manifest.UnknownElements);
         var sealedManifest = VaultAssembler.SealManifest(built.Keys, built.KeyBlock.KeyBlockId, manifest, _random);
         byte[] bytes;
         using (var file = new MemoryStream())
         {
-            VaultAssembler.Write(file, headerBytes, built.KeyBlockBytes, sealedManifest, sealedInOrder);
+            VaultAssembler.Write(file, headerBytes, built.KeyBlockBytes, sealedManifest, assembled);
             bytes = file.ToArray();
         }
 
         var reopened = ReadBack(bytes, vdk);
-
-        var written = saved.Report.Written
-            .Select(w => new ObjectChange(move.IdMap.GetValueOrDefault(w.ObjectId, w.ObjectId), w.ChangeId))
-            .Append(new ObjectChange(recipients.ObjectId, recipients.ChangeId))
-            .OrderBy(static w => w.ObjectId)
-            .ToArray();
-        var save = saved.Report with
+        try
         {
-            Head = built.KeyBlock.Lineage[^1].Identity,
-            KeyBlockId = built.KeyBlock.KeyBlockId,
-            Written = written,
-            Seen = sealedInOrder.Select(static s => new ObjectChange(s.ObjectId, s.ChangeId)).ToArray(),
-        };
-        var epoch = built.KeyBlock.Core.Epoch;
-        var report = new ProtectionChangeReport(epoch, false, ProtectionRules.IsNearEpochCap(epoch), addedIds, plan.RemovedSlotIds, plan.ChangedSlotIds, save)
+            CheckReadBack(reopened, sealedInOrder, move.CarriedQuarantined);
+            return new ProtectionBuild(bytes, reopened, Report(saved, built, move, recipients, sealedInOrder, plan, addedIds, outcome));
+        }
+        catch
         {
-            WeakSlots = plan.WeakSlotIds,
-            KeyBlockUnknowns = outcome,
-            DroppedDerivedIdQuarantined = move.Dropped,
-        };
-        return new ProtectionBuild(bytes, reopened, report);
+            reopened.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -264,6 +307,7 @@ internal sealed class ProtectionEngine
                 {
                     // Its contents may not parse, so they are carried exactly; it stays quarantined in the new file.
                     result.Add(Reseal(sealedObject, id, built), default);
+                    result.CarriedQuarantined.Add(id);
                 }
                 else
                 {
@@ -384,6 +428,9 @@ internal sealed class ProtectionEngine
         public Dictionary<Id16, Id16> IdMap { get; } = [];
 
         public List<DroppedQuarantined> Dropped { get; } = [];
+
+        /// <summary>Gets the authenticated quarantined objects carried into the new epoch; they read back as quarantined.</summary>
+        public HashSet<Id16> CarriedQuarantined { get; } = [];
 
         public VaultObject? OwnState { get; set; }
 

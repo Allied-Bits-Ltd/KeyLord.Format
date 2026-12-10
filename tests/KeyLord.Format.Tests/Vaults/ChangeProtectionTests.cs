@@ -316,6 +316,83 @@ public class ChangeProtectionTests
     }
 
     [Fact]
+    public void ChangeProtection_StateWithBadCounterAtItsOwnStateId_Dropped()
+    {
+        using var tv = Build();
+        var stateId = DerivedIds.DeviceState(tv.Keys, OtherDevice);
+        var change = tv.NewChangeId();
+        tv.Put(tv.Seal(stateId, tv.Info(ObjectKind.DeviceState, deviceId: OtherDevice), StateBody(5_000_000), changeId: change));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes(), recordedCounter: _ => 1);
+        Assert.Equal(QuarantineReason.InvalidCounter, Assert.Single(vault.Quarantined).Reason);
+
+        var (bytes, result) = Change(vault, KeepFirst(tv));
+        result.Vault.Dispose();
+
+        Assert.Equal(new[] { new DroppedQuarantined(stateId, change, true) }, result.Report.DroppedDerivedIdQuarantined);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.Quarantined);
+        Assert.DoesNotContain(reopened.SealedInOrder, s => s.ObjectId == stateId);
+        Assert.DoesNotContain(reopened.Objects, static o => o.Kind == ObjectKind.DeletedSetShard);
+    }
+
+    [Theory]
+    [InlineData("wrong_key")]
+    [InlineData("missing")]
+    public void ChangeProtectionToFile_SealingFault_FailsClosed_TargetAndBackupUnchanged(string fault)
+    {
+        using var tv = Build();
+        var record = tv.Add(tv.Info(ObjectKind.Record), NewRecord("r"));
+        tv.RefreshDeviceState();
+        var file = tv.ToBytes();
+        var directory = Directory.CreateTempSubdirectory("klv-protect-");
+        try
+        {
+            var target = Path.Combine(directory.FullName, "v.klv");
+            var backup = Path.Combine(directory.FullName, "v.klv.bak");
+            File.WriteAllBytes(target, file);
+            File.WriteAllBytes(backup, file);
+            using var vault = Open(file);
+            var objectsBefore = vault.Objects;
+
+            SealedObject[] Fault(SealedObject[] sealedObjects)
+            {
+                var index = Array.FindIndex(sealedObjects, s => s.ObjectId == record);
+                if (fault == "missing")
+                {
+                    return sealedObjects.Where((_, i) => i != index).ToArray();
+                }
+
+                // Sealed with the right header but under another data key: it fails AEAD on read-back.
+                var original = sealedObjects[index];
+                using var vdk = SecretBuffer.CopyOf(TestBytes.Seq(0x33, 32));
+                using var otherKeys = VaultKeys.FromVdk(SecretBuffer.CopyOf(vdk.Span), tv.Header.VaultId, original.Epoch);
+                var copy = (SealedObject[])sealedObjects.Clone();
+                copy[index] = SealedObject.Seal(otherKeys, original.KeyBlockId, original.ObjectId, original.ChangeId, new byte[] { 1, 2, 3 }, tv.Context.Random);
+                return copy;
+            }
+
+            Assert.Throws<InvalidOperationException>(() => vault.ChangeProtectionToFile(
+                KeepFirst(tv),
+                TestVaults.Writer(),
+                target,
+                new AtomicWriteOptions(backup),
+                null,
+                CachedKdf,
+                alterSealed: Fault));
+
+            Assert.Equal(file, File.ReadAllBytes(target));
+            Assert.Equal(file, File.ReadAllBytes(backup));
+            Assert.Same(objectsBefore, vault.Objects);
+            AssertUsable(vault);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void ChangeProtection_QuarantinedShard_RepairedThenMoved_NoEntryLost()
     {
         using var tv = Build();
@@ -784,11 +861,12 @@ public class ChangeProtectionTests
         Assert.Equal(vault.KeyBlock.Core.Epoch, reopened.KeyBlock.Core.Epoch);
     }
 
-    private static UnlockedVault Open(byte[] file, string passphrase = TestVaults.Passphrase)
+    private static UnlockedVault Open(byte[] file, string passphrase = TestVaults.Passphrase, Func<Id16, long?>? recordedCounter = null)
     {
         foreach (var slot in VaultFile.ReadLocked(new MemoryStream(file)).KeyBlock.Slots.Where(static s => s.IsUsable))
         {
             var locked = VaultFile.ReadLocked(new MemoryStream(file), TestVaults.Context("change protection tests"));
+            locked.RecordedDeviceCounter = recordedCounter;
             try
             {
                 return locked.UnlockWithPassphrase(slot.SlotId, passphrase, CachedKdf);
