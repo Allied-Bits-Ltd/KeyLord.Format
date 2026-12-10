@@ -29,11 +29,14 @@ internal static class ProtectionPlanner
     /// <param name="vault">The open vault; it is not changed.</param>
     /// <param name="change">The change.</param>
     /// <param name="deriveKey">The key derivation function.</param>
+    /// <param name="beforeDerivation">
+    /// A check of the caller, run after the planner's own checks and before the first key derivation; it refuses by throwing.
+    /// </param>
     /// <returns>The plan, which owns the slot secrets; the caller disposes it.</returns>
     /// <exception cref="ProtectionChangeException">A check refused the change.</exception>
     /// <exception cref="ArgumentException">A new or changed slot breaks the writer rules.</exception>
     /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
-    internal static ProtectionPlan Plan(UnlockedVault vault, ProtectionChange change, KdfFunction deriveKey)
+    internal static ProtectionPlan Plan(UnlockedVault vault, ProtectionChange change, KdfFunction deriveKey, Action? beforeDerivation = null)
     {
         ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(change);
@@ -80,6 +83,7 @@ internal static class ProtectionPlanner
         }
 
         var resolved = ValidateChanges(vault, change, keptSlots);
+        beforeDerivation?.Invoke();
         var secrets = new SecretBuffer?[keptSlots.Length];
         try
         {

@@ -811,6 +811,97 @@ public partial class ChangeProtectionTests
         Assert.Equal(tv.Header.VaultId, reopened.Header.VaultId);
     }
 
+    [Fact]
+    public void ChangeProtection_ManifestRevisionAtInt64Max_Succeeds()
+    {
+        using var tv = Build();
+        tv.ManifestInfo = new ManifestInfo(long.MaxValue, Now, TestVaults.WriterName, OtherDevice, tv.Options.VaultName);
+        using var vault = Open(tv.ToBytes());
+
+        var (bytes, result) = Change(vault, KeepFirst(tv));
+
+        using var current = result.Vault;
+        Assert.Equal(long.MaxValue, current.Manifest.Revision);
+        using var reopened = Open(bytes);
+        Assert.Equal(2u, reopened.KeyBlock.Core.Epoch);
+        Assert.Equal(long.MaxValue, reopened.Manifest.Revision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChangeProtection_ManifestUnknownElements_NotCarried(bool reId)
+    {
+        using var tv = Build(new TestVaultOptions { Passphrases = [TestVaults.Passphrase, Second] });
+        tv.ManifestInfo = new ManifestInfo(1, Now, TestVaults.WriterName, TestVaults.DeviceId, tv.Options.VaultName)
+        {
+            UnknownElements = [TlvElement.OfBytes(0x8410, new byte[] { 5, 5 })],
+        };
+        tv.ManifestUnknownElements = [TlvElement.OfBytes(0x8400, new byte[] { 4, 4 })];
+        using var vault = Open(tv.ToBytes());
+        Assert.Single(vault.FullManifest.UnknownElements);
+        Assert.Single(vault.Manifest.UnknownElements);
+        var change = reId
+            ? KeepSlot(tv, TestVaults.Passphrase)
+            : new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase)), Kept(SlotOf(tv, Second), Second)] };
+
+        var (bytes, result) = Change(vault, change);
+
+        using var current = result.Vault;
+        Assert.Equal(reId, result.Report.ReId);
+        Assert.Empty(current.FullManifest.UnknownElements);
+        Assert.Empty(current.Manifest.UnknownElements);
+        using var reopened = Open(bytes);
+        Assert.Empty(reopened.FullManifest.UnknownElements);
+        Assert.Empty(reopened.Manifest.UnknownElements);
+    }
+
+    [Fact]
+    public void ChangeProtection_QuarantinedAeadFailed_RefusedBeforeAnyKeyDerivation()
+    {
+        using var tv = Build();
+        var id = tv.NewObjectId();
+        PlantAeadFailed(tv, id, tv.Info(ObjectKind.Record), NewRecord("broken"));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        using var destination = new MemoryStream();
+        var runs = 0;
+        SecretBuffer Counting(ReadOnlySpan<byte> password, ReadOnlySpan<byte> salt, KdfParameters p, int tagLength)
+        {
+            Interlocked.Increment(ref runs);
+            return CachedKdf(password, salt, p, tagLength);
+        }
+
+        var ex = Assert.Throws<ProtectionChangeException>(
+            () => vault.ChangeProtection(KeepFirst(tv), TestVaults.Writer(), destination, null, Counting, FormatLimits.MaxKeyBlockLength));
+
+        Assert.Equal(ProtectionRefusal.UnreadableQuarantined, ex.Reason);
+        Assert.Equal(0, Volatile.Read(ref runs));
+        Assert.Equal(0, destination.Length);
+    }
+
+    [Fact]
+    public void ChangeProtection_LineageNotVerifiedAndUnreadableQuarantined_LineageRefusalFirst()
+    {
+        using var tv = Build(new TestVaultOptions { ReIdThirdEpoch = true });
+        var id = tv.NewObjectId();
+        PlantAeadFailed(tv, id, tv.Info(ObjectKind.Record), NewRecord("broken"));
+        tv.RefreshDeviceState();
+        var links = tv.KeyBlock.Lineage.OrderBy(static l => l.Epoch).ToArray();
+        var pin = new LineagePin(2, LineageDigest.Compute(tv.Header.VaultId, links, 2));
+        var locked = VaultFile.ReadLocked(new MemoryStream(tv.ToBytes()), pin);
+        using var vault = locked.UnlockWithPassphrase(SlotOf(tv, TestVaults.Passphrase), TestVaults.Passphrase, CachedKdf);
+        Assert.False(vault.IsLineageFullyVerified);
+        Assert.Contains(vault.Quarantined, q => q.ObjectId == id);
+        using var destination = new MemoryStream();
+
+        var ex = Assert.Throws<ProtectionChangeException>(
+            () => vault.ChangeProtection(KeepSlot(tv, TestVaults.Passphrase), TestVaults.Writer(), destination, null, CachedKdf, FormatLimits.MaxKeyBlockLength));
+
+        Assert.Equal(ProtectionRefusal.LineageNotVerified, ex.Reason);
+        Assert.Equal(0, destination.Length);
+    }
+
     private static TestVault Build(TestVaultOptions? options = null)
         => TestVaults.Build((options ?? new TestVaultOptions()) with { PassphraseKdf = KdfParameters.WriterMinimum });
 

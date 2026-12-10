@@ -459,15 +459,9 @@ internal sealed partial class SaveEngine
             .OrderBy(static o => o.ObjectId)
             .ToArray();
 
-        var info = _vault.Manifest with
-        {
-            Revision = checked(_vault.Manifest.Revision + 1),
-            SavedAt = _now,
-            Writer = _writer.WriterName,
-            WriterDeviceId = _writer.DeviceId,
-            VaultName = vaultName,
-        };
-        var manifest = VaultAssembler.BuildManifest(info, _vault.HeaderBytes, _vault.KeyBlockBytes, sealedInOrder, _vault.FullManifest.UnknownElements);
+        // The manifest is regenerated from scratch: unknown elements of the stored one are not carried (spec section 4).
+        var info = new ManifestInfo(NextRevision(_vault.Manifest.Revision), _now, _writer.WriterName, _writer.DeviceId, vaultName);
+        var manifest = VaultAssembler.BuildManifest(info, _vault.HeaderBytes, _vault.KeyBlockBytes, sealedInOrder, []);
         var sealedManifest = VaultAssembler.SealManifest(_keys, _keyBlockId, manifest, _random);
         var report = new SaveReport(
             _vault.KeyBlock.Lineage[^1].Identity,

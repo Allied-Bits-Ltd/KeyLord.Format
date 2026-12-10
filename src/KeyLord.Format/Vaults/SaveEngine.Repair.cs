@@ -18,6 +18,13 @@ internal sealed partial class SaveEngine
         => basis >= FormatLimits.MaxLamport ? FormatLimits.MaxLamport : Math.Max(basis, 0) + 1;
 
     /// <summary>
+    /// Returns the manifest revision after <paramref name="stored"/>, held at the Int64 maximum once it is reached. The revision is
+    /// informational and any member can write it, so it is never a reason to refuse a save.
+    /// </summary>
+    private static long NextRevision(long stored)
+        => stored >= long.MaxValue ? long.MaxValue : stored + 1;
+
+    /// <summary>
     /// Builds the new versions of deleted-set shards. A shard gets a new version only when entries are added to it, or when it
     /// is damaged; a damaged shard is repaired at every save, whether or not entries are added. Every other shard is copied
     /// verbatim. A shard is never a reason to refuse a save.

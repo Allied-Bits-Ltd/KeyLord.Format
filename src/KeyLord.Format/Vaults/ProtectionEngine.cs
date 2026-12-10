@@ -159,8 +159,6 @@ internal sealed class ProtectionEngine
 
     private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength, Func<SealedObject[], SealedObject[]>? alterSealed)
     {
-        using var plan = ProtectionPlanner.Plan(_vault, _change, deriveKey);
-
         // What sits at a derived identifier of the old epoch is never resealed: the writer's own state and the shards are
         // repaired by the save step below (under re-ID the shards are rebuilt instead), everything else there is dropped with
         // its identifier.
@@ -169,10 +167,16 @@ internal sealed class ProtectionEngine
             .Where(q => !q.AuthenticationPassed && !oldDerived.Contains(q.ObjectId))
             .Select(static q => q.ObjectId)
             .ToArray();
-        if (unreadable.Length > 0 && !_change.DeleteUnreadableQuarantined)
+
+        // The planner's own checks (the lineage first) come before this refusal, and this refusal comes before any key
+        // derivation, so a refused change costs no Argon2id run and the consented retry pays for them only once.
+        using var plan = ProtectionPlanner.Plan(_vault, _change, deriveKey, beforeDerivation: () =>
         {
-            throw new ProtectionChangeException(ProtectionRefusal.UnreadableQuarantined, objectIds: unreadable);
-        }
+            if (unreadable.Length > 0 && !_change.DeleteUnreadableQuarantined)
+            {
+                throw new ProtectionChangeException(ProtectionRefusal.UnreadableQuarantined, objectIds: unreadable);
+            }
+        });
 
         // The repairs and deletions of a save, in the old epoch and in memory only; their result is moved to the new epoch.
         var changes = _vault.BeginChanges();
@@ -202,7 +206,7 @@ internal sealed class ProtectionEngine
 
         var headerBytes = new byte[VaultHeader.Length];
         built.Header.WriteTo(headerBytes);
-        var manifest = VaultAssembler.BuildManifest(saved.Manifest.Info, headerBytes, built.KeyBlockBytes, assembled, saved.Manifest.UnknownElements);
+        var manifest = VaultAssembler.BuildManifest(saved.Manifest.Info, headerBytes, built.KeyBlockBytes, assembled, []);
         var sealedManifest = VaultAssembler.SealManifest(built.Keys, built.KeyBlock.KeyBlockId, manifest, _random);
         byte[] bytes;
         using (var file = new MemoryStream())

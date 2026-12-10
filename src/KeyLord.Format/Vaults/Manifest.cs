@@ -8,7 +8,7 @@ using KeyLord.Format.Tlv;
 /// <param name="Info">The vault-level information.</param>
 /// <param name="KeyBlockDigest">SHA-256 of the header followed by the key block, 32 bytes.</param>
 /// <param name="Objects">The listed objects, sorted by raw object identifier.</param>
-/// <param name="UnknownElements">Root-level elements this reader does not know, written back unchanged.</param>
+/// <param name="UnknownElements">Root-level elements this reader does not know, as read; a save regenerates the manifest and does not write them back.</param>
 public sealed record Manifest(
     ManifestInfo Info,
     ReadOnlyMemory<byte> KeyBlockDigest,

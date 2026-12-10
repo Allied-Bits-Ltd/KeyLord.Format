@@ -46,6 +46,45 @@ public class SaveTests
     }
 
     [Fact]
+    public void Save_ManifestRevisionAtInt64Max_SavesAndStaysAtMax()
+    {
+        using var tv = TestVaults.Build();
+        tv.ManifestInfo = new ManifestInfo(long.MaxValue, Now, TestVaults.WriterName, OtherDevice, tv.Options.VaultName);
+        using var vault = Open(tv.ToBytes());
+        Assert.Equal(long.MaxValue, vault.Manifest.Revision);
+
+        var saved = SaveBytes(vault, vault.BeginChanges());
+
+        Assert.Equal(long.MaxValue, vault.Manifest.Revision);
+        using var reopened = Open(saved);
+        Assert.Equal(long.MaxValue, reopened.Manifest.Revision);
+        using var again = Open(SaveBytes(reopened, reopened.BeginChanges()));
+        Assert.Equal(long.MaxValue, again.Manifest.Revision);
+    }
+
+    [Fact]
+    public void Save_ManifestUnknownElements_NotCarried()
+    {
+        using var tv = TestVaults.Build();
+        tv.ManifestInfo = new ManifestInfo(1, Now, TestVaults.WriterName, TestVaults.DeviceId, tv.Options.VaultName)
+        {
+            UnknownElements = [TlvElement.OfBytes(0x8410, new byte[] { 5, 5 })],
+        };
+        tv.ManifestUnknownElements = [TlvElement.OfBytes(0x8400, new byte[] { 4, 4 })];
+        using var vault = Open(tv.ToBytes());
+        Assert.Single(vault.FullManifest.UnknownElements);
+        Assert.Single(vault.Manifest.UnknownElements);
+
+        var saved = SaveBytes(vault, vault.BeginChanges());
+
+        Assert.Empty(vault.FullManifest.UnknownElements);
+        Assert.Empty(vault.Manifest.UnknownElements);
+        using var reopened = Open(saved);
+        Assert.Empty(reopened.FullManifest.UnknownElements);
+        Assert.Empty(reopened.Manifest.UnknownElements);
+    }
+
+    [Fact]
     public void Save_EditRecord_NewChange_AncestorsHeadIsOld_LamportPlus1()
     {
         using var tv = TestVaults.Build();
@@ -1233,7 +1272,7 @@ public class SaveTests
             Assert.Equal(before[ancestorsId], SealedBytes(reopened, ancestorsId));
             Assert.Equal(before[recordId], SealedBytes(reopened, recordId));
             Assert.Equal(before[tv.RecipientsId], SealedBytes(reopened, tv.RecipientsId));
-            Assert.Equal(new byte[] { 4, 4 }, Assert.Single(reopened.FullManifest.UnknownElements, static e => e.Tag == 0x8400).Value.ToArray());
+            Assert.DoesNotContain(reopened.FullManifest.UnknownElements, static e => e.Tag == 0x8400);
         }
 
         var changes = vault.BeginChanges();
@@ -1243,7 +1282,7 @@ public class SaveTests
         using var afterEdit = Open(edited);
         Assert.Equal(before[unknownId], SealedBytes(afterEdit, unknownId));
         Assert.Equal(before[ancestorsId], SealedBytes(afterEdit, ancestorsId));
-        Assert.Single(afterEdit.FullManifest.UnknownElements, static e => e.Tag == 0x8400);
+        Assert.DoesNotContain(afterEdit.FullManifest.UnknownElements, static e => e.Tag == 0x8400);
         var plaintext = PlaintextOf(afterEdit, recordId);
         Assert.Equal(new byte[] { 2, 2 }, Assert.Single(plaintext.UnknownRootElements).Value.ToArray());
         Assert.Equal(new byte[] { 1, 1 }, Assert.Single(plaintext.Info.UnknownElements).Value.ToArray());
