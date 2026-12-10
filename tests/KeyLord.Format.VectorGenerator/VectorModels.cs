@@ -315,6 +315,64 @@ internal sealed record T7Case(string File, string Base, string Description, stri
 /// <summary>The index of the negative cases.</summary>
 internal sealed record T7File(string Description, IReadOnlyList<T7Base> Bases, IReadOnlyList<T7Case> Cases);
 
+/// <summary>
+/// The six equality fields of a lineage link (<c>LinkIdentity</c>); <c>IdKeyCommit</c> is null unless <c>ReId</c> is set.
+/// </summary>
+internal sealed record T8Link(long Epoch, string CoreDigest, string EpochVerifyKey, string PrevCoreDigest, bool ReId, string? IdKeyCommit);
+
+/// <summary>A pinned slot (<c>PinnedSlot</c>). The hint is the raw hint; the label comes from the epoch recipients.</summary>
+internal sealed record T8PinnedSlot(string SlotId, long SlotType, string? SlotContext, KdfModel? Kdf, string? KdfSalt, string? Hint, string? Label);
+
+/// <summary>When an epoch was accepted, in Unix milliseconds.</summary>
+internal sealed record T8EpochAcceptance(long Epoch, long AcceptedAt);
+
+/// <summary>An identity removed at an epoch.</summary>
+internal sealed record T8Revoked(string SlotId, long SlotType, long Epoch);
+
+/// <summary>
+/// A complete trust-store entry (<c>TrustEntry</c>). Identifiers and byte strings are lowercase hexadecimal (identifiers 32
+/// digits), times are Unix milliseconds, and <c>DeviceStates</c> is keyed by the device identifier in hexadecimal.
+/// </summary>
+internal sealed record T8Pinned(
+    string VaultId,
+    string Fingerprint,
+    T8Link Genesis,
+    T8Link Head,
+    string HeadKeyBlockId,
+    string LineageDigest,
+    long PinnedAt,
+    long LastCurrent,
+    IReadOnlyList<T8EpochAcceptance> EpochLog,
+    IReadOnlyList<T8PinnedSlot> Slots,
+    IReadOnlyList<T8Revoked> Revoked,
+    IReadOnlyDictionary<string, long> DeviceStates,
+    string DeviceId,
+    IReadOnlyList<string> UnlockedSlots,
+    string? LastSlot,
+    long MaxRevision);
+
+/// <summary>A slot kept under the same identifier with other public data, and what changed.</summary>
+internal sealed record T8ChangedSlot(string SlotId, bool SaltChanged, bool ParametersChanged, bool HintChanged);
+
+/// <summary>The expected verdict. Case and blocking reasons are the enumeration names; slot identifiers are hexadecimal.</summary>
+internal sealed record T8Expected(
+    string Case,
+    IReadOnlyList<string> Blocking,
+    IReadOnlyList<string> Added,
+    IReadOnlyList<string> Removed,
+    IReadOnlyList<T8ChangedSlot> Changed,
+    long EpochsSpanned,
+    bool AllowsAutomaticUnlock);
+
+/// <summary>One trust decision: the pinned entry (null for none), the file's header and key block, and the expected verdict.</summary>
+internal sealed record T8Case(string Name, string Description, T8Pinned? Pinned, string KeyBlock, long Now, long? OwnCounterInFile, T8Expected Expected);
+
+/// <summary>Two branches of a fork and the index of the default branch, null for none.</summary>
+internal sealed record T8ForkCase(string Name, string Description, string First, string Second, int? Default);
+
+/// <summary>The trust-store vector.</summary>
+internal sealed record T8File(string Description, IReadOnlyList<T8Case> Cases, IReadOnlyList<T8ForkCase> ForkCases);
+
 /// <summary>The JSON serialization of every vector document.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, WriteIndented = true)]
 [JsonSerializable(typeof(T0File))]
@@ -325,6 +383,7 @@ internal sealed record T7File(string Description, IReadOnlyList<T7Base> Bases, I
 [JsonSerializable(typeof(T5aKeyChangesFile))]
 [JsonSerializable(typeof(T6File))]
 [JsonSerializable(typeof(T7File))]
+[JsonSerializable(typeof(T8File))]
 internal sealed partial class VectorJsonContext : JsonSerializerContext
 {
 }

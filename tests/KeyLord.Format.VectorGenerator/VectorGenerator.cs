@@ -18,6 +18,7 @@ using KeyLord.Format.ReId;
 using KeyLord.Format.Tests.TestSupport;
 using KeyLord.Format.Text;
 using KeyLord.Format.Tlv;
+using KeyLord.Format.Trust;
 using KeyLord.Format.Vaults;
 
 /// <summary>
@@ -31,6 +32,12 @@ internal static class VectorGenerator
     private const string WriterVersion = "vectors 1.0";
     private const string T7Passphrase = "t7 base passphrase";
     private const string T7SecondPassphrase = "t7 second passphrase";
+    private const string T8PassA = "t8 passphrase alpha";
+    private const string T8PassAChanged = "t8 passphrase alpha changed";
+    private const string T8PassB = "t8 passphrase bravo";
+    private const string T8PassC = "t8 passphrase charlie";
+    private const string T8PassD = "t8 passphrase delta";
+    private const long Day = 86_400_000;
 
     private static readonly DateTimeOffset Clock = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -64,6 +71,7 @@ internal static class VectorGenerator
         AddT5aKeyChanges(files);
         AddT6(files);
         AddT7(files);
+        AddT8(files);
         return files;
     }
 
@@ -1484,6 +1492,344 @@ internal static class VectorGenerator
             withEncodings ? Hex(body) : null,
             Hex(SHA256.HashData(info)),
             Hex(SHA256.HashData(body)));
+    }
+
+    private static void AddT8(IDictionary<string, byte[]> files)
+    {
+        var seed = SeedPrefix + "T8";
+        var writer = new WriterIdentity(DeviceA, WriterName, WriterVersion, "Device A");
+        var blocks = new Dictionary<string, (byte[] Bytes, IReadOnlyList<RecipientInfo> Recipients)>(StringComparer.Ordinal);
+        Id16 a, b, c;
+        UnlockedVault vault;
+        using (var created = new MemoryStream())
+        {
+#pragma warning disable CA2000 // Each protection change disposes the vault it replaces; the finally below disposes the last one.
+            vault = VaultFile.CreateNew(
+#pragma warning restore CA2000
+                new NewVaultSpec([T8Spec(T8PassA, "A"), T8Spec(T8PassB, "B")]),
+                writer,
+                created,
+                Context(seed + " e1"),
+                WriterCheckBypass.None);
+            blocks["e1"] = (created.ToArray(), vault.Recipients.ToArray());
+        }
+
+        try
+        {
+            a = vault.Recipients.Single(static r => r.DisplayLabel == "A").SlotId;
+            b = vault.Recipients.Single(static r => r.DisplayLabel == "B").SlotId;
+            ProtectionChangeReport Step(string name, ProtectionChange change)
+            {
+                using var destination = new MemoryStream();
+                var result = vault.ChangeProtection(change, writer, destination);
+                vault = result.Vault;
+                blocks[name] = (destination.ToArray(), vault.Recipients.ToArray());
+                return result.Report;
+            }
+
+            c = Step("e2", new ProtectionChange { Keep = [T8Kept(a, T8PassA), T8Kept(b, T8PassB)], Add = [T8Spec(T8PassC, "C", "the usual one")] }).AddedSlots.Single();
+            if (!Step("e3", new ProtectionChange { Keep = [T8Kept(a, T8PassA), T8Kept(c, T8PassC)] }).ReId)
+            {
+                throw new InvalidOperationException("The T8 removal at e3 did not re-ID the vault.");
+            }
+
+            Step("e4", new ProtectionChange { Keep = [T8Kept(a, T8PassA) with { NewPassphrase = T8PassAChanged.ToCharArray() }, T8Kept(c, T8PassC)] });
+            var raised = KdfParameters.WriterMinimum with { Iterations = KdfParameters.WriterMinimum.Iterations + 1 };
+            Step("e5", new ProtectionChange { Keep = [T8Kept(a, T8PassAChanged), T8Kept(c, T8PassC) with { NewKdf = raised }] });
+            for (var epoch = 6; epoch <= 9; epoch++)
+            {
+                var label = epoch.ToString(CultureInfo.InvariantCulture);
+                Step(
+                    "e" + label,
+                    new ProtectionChange { Keep = [T8Kept(a, T8PassAChanged) with { Label = "A e" + label }, T8Kept(c, T8PassC) with { Label = "C e" + label }] });
+            }
+        }
+        finally
+        {
+            vault.Dispose();
+        }
+
+        byte[] Fork(string name, Id16 slot, string passphrase, ProtectionChange change)
+        {
+            var locked = VaultFile.ReadLocked(new MemoryStream(blocks["e2"].Bytes), Context(seed + " " + name));
+            using var source = locked.UnlockWithPassphrase(slot, passphrase);
+            using var destination = new MemoryStream();
+            using (source.ChangeProtection(change, writer, destination).Vault)
+            {
+                return destination.ToArray();
+            }
+        }
+
+        // Three branches made from e2: e3' adds D; e3'' is made by the holder of B, who knows only B's passphrase, so A and C
+        // are removed; e3''' removes C.
+        var forks = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["e3'"] = Fork("e3'", a, T8PassA, new ProtectionChange { Keep = [T8Kept(a, T8PassA), T8Kept(b, T8PassB), T8Kept(c, T8PassC)], Add = [T8Spec(T8PassD, "D")] }),
+            ["e3''"] = Fork("e3''", b, T8PassB, new ProtectionChange { Keep = [T8Kept(b, T8PassB)] }),
+            ["e3'''"] = Fork("e3'''", a, T8PassA, new ProtectionChange { Keep = [T8Kept(a, T8PassA), T8Kept(b, T8PassB)] }),
+        };
+
+        byte[] other;
+        using (var created = new MemoryStream())
+        {
+            using var unrelated = VaultFile.CreateNew(new NewVaultSpec([T8Spec(T8PassA, "A")]), writer, created, Context(seed + " unrelated"), WriterCheckBypass.None);
+            other = created.ToArray();
+        }
+
+        var keyBlocks = blocks.ToDictionary(static p => p.Key, static p => KeyBlockOf(p.Value.Bytes), StringComparer.Ordinal);
+        foreach (var (name, bytes) in forks)
+        {
+            keyBlocks[name] = KeyBlockOf(bytes);
+        }
+
+        var summaries = keyBlocks.ToDictionary(static p => p.Key, static p => Summary8(p.Value), StringComparer.Ordinal);
+        var otherSummary = Summary8(KeyBlockOf(other));
+        var links = new Dictionary<LinkIdentity, LineageLink>();
+        foreach (var link in summaries.Values.Append(otherSummary).SelectMany(static k => k.Links))
+        {
+            links.TryAdd(link.Identity, link);
+        }
+
+        var d = summaries["e3'"].Slots.Single(s => s.SlotId != a && s.SlotId != b && s.SlotId != c).SlotId;
+        var fingerprint = summaries["e1"].ComputeFingerprint().Bytes.ToArray();
+        var now = Stamp;
+        TrustEntry Pin(string name) => TrustPolicy.Accept(null, summaries[name], blocks[name].Recipients, fingerprint, DeviceA, now, confirmedCurrent: true);
+
+        // Synthetic epoch logs: the rate rule counts entries, not epoch numbers. The first total - recent entries are outside the
+        // window (40 days ago, then exactly 30 days ago); the others are 1, 2, ... days ago.
+        EpochAcceptance[] Log(int recent, int total)
+            => Enumerable.Range(1, total).Select(i => new EpochAcceptance(
+                (uint)i,
+                new VaultTimestamp(i <= total - recent ? now.UnixMilliseconds - ((i == 1 ? 40 : 30) * Day) : now.UnixMilliseconds - ((total - i + 1) * Day)))).ToArray();
+
+        var ids = new Dictionary<char, Id16> { ['A'] = a, ['B'] = b, ['C'] = c, ['D'] = d };
+        var cases = new List<T8Case>();
+        void Add(
+            string name,
+            string description,
+            TrustEntry? pinned,
+            string file,
+            long? ownCounter,
+            TrustCase expectedCase,
+            BlockingReason[] blocking,
+            string added = "",
+            string removed = "",
+            T8ChangedSlot[]? changed = null)
+        {
+            var expected = new T8Expected(
+                expectedCase.ToString(),
+                blocking.Select(static r => r.ToString()).ToArray(),
+                added.Select(x => IdHex(ids[x])).ToArray(),
+                removed.Select(x => IdHex(ids[x])).ToArray(),
+                changed ?? [],
+                expectedCase == TrustCase.Extended ? summaries[file].Epoch - pinned!.Head.Epoch : 0,
+                expectedCase == TrustCase.Known);
+            var json = new T8Case(name, description, pinned is null ? null : PinnedJson(pinned, links), Hex(keyBlocks[file]), now.UnixMilliseconds, ownCounter, expected);
+
+            // The listing is checked against the policy, with the entry rebuilt from its JSON form.
+            var verdict = TrustPolicy.Classify(json.Pinned is null ? null : EntryFromJson(json.Pinned), Summary8(Convert.FromHexString(json.KeyBlock)), now, ownCounter);
+            if (verdict.Case.ToString() != expected.Case
+                || !verdict.Blocking.Select(static r => r.ToString()).SequenceEqual(expected.Blocking)
+                || !verdict.AddedSlots.Select(static s => IdHex(s.SlotId)).SequenceEqual(expected.Added)
+                || !verdict.RemovedSlots.Select(static s => IdHex(s.SlotId)).SequenceEqual(expected.Removed)
+                || !verdict.ChangedSlots.Select(static s => new T8ChangedSlot(IdHex(s.SlotId), s.SaltChanged, s.ParametersChanged, s.HintChanged)).SequenceEqual(expected.Changed)
+                || verdict.EpochsSpanned != expected.EpochsSpanned
+                || verdict.AllowsAutomaticUnlock != expected.AllowsAutomaticUnlock)
+            {
+                throw new InvalidOperationException($"T8 case {name} does not give the listed verdict.");
+            }
+
+            cases.Add(json);
+        }
+
+        T8ChangedSlot Changed(char slot, bool salt, bool parameters, bool hint) => new(IdHex(ids[slot]), salt, parameters, hint);
+        BlockingReason[] none = [];
+        var stalePin = Pin("e5") with { DeviceStates = new Dictionary<Id16, long> { [DeviceA] = 3 } };
+
+        Add("known", "The pinned head is the file's head.", Pin("e2"), "e2", null, TrustCase.Known, none);
+        Add("unknown", "No entry for the vault: trust on first use.", null, "e1", null, TrustCase.Unknown, none);
+        Add("extended_removal", "One epoch that removes B: accepted with a notice.", Pin("e2"), "e3", null, TrustCase.Extended, none, removed: "B");
+        Add("extended_added", "One epoch that adds C.", Pin("e1"), "e2", null, TrustCase.Extended, [BlockingReason.AddedIdentity], added: "C");
+        Add(
+            "extended_re_added",
+            "One epoch that adds C, which the entry lists as revoked.",
+            Pin("e1") with { Revoked = [new RevokedIdentity(c, SlotTypes.Passphrase, 1)] },
+            "e2",
+            null,
+            TrustCase.Extended,
+            [BlockingReason.AddedIdentity, BlockingReason.ReAddedIdentity],
+            added: "C");
+        Add("jump_4_epochs", "Four label-only epochs at once.", Pin("e5"), "e9", null, TrustCase.Extended, [BlockingReason.TooManyEpochsAtOnce]);
+        Add("jump_3_epochs", "Three label-only epochs at once.", Pin("e5"), "e8", null, TrustCase.Extended, none);
+        Add(
+            "eleven_in_30_days",
+            "Three epochs at once; the (synthetic) epoch log holds 8 acceptances in the last 30 days and 2 older ones, so 8 + 3 = 11.",
+            Pin("e5") with { EpochLog = Log(8, 10) },
+            "e8",
+            null,
+            TrustCase.Extended,
+            [BlockingReason.TooManyEpochsIn30Days]);
+        Add(
+            "ten_in_30_days",
+            "Three epochs at once; the (synthetic) epoch log holds 7 acceptances in the last 30 days and 2 older ones, so 7 + 3 = 10.",
+            Pin("e5") with { EpochLog = Log(7, 9) },
+            "e8",
+            null,
+            TrustCase.Extended,
+            none);
+        Add(
+            "not_current_31_days",
+            "One epoch; the head was last confirmed current 31 days ago.",
+            Pin("e5") with { LastCurrent = new VaultTimestamp(now.UnixMilliseconds - (31 * Day)) },
+            "e6",
+            null,
+            TrustCase.Extended,
+            [BlockingReason.NotCurrentFor30Days]);
+        Add(
+            "changed_passphrase_on_last_slot",
+            "A's passphrase changed (a new salt); this device unlocks with A.",
+            Pin("e3") with { UnlockedSlots = [a], LastSlot = a },
+            "e4",
+            null,
+            TrustCase.Extended,
+            [BlockingReason.ChangedOwnSlot],
+            changed: [Changed('A', true, false, false)]);
+        Add(
+            "changed_passphrase_other_slot",
+            "A's passphrase changed; this device unlocks with C, so the change is listed but does not block.",
+            Pin("e3") with { UnlockedSlots = [c], LastSlot = c },
+            "e4",
+            null,
+            TrustCase.Extended,
+            none,
+            changed: [Changed('A', true, false, false)]);
+        Add(
+            "raised_parameters_on_last_slot",
+            "C's Argon2id iterations raised by one (with a new salt, the hint kept); this device unlocks with C.",
+            Pin("e4") with { UnlockedSlots = [c], LastSlot = c },
+            "e5",
+            null,
+            TrustCase.Extended,
+            [BlockingReason.ChangedOwnSlot],
+            changed: [Changed('C', true, true, false)]);
+        Add("stale_trust_store", "One epoch; the file holds this device's counter 4, the entry records 3.", stalePin, "e6", 4, TrustCase.Extended, [BlockingReason.StaleTrustStore]);
+        Add("stale_known", "The same stale entry against its own head: staleness never blocks Known.", stalePin, "e5", 4, TrustCase.Known, none);
+        Add("fork", "A branch of epoch 3, made from e2, that adds D.", Pin("e3"), "e3'", null, TrustCase.ForkOrRollback, none);
+        Add("removed_signer_re_keying", "A branch of epoch 3 made from e2 by the holder of B, who keeps only B.", Pin("e3"), "e3''", null, TrustCase.ForkOrRollback, none);
+        Add("rollback", "The file is the older epoch 2.", Pin("e3"), "e2", null, TrustCase.ForkOrRollback, none);
+        Add(
+            "genesis_mismatch_equal_head",
+            "The entry's genesis is replaced by another vault's genesis link; its head equals the file's.",
+            Pin("e3") with { Genesis = otherSummary.Genesis.Identity },
+            "e3",
+            null,
+            TrustCase.ForkOrRollback,
+            none);
+
+        var forkCases = new List<T8ForkCase>();
+        void AddFork(string name, string description, string first, string second, int? expected)
+        {
+            if (TrustPolicy.ChooseForkDefault(summaries[first], summaries[second]) != expected)
+            {
+                throw new InvalidOperationException($"T8 fork case {name} does not give the listed default.");
+            }
+
+            forkCases.Add(new T8ForkCase(name, description, Hex(keyBlocks[first]), Hex(keyBlocks[second]), expected));
+        }
+
+        AddFork("removal_branch_default", "e3 {A, C} against e3' {A, B, C, D}: e3 is a strict subset.", "e3", "e3'", 0);
+        AddFork("neither_subset", "e3 {A, C} against e3''' {A, B}, both made from e2: neither is a subset of the other.", "e3", "e3'''", null);
+        AddFork("salt_change_is_new_identity", "e3 {A, C} against e4 {A', C}: A with a new salt is another identity.", "e3", "e4", null);
+
+        var document = new T8File(
+            "Trust store and trust policy (spec 9.3): pre-unlock decisions of a key block against a pinned entry, and fork defaults. The lineage holds passphrase slots only.",
+            cases,
+            forkCases);
+        files["t8-trust.json"] = Serialize(document, VectorJsonContext.Default.T8File);
+    }
+
+    private static PassphraseSlotSpec T8Spec(string passphrase, string label, string? hint = null) => new(passphrase.ToCharArray(), hint, label, KdfParameters.WriterMinimum);
+
+    private static KeptPassphraseSlot T8Kept(Id16 slotId, string passphrase) => new(slotId, passphrase.ToCharArray());
+
+    private static byte[] KeyBlockOf(byte[] file)
+    {
+        var header = VaultHeader.Parse(file.AsSpan(0, VaultHeader.Length));
+        return file.AsSpan(0, VaultHeader.Length + (int)header.KeyBlockLength).ToArray();
+    }
+
+    private static KeyBlockSummary Summary8(byte[] bytes) => VaultFile.ReadLocked(new MemoryStream(bytes)).KeyBlock;
+
+    private static string IdHex(Id16 id)
+    {
+        var bytes = new byte[16];
+        id.WriteTo(bytes);
+        return Hex(bytes);
+    }
+
+    private static string? HexOrNull(ReadOnlyMemory<byte>? bytes) => bytes is { } b ? Hex(b.Span) : null;
+
+    private static T8Link LinkJson(LinkIdentity identity, IReadOnlyDictionary<LinkIdentity, LineageLink> links)
+    {
+        var link = links[identity];
+        return new T8Link(link.Epoch, Hex(link.CoreDigest), Hex(link.EpochVerifyKey), Hex(link.PrevCoreDigest), link.ReId, link.ReId ? Hex(link.IdKeyCommit!) : null);
+    }
+
+    private static T8Pinned PinnedJson(TrustEntry e, IReadOnlyDictionary<LinkIdentity, LineageLink> links)
+        => new(
+            IdHex(e.VaultId),
+            Hex(e.Fingerprint.Span),
+            LinkJson(e.Genesis, links),
+            LinkJson(e.Head, links),
+            IdHex(e.HeadKeyBlockId),
+            Hex(e.LineageDigest.Span),
+            e.PinnedAt.UnixMilliseconds,
+            e.LastCurrent.UnixMilliseconds,
+            e.EpochLog.Select(static l => new T8EpochAcceptance(l.Epoch, l.AcceptedAt.UnixMilliseconds)).ToArray(),
+            e.Slots.Select(static s => new T8PinnedSlot(
+                IdHex(s.SlotId),
+                s.SlotType,
+                HexOrNull(s.SlotContext),
+                s.Kdf is { } k ? new KdfModel(k.MemoryKiB, k.Iterations, k.Parallelism) : null,
+                HexOrNull(s.KdfSalt),
+                s.Hint,
+                s.Label)).ToArray(),
+            e.Revoked.Select(static r => new T8Revoked(IdHex(r.SlotId), r.SlotType, r.Epoch)).ToArray(),
+            new SortedDictionary<string, long>(e.DeviceStates.ToDictionary(static p => IdHex(p.Key), static p => p.Value), StringComparer.Ordinal),
+            IdHex(e.DeviceId),
+            e.UnlockedSlots.Select(IdHex).ToArray(),
+            e.LastSlot is { } last ? IdHex(last) : null,
+            e.MaxRevision);
+
+    private static TrustEntry EntryFromJson(T8Pinned p)
+    {
+        static Id16 Id(string hex) => Id16.FromBytes(Convert.FromHexString(hex));
+        static byte[]? Bytes(string? hex) => hex is null ? null : Convert.FromHexString(hex);
+        static LinkIdentity Link(T8Link l) => new((uint)l.Epoch, Bytes(l.CoreDigest)!, Bytes(l.EpochVerifyKey)!, Bytes(l.PrevCoreDigest)!, l.ReId, Bytes(l.IdKeyCommit));
+        return new TrustEntry(
+            Id(p.VaultId),
+            Bytes(p.Fingerprint),
+            Link(p.Genesis),
+            Link(p.Head),
+            Id(p.HeadKeyBlockId),
+            Bytes(p.LineageDigest),
+            new VaultTimestamp(p.PinnedAt),
+            new VaultTimestamp(p.LastCurrent),
+            p.EpochLog.Select(static l => new EpochAcceptance((uint)l.Epoch, new VaultTimestamp(l.AcceptedAt))).ToArray(),
+            p.Slots.Select(static s => new PinnedSlot(
+                Id(s.SlotId),
+                s.SlotType,
+                Bytes(s.SlotContext),
+                s.Kdf is { } k ? new KdfParameters(k.MemoryKib, k.Iterations, k.Parallelism) : null,
+                Bytes(s.KdfSalt),
+                s.Hint,
+                s.Label)).ToArray(),
+            p.Revoked.Select(static r => new RevokedIdentity(Id(r.SlotId), r.SlotType, (uint)r.Epoch)).ToArray(),
+            p.DeviceStates.ToDictionary(static x => Id(x.Key), static x => x.Value),
+            Id(p.DeviceId),
+            p.UnlockedSlots.Select(Id).ToArray(),
+            p.LastSlot is null ? null : Id(p.LastSlot),
+            p.MaxRevision);
     }
 
     private static void AddT7(IDictionary<string, byte[]> files)

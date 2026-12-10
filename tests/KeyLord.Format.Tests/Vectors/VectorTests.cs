@@ -20,6 +20,7 @@ using KeyLord.Format.ReId;
 using KeyLord.Format.Tests.TestSupport;
 using KeyLord.Format.Text;
 using KeyLord.Format.Tlv;
+using KeyLord.Format.Trust;
 using KeyLord.Format.Vaults;
 using KeyLord.Format.VectorGenerator;
 using Xunit;
@@ -1381,6 +1382,92 @@ public class VectorTests
             32);
         return (file, s.Span.ToArray());
     }
+
+    [Fact]
+    public void T8_TrustPolicyMatchesListing()
+    {
+        var file = Load("t8-trust.json", VectorJsonContext.Default.T8File);
+
+        Assert.Equal(19, file.Cases.Count);
+        Assert.Equal(3, file.ForkCases.Count);
+        Assert.Equal(file.Cases.Count, file.Cases.Select(static c => c.Name).Distinct(StringComparer.Ordinal).Count());
+        foreach (var c in file.Cases)
+        {
+            var summary = T8KeyBlock(c.KeyBlock);
+            var entry = c.Pinned is null ? null : T8Entry(c.Pinned);
+            var verdict = TrustPolicy.Classify(entry, summary, new VaultTimestamp(c.Now), c.OwnCounterInFile);
+
+            Assert.True(c.Expected.Case == verdict.Case.ToString(), $"{c.Name}: {verdict.Case}");
+            Assert.True(c.Expected.Blocking.SequenceEqual(verdict.Blocking.Select(static b => b.ToString())), c.Name);
+            Assert.True(c.Expected.Added.SequenceEqual(verdict.AddedSlots.Select(static s => T8Id(s.SlotId))), c.Name);
+            Assert.True(c.Expected.Removed.SequenceEqual(verdict.RemovedSlots.Select(static s => T8Id(s.SlotId))), c.Name);
+            Assert.True(
+                c.Expected.Changed.SequenceEqual(verdict.ChangedSlots.Select(static s => new T8ChangedSlot(T8Id(s.SlotId), s.SaltChanged, s.ParametersChanged, s.HintChanged))),
+                c.Name);
+            Assert.True(c.Expected.EpochsSpanned == verdict.EpochsSpanned, c.Name);
+            Assert.True(c.Expected.AllowsAutomaticUnlock == verdict.AllowsAutomaticUnlock, c.Name);
+
+            // The pinned lineage digest works as a pin: a file that continues the head reads with it.
+            if (verdict.Case is TrustCase.Known or TrustCase.Extended)
+            {
+                using var stream = new MemoryStream(Convert.FromHexString(c.KeyBlock));
+                Assert.Equal(summary.Epoch, VaultFile.ReadLocked(stream, TrustPolicy.PinFor(entry, null)).KeyBlock.Epoch);
+            }
+        }
+
+        foreach (var f in file.ForkCases)
+        {
+            Assert.True(f.Default == TrustPolicy.ChooseForkDefault(T8KeyBlock(f.First), T8KeyBlock(f.Second)), f.Name);
+        }
+    }
+
+    private static KeyBlockSummary T8KeyBlock(string hex)
+    {
+        var bytes = Convert.FromHexString(hex);
+        var header = VaultHeader.Parse(bytes.AsSpan(0, VaultHeader.Length));
+        Assert.Equal(VaultHeader.Length + (long)header.KeyBlockLength, bytes.Length);
+        return VaultFile.ReadLocked(new MemoryStream(bytes)).KeyBlock;
+    }
+
+    private static string T8Id(Id16 id)
+    {
+        var bytes = new byte[16];
+        id.WriteTo(bytes);
+        return Convert.ToHexStringLower(bytes);
+    }
+
+    private static Id16 T8ParseId(string hex) => Id16.FromBytes(Convert.FromHexString(hex));
+
+    private static byte[]? T8Bytes(string? hex) => hex is null ? null : Convert.FromHexString(hex);
+
+    private static LinkIdentity T8Identity(T8Link link)
+        => new((uint)link.Epoch, T8Bytes(link.CoreDigest)!, T8Bytes(link.EpochVerifyKey)!, T8Bytes(link.PrevCoreDigest)!, link.ReId, T8Bytes(link.IdKeyCommit));
+
+    private static TrustEntry T8Entry(T8Pinned p)
+        => new(
+            T8ParseId(p.VaultId),
+            T8Bytes(p.Fingerprint),
+            T8Identity(p.Genesis),
+            T8Identity(p.Head),
+            T8ParseId(p.HeadKeyBlockId),
+            T8Bytes(p.LineageDigest),
+            new VaultTimestamp(p.PinnedAt),
+            new VaultTimestamp(p.LastCurrent),
+            p.EpochLog.Select(static e => new EpochAcceptance((uint)e.Epoch, new VaultTimestamp(e.AcceptedAt))).ToArray(),
+            p.Slots.Select(static s => new PinnedSlot(
+                T8ParseId(s.SlotId),
+                s.SlotType,
+                T8Bytes(s.SlotContext),
+                s.Kdf is { } k ? new KdfParameters(k.MemoryKib, k.Iterations, k.Parallelism) : null,
+                T8Bytes(s.KdfSalt),
+                s.Hint,
+                s.Label)).ToArray(),
+            p.Revoked.Select(static r => new RevokedIdentity(T8ParseId(r.SlotId), r.SlotType, (uint)r.Epoch)).ToArray(),
+            p.DeviceStates.ToDictionary(static d => T8ParseId(d.Key), static d => d.Value),
+            T8ParseId(p.DeviceId),
+            p.UnlockedSlots.Select(T8ParseId).ToArray(),
+            p.LastSlot is null ? null : T8ParseId(p.LastSlot),
+            p.MaxRevision);
 
     private static T7File LoadT7() => Load("t7-negative.json", VectorJsonContext.Default.T7File);
 

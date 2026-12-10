@@ -1,7 +1,7 @@
 # KeyLord vault format 4: test vectors
 
 These files are the test vectors of section 16 of the [format specification](../docs/spec/keylord-v4-file-format.md) that
-this library can already produce: T0, T1, T4, T5, T5a, the re-ID part of T6, and T7. They let other implementations check
+this library can already produce: T0, T1, T4, T5, T5a, the re-ID part of T6, T7 and T8. They let other implementations check
 themselves against this one without running any of its code. Every vector that holds a key block, a `SlotContext`, a
 `keyblock_id` or the vault fingerprint is made with composite epoch keys (ML-DSA-65 and ECDSA P-384).
 
@@ -9,7 +9,6 @@ Not published yet:
 
 - T2 and T3 come with the X.509, device-key and OpenPGP slot mechanisms, not before.
 - The merge cases of T6 come with sync (the merge engine).
-- T8 comes with the trust store.
 
 ## Conventions
 
@@ -17,7 +16,8 @@ Not published yet:
   written as `\uXXXX` escapes.
 - Byte strings are lowercase hexadecimal without separators.
 - Identifiers (`vault_id`, `slot_id`, `object_id`, `change_id`, `keyblock_id`, device IDs) are canonical UUID text, 8-4-4-4-12
-  hexadecimal digits in RFC 9562 byte order. They are 16-byte identifiers; not every one of them is a version-4 UUID.
+  hexadecimal digits in RFC 9562 byte order. They are 16-byte identifiers; not every one of them is a version-4 UUID. T8 is
+  the exception: it writes identifiers as 32 lowercase hexadecimal digits (the 16 bytes in RFC 9562 order).
 - Integers are numbers. The times inside the vault files come from a fixed clock: `2026-01-01T00:00:00Z`
   (1,767,225,600,000 ms). Times in the JSON are milliseconds since the Unix epoch.
 - `.klv` files are binary and are never converted: `.gitattributes` marks them `binary`, and the JSON files and this README as
@@ -25,7 +25,9 @@ Not published yet:
 - Every random value (salts, nonces, keys, identifiers) comes from a deterministic stream: the seed is hashed with a 32-bit
   little-endian counter, `SHA-256(seed || u32(0)) || SHA-256(seed || u32(1)) || ...`. The seeds are
   `KeyLord v4 test vector T0`, `... T4`, `... T5`, `... T5a`, `... T6` and `... T7`. T7 adds a suffix for each file it builds
-  (` base A`, ` base B`, ` base C`, ` hint`, ` urls`, ` names`). T1 uses no random stream: its salt, nonce and keys are the
+  (` base A`, ` base B`, ` base C`, ` hint`, ` urls`, ` names`). T8 uses `KeyLord v4 test vector T8` with the suffix ` e1`
+  for the main line (its protection changes continue that stream), ` e3'`, ` e3''` and ` e3'''` for the branches (each
+  opens e2 with that stream) and ` unrelated` for the vault whose genesis link replaces a pinned one. T1 uses no random stream: its salt, nonce and keys are the
   fixed values listed in the file.
 - All key material in the vectors is synthetic. SSH key number n has the public-key blob `string("ssh-ed25519") ||
   string(SHA-256("KeyLord v4 test vector synthetic key " || n))` (SSH strings: a big-endian u32 length and the bytes); its
@@ -192,6 +194,106 @@ two manifest entries or two Kind 8 recipients swapped, and an ignorable key-bloc
 multi-byte field is bit `n mod 8` of byte `n / 8` in little-endian order. An object or manifest "sealed again" means that its
 plaintext was changed and then sealed again with the correct keys (and the manifest sealed again over it), so only the changed
 part is wrong.
+
+### T8: `t8-trust.json`
+
+Pre-unlock trust decisions (spec 9.3) of a key block against a pinned trust-store entry, and fork defaults. Each key block is
+the file's first 32 bytes (the header) followed by its `keyblock_length` bytes of key block, never a whole file; a reader
+passes them to its key-block parser and lineage validation as if they began a file.
+
+The lineage is made by real protection changes, with the writer-minimum Argon2id parameters (m = 65,536 KiB, t = 3, p = 1).
+Slots are named here by their labels; the JSON lists the slot identifiers.
+
+| Key block | Slots | Made from |
+|---|---|---|
+| e1 | A, B | created |
+| e2 | A, B, C (C has the hint `the usual one`) | e1, adds C |
+| e3 | A, C | e2, removes B (re-ID) |
+| e4 | A', C | e3, changes A's passphrase (a new salt) |
+| e5 | A', C' | e4, raises C's iterations to 4 (a new salt, the hint kept) |
+| e6 to e9 | A', C' | label-only changes (labels live in Kind 8, so the key-block slots do not change) |
+| e3' | A, B, C, D | e2, adds D |
+| e3'' | B | e2, by the holder of B, who knows only B's passphrase |
+| e3''' | A, B | e2, removes C |
+
+The lineage holds **passphrase slots only**. Under the policy, a non-passphrase slot (X.509, device, OpenPGP or an unknown
+type) is always an added identity, even when its `SlotId` and `SlotType` are pinned: the pinned entry holds no verified
+identity yet, and the `SlotContext` changes every epoch, so the slot can't be shown to name the same key. Such slots would
+make every Extended case blocking. A slot pinned under one `SlotType` and present in the file under another is listed as both
+removed and added.
+
+Each case of `cases` has:
+
+- `pinned`: the trust-store entry, or null for none. It is a complete serialization of the entry, from which an
+  implementation can rebuild it:
+  - `vault_id`, `head_key_block_id`, `device_id`, every `slot_id`, `unlocked_slots`, `last_slot` and the keys of
+    `device_states` are 32 lowercase hexadecimal digits; `fingerprint`, `lineage_digest`, `slot_context` and `kdf_salt` are
+    lowercase hexadecimal;
+  - `genesis` and `head` hold the six equality fields of a link: `epoch`, `core_digest`, `epoch_verify_key`,
+    `prev_core_digest`, `re_id` and `id_key_commit` (null unless `re_id`);
+  - `pinned_at`, `last_current` and `epoch_log[].accepted_at` are Unix milliseconds;
+  - `slots[]` holds `slot_id`, `slot_type`, `slot_context`, `kdf` (null for other slot types), `kdf_salt`, the raw `hint` and
+    the `label` from the epoch recipients; `revoked[]` holds `slot_id`, `slot_type` and the removing `epoch`;
+  - `device_states` maps each device to the highest `Counter` seen; `max_revision` is informational.
+
+  Each entry is what accepting the named key block on first use gives (its head, its slots, an epoch log holding only its
+  own epoch accepted at `now`, and `last_current` = `now`), with the fields that the case description names changed.
+- `key_block`, `now` (Unix milliseconds) and `own_counter_in_file` (this device's own device-state `Counter` in the file, or
+  null when unknown).
+- `expected`: `case` (`Known`, `Extended`, `Unknown` or `ForkOrRollback`); `blocking`, in this order and each at most once:
+  `AddedIdentity`, `ReAddedIdentity`, `TooManyEpochsAtOnce`, `TooManyEpochsIn30Days`, `NotCurrentFor30Days`,
+  `ChangedOwnSlot`, `StaleTrustStore`; `added` (file order); `removed` (pinned order); `changed` (file order, with
+  `salt_changed`, `parameters_changed` and `hint_changed`); `epochs_spanned`; and `allows_automatic_unlock` (true for Known
+  only). Unknown and ForkOrRollback have empty lists and no blocking reasons, and staleness never blocks Known.
+
+The rules in brief. 30 days is 2,592,000,000 ms. An epoch-log entry is recent when `accepted_at > now - 30 days` (future times
+count); the rate rule blocks when the recent entries plus `epochs_spanned` exceed 10, so the two rate cases set a synthetic
+log (the rule counts entries, not epoch numbers). `last_current` blocks when `now - last_current > 30 days`. A changed slot
+blocks only when it is in `unlocked_slots`. `StaleTrustStore` needs `own_counter_in_file` and a lower `device_states` entry
+for `device_id`.
+
+| Case | Pinned | Key block | Expected |
+|---|---|---|---|
+| `known` | e2 | e2 | Known |
+| `unknown` | none | e1 | Unknown |
+| `extended_removal` | e2 | e3 | Extended, non-blocking, removed B |
+| `extended_added` | e1 | e2 | AddedIdentity, added C |
+| `extended_re_added` | e1, C revoked | e2 | AddedIdentity, ReAddedIdentity |
+| `jump_4_epochs` | e5 | e9 | TooManyEpochsAtOnce |
+| `jump_3_epochs` | e5 | e8 | non-blocking |
+| `eleven_in_30_days` | e5, 8 recent log entries | e8 | TooManyEpochsIn30Days |
+| `ten_in_30_days` | e5, 7 recent log entries | e8 | non-blocking |
+| `not_current_31_days` | e5, `last_current` 31 days ago | e6 | NotCurrentFor30Days |
+| `changed_passphrase_on_last_slot` | e3, unlocked with A | e4 | ChangedOwnSlot, A salt changed |
+| `changed_passphrase_other_slot` | e3, unlocked with C | e4 | non-blocking, A listed |
+| `raised_parameters_on_last_slot` | e4, unlocked with C | e5 | ChangedOwnSlot, C salt and parameters changed, hint unchanged |
+| `stale_trust_store` | e5, own counter 3 | e6, own counter 4 | StaleTrustStore |
+| `stale_known` | the same | e5, own counter 4 | Known |
+| `fork` | e3 | e3' | ForkOrRollback |
+| `removed_signer_re_keying` | e3 | e3'' | ForkOrRollback |
+| `rollback` | e3 | e2 | ForkOrRollback |
+| `genesis_mismatch_equal_head` | e3, genesis of another vault | e3 | ForkOrRollback |
+
+`fork_cases` hold two key blocks (`first`, `second`) and the `default`: 0 or 1 for the branch whose identity set is a strict
+subset of the other's, null when the sets are equal or neither is a subset. A passphrase slot's identity is the full
+(`SlotId`, `KdfSalt`, parameters, raw hint); any other slot's is (`SlotId`, `SlotType`, `SlotContext`).
+
+| Case | Key blocks | Default |
+|---|---|---|
+| `removal_branch_default` | e3, e3' | 0 |
+| `neither_subset` | e3, e3''' | null |
+| `salt_change_is_new_identity` | e3, e4 | null |
+
+The T8 rows of section 16 that this file does not hold, and where they are covered:
+
+- a trust store with a bad HMAC, and a trust store without a keystore that still pins: the application's storage layer;
+- a Kind 9 IdKey that doesn't match its link's `IdKeyCommit`, and a link and core `ReId` mismatch: T7 cases 55 to 58;
+- ChangeProtection with quarantined objects, decryptable and not: the library's ChangeProtection tests;
+- a stripped verified revocation in Kind 8 (raises an alert, is repaired, doesn't block ChangeProtection): it needs OpenPGP
+  slots and comes with them;
+- a forged slot with a copied `SlotId`: T1's fork-core case (a slot copied into another core doesn't unwrap there);
+- an added or re-added identity of a non-passphrase type: comes with the X.509, device and OpenPGP slots (the passphrase
+  cases are `extended_added` and `extended_re_added`).
 
 ## Objects placed by hand
 
