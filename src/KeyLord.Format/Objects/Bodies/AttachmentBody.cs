@@ -19,6 +19,17 @@ public sealed record AttachmentBody(
     string? MediaType,
     VaultTimestamp Created) : IObjectBody
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("NameLength = ").Append(Name?.Length ?? 0).Append(", Size = ").Append(Size).Append(", Chunks = ").Append(Chunks?.Count ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>Gets the kind of the object, which is always <see cref="ObjectKind.Attachment"/>.</summary>
     public ObjectKind Kind => ObjectKind.Attachment;
 

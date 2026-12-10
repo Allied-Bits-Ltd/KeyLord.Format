@@ -165,4 +165,16 @@ public sealed record SlotSummary(
     bool IsUsable,
     KdfParameters? Kdf,
     ReadOnlyMemory<byte>? KdfSalt,
-    string? DisplayHint);
+    string? DisplayHint)
+{
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("SlotId = ").Append(SlotId).Append(", SlotType = ").Append(SlotType).Append(", IsUsable = ").Append(IsUsable).Append(", DisplayHintLength = ").Append(DisplayHint?.Length ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+}

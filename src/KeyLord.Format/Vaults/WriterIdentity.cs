@@ -11,6 +11,17 @@ using System.Text;
 /// <param name="DeviceLabel">An optional label for the device, stored unverified in its device state.</param>
 public sealed record WriterIdentity(Id16 DeviceId, string WriterName, string WriterVersion, string? DeviceLabel = null)
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("DeviceId = ").Append(DeviceId).Append(", DeviceLabelLength = ").Append(DeviceLabel?.Length ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>The longest <see cref="WriterVersion"/> in UTF-8 bytes.</summary>
     public const int MaxWriterVersionLength = 128;
 

@@ -29,6 +29,17 @@ public sealed record RecordBody(
     RecordExpiry? Expiry,
     IReadOnlyList<HistoryItem> History) : IObjectBody
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Fields = ").Append(Fields?.Count ?? 0).Append(", CustomFields = ").Append(CustomFields?.Count ?? 0).Append(", History = ").Append(History?.Count ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>Gets the kind of the object, which is always <see cref="ObjectKind.Record"/>.</summary>
     public ObjectKind Kind => ObjectKind.Record;
 
@@ -63,7 +74,7 @@ public sealed record TextValue(string Value) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Text;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
@@ -80,7 +91,7 @@ public sealed record IntegerValue(long Value) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Integer;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
@@ -97,7 +108,7 @@ public sealed record FlagValue(bool Value) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Flag;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
@@ -114,7 +125,7 @@ public sealed record DateValue(VaultTimestamp Value) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Date;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
@@ -131,7 +142,7 @@ public sealed record BinaryValue(ReadOnlyMemory<byte> Bytes) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Binary;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
@@ -156,6 +167,17 @@ public sealed record RecordField(string FieldId, FieldValue Value)
 /// <param name="Value">The value.</param>
 public sealed record CustomField(string Caption, bool Secret, FieldValue Value)
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Secret = ").Append(Secret).Append(", CaptionLength = ").Append(Caption?.Length ?? 0).Append(", Value = ").Append(Value);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
 }

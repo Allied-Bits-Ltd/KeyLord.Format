@@ -11,6 +11,17 @@ using KeyLord.Format.Tlv;
 /// <param name="Label">The optional label.</param>
 public sealed record FolderBody(string Title, VaultTimestamp Created, VaultTimestamp Modified, string? Label) : IObjectBody
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("TitleLength = ").Append(Title?.Length ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>Gets the kind of the object, which is always <see cref="ObjectKind.Folder"/>.</summary>
     public ObjectKind Kind => ObjectKind.Folder;
 

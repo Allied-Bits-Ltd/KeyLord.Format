@@ -65,14 +65,16 @@ public sealed record KeptPassphraseSlot(Id16 SlotId, char[] CurrentPassphrase)
     public char[]? NewPassphrase { get; init; }
 #pragma warning restore CA1819
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
         builder.Append("SlotId = ").Append(SlotId).Append(", CurrentPassphrase = <redacted>, NewPassphrase = <redacted>");
         return true;
     }
+    #pragma warning restore IDE0051, CA1822
 
     /// <summary>
     /// Gets the new Argon2id parameters, or null to keep the current ones unless they are below the writer minimum, which are

@@ -32,6 +32,17 @@ public sealed record RecipientEntry(
     VaultTimestamp? DeviceCreated = null,
     ReadOnlyMemory<byte>? PgpPublicKey = null)
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("SlotId = ").Append(SlotId).Append(", LabelLength = ").Append(Label?.Length ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>Gets the slot type that the present key material implies: 1 for none, 2, 3 or 4 for a certificate, public key or PGP key.</summary>
     public long ImpliedSlotType =>
         Certificate is not null ? SlotTypes.X509

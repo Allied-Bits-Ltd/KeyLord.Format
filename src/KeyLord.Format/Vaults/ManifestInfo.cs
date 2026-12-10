@@ -12,6 +12,17 @@ using KeyLord.Format.Tlv;
 /// <param name="VaultName">The optional name of the vault.</param>
 public sealed record ManifestInfo(long Revision, VaultTimestamp SavedAt, string Writer, Id16 WriterDeviceId, string? VaultName)
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Revision = ").Append(Revision).Append(", WriterDeviceId = ").Append(WriterDeviceId).Append(", VaultNameLength = ").Append(VaultName?.Length ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     private readonly IReadOnlyList<TlvElement> _unknownElements = [];
 
     /// <summary>Gets the elements of the vault information that this reader does not know, as read; a save does not write them back; null is read as empty.</summary>

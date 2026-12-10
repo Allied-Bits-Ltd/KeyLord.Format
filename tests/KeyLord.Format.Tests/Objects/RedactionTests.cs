@@ -3,6 +3,8 @@
 namespace KeyLord.Format.Tests.Objects;
 
 using System.Reflection;
+using KeyLord.Format.KeyBlocks;
+using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
 using KeyLord.Format.Vaults;
 using Xunit;
@@ -87,6 +89,78 @@ public sealed class RedactionTests
 
         Assert.DoesNotContain(Marker, text, StringComparison.Ordinal);
         Assert.Contains("<redacted>", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecordBody_ToString_HidesContent()
+    {
+        var body = new RecordBody(
+            Marker + "title",
+            new VaultTimestamp(1_700_000_000_000L),
+            new VaultTimestamp(1_700_000_000_000L),
+            Marker + "label",
+            Marker + "card",
+            1,
+            [new RecordField("password", new TextValue(Marker + "value"))],
+            [new CustomField(Marker + "caption", true, new TextValue(Marker + "custom"))],
+            Marker + "notes",
+            null,
+            []);
+
+        Assert.DoesNotContain(Marker, body.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CustomField_ToString_HidesCaptionAndValue()
+    {
+        var text = new CustomField(Marker + "caption", true, new TextValue(Marker + "custom")).ToString();
+
+        Assert.DoesNotContain(Marker, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FolderBody_ToString_HidesTitleAndLabel()
+    {
+        var stamp = new VaultTimestamp(1_700_000_000_000L);
+
+        Assert.DoesNotContain(Marker, new FolderBody(Marker + "title", stamp, stamp, Marker + "label").ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AttachmentBody_ToString_HidesNameAndMediaType()
+    {
+        var body = new AttachmentBody(Marker + "name", 10, new byte[32], [], Marker + "type", new VaultTimestamp(1_700_000_000_000L));
+
+        Assert.DoesNotContain(Marker, body.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LabelCarryingRecords_ToString_HideLabels()
+    {
+        var slot = Id16.Parse("11111111-2222-4333-8444-555555555555");
+        var stamp = new VaultTimestamp(1_700_000_000_000L);
+
+        Assert.DoesNotContain(Marker, new RecipientEntry(slot, Marker + "label").ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, new RecipientInfo(slot, 1, Marker + "label", true).ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, new ManifestInfo(1, stamp, "app", slot, Marker + "name").ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, new WriterIdentity(slot, "app", "1", Marker + "label").ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, new SlotSummary(slot, 1, null, true, null, null, Marker + "hint").ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, new DeviceStateBody(1, 1, new byte[32], 1, stamp, [], [], false, Marker + "label").ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryConcreteFieldValue_DeclaresItsOwnPrintMembers()
+    {
+        var concrete = typeof(FieldValue).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(FieldValue).IsAssignableFrom(t))
+            .ToList();
+
+        Assert.NotEmpty(concrete);
+        foreach (var type in concrete)
+        {
+            var method = type.GetMethod("PrintMembers", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            Assert.True(method is not null, type.Name + " does not declare PrintMembers.");
+        }
     }
 
     [Fact]

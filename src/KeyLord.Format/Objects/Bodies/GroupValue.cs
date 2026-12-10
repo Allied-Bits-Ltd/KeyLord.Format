@@ -14,7 +14,7 @@ public sealed record GroupValue(IReadOnlyList<GroupPart> Parts) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Group;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
@@ -51,7 +51,7 @@ public sealed record MalformedGroupValue : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Group;
 
-    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
     /// <returns>True when members were printed.</returns>
     protected override bool PrintMembers(System.Text.StringBuilder builder)
