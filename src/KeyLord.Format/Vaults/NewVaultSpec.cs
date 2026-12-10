@@ -11,6 +11,17 @@ using KeyLord.Format.Text;
 /// <param name="VaultName">An optional vault name, stored encrypted in the manifest.</param>
 public sealed record NewVaultSpec(IReadOnlyList<PassphraseSlotSpec> PassphraseSlots, string? VaultName = null)
 {
+    /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("PassphraseSlots = ").Append(PassphraseSlots?.Count ?? 0).Append(", VaultNameLength = ").Append(VaultName?.Length ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
     /// <summary>Checks the specification before any key derivation runs.</summary>

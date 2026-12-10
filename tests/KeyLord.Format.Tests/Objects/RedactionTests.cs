@@ -149,6 +149,14 @@ public sealed class RedactionTests
     }
 
     [Fact]
+    public void NewVaultSpec_ToString_HidesVaultName()
+    {
+        var spec = new NewVaultSpec([new PassphraseSlotSpec(Marker.ToCharArray())], Marker + "name");
+
+        Assert.DoesNotContain(Marker, spec.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void EveryConcreteFieldValue_DeclaresItsOwnPrintMembers()
     {
         var concrete = typeof(FieldValue).Assembly.GetTypes()
