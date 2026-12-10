@@ -418,6 +418,30 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
+    public void Audit_AtCapWithHeldEntriesKept_JunkEntryAppended_Alert()
+    {
+        var fillers = Enumerable.Range(0, FormatLimits.MaxKeyChanges).Select(Filler).ToArray();
+        var held = Record(Server, [Pk(1)], fillers);
+        var newer = Record(Server, [Pk(1)], [.. fillers.Skip(1), Filler(999)]);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_FieldOnlyInNewerVersion_ReplayedFromEmpty()
+    {
+        var held = Record(Server, []);
+        var added = Record(Server, [Pk(2)], Kc(null, 2));
+        var addedWithoutEntry = Record(Server, [Pk(2)]);
+
+        Assert.False(Descendant(held, added).Alert);
+        Assert.True(Descendant(held, addedWithoutEntry).Alert);
+    }
+
+    [Fact]
     public void Audit_JunkEntryInConflictWinner_NoAlert()
     {
         var held = Record(Server, [Pk(1)]);

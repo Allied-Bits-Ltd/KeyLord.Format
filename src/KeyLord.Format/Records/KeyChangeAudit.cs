@@ -119,9 +119,13 @@ public static class KeyChangeAudit
             checkedPairs.Add((entry.FieldId, entry.PartId));
         }
 
+        var entriesByPair = remaining
+            .GroupBy(static e => (e.FieldId, e.PartId))
+            .ToDictionary(static g => g.Key, static g => g.ToArray());
         foreach (var check in checks)
         {
-            if (!Replay(remaining, check.FieldId, check.PartId, check.Held, check.Newer))
+            var entries = entriesByPair.GetValueOrDefault((check.FieldId, check.PartId), []);
+            if (!Replay(entries, check.Held, check.Newer))
             {
                 return false;
             }
@@ -172,7 +176,7 @@ public static class KeyChangeAudit
     /// fingerprint, which must be present, and adds its new one unless it has none. The replay holds when every entry applies and
     /// the result equals the multiset of the newer fingerprints.
     /// </summary>
-    private static bool Replay(KeyChange[] remaining, string fieldId, string partId, List<byte[]> held, List<byte[]> newer)
+    private static bool Replay(KeyChange[] entries, List<byte[]> held, List<byte[]> newer)
     {
         var multiset = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var fingerprint in held)
@@ -180,13 +184,8 @@ public static class KeyChangeAudit
             Add(multiset, Convert.ToHexString(fingerprint), 1);
         }
 
-        foreach (var entry in remaining)
+        foreach (var entry in entries)
         {
-            if (!IsFor(entry, fieldId, partId))
-            {
-                continue;
-            }
-
             if (entry.OldFingerprint is { } old)
             {
                 var key = Convert.ToHexString(old.Span);
@@ -250,9 +249,6 @@ public static class KeyChangeAudit
 
     private static FieldValue[] ValuesOf(RecordBody body, string fieldId) =>
         body.Fields.Where(f => string.Equals(f.FieldId, fieldId, StringComparison.Ordinal)).Select(static f => f.Value).ToArray();
-
-    private static bool IsFor(KeyChange entry, string fieldId, string partId) =>
-        string.Equals(entry.FieldId, fieldId, StringComparison.Ordinal) && string.Equals(entry.PartId, partId, StringComparison.Ordinal);
 
     private static bool SameFingerprint(ReadOnlyMemory<byte>? a, ReadOnlyMemory<byte>? b) =>
         a is null ? b is null : b is not null && a.Value.Span.SequenceEqual(b.Value.Span);

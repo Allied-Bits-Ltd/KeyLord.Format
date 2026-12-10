@@ -352,16 +352,33 @@ public class GroupValueTests
         Assert.Equal(FormatError.Corrupt, ex.Category);
     }
 
-    [Fact]
-    public void Open_GroupHeaderNotAContainer_RecordQuarantined_OthersReadable()
+    [Theory]
+    [InlineData("not_a_container")]
+    [InlineData("length_exceeds_container")]
+    public void Open_GroupHeaderFault_RecordQuarantined_ContentFaultStaysReadable(string headerFault)
     {
-        var field = TlvElement.OfContainer(0x0022, [Str(0x0001, "key"), Str(GroupTag, "text")]);
+        TlvElement group;
+        if (headerFault == "not_a_container")
+        {
+            group = Str(GroupTag, "text");
+        }
+        else
+        {
+            var content = Raw(0x0001, TlvType.Container, Raw(0x0001, TlvType.String, "a"u8.ToArray()));
+            var lying = Raw(GroupTag, TlvType.Container, content);
+            lying[3] = 0xFF;
+            group = TlvElement.Decoded(GroupTag, TlvType.Container, content, [], lying);
+        }
+
+        var field = TlvElement.OfContainer(0x0022, [Str(0x0001, "key"), group]);
         using var tv = TestVaults.Build();
         var recordId = tv.NewObjectId();
         tv.Put(tv.SealPlaintext(recordId, EncodePlaintext(Common().Append(field).ToList())));
-        var (goodChildren, _) = FaultRecord("critical_tag");
+
+        // A fault inside a group's content makes only that field unknown; the record stays readable.
+        var (contentFaultChildren, _) = FaultRecord("critical_tag");
         var goodId = tv.NewObjectId();
-        tv.Put(tv.SealPlaintext(goodId, EncodePlaintext(goodChildren)));
+        tv.Put(tv.SealPlaintext(goodId, EncodePlaintext(contentFaultChildren)));
         tv.RefreshDeviceState();
 
         using var vault = Open(tv.ToBytes());
