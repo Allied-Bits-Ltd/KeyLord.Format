@@ -384,6 +384,7 @@ public sealed class UnlockedVault : IDisposable
     /// <param name="maxObjects">The most objects the new file may hold.</param>
     /// <param name="replace">The atomic replace step (temporary file, target); null for the platform's.</param>
     /// <param name="alterSealed">Changes the sealed objects before the file is assembled; tests inject sealing faults with it.</param>
+    /// <param name="replaceBackup">Replaces the backup (path, bytes of the new file) and returns whether it did; null for the platform's. Tests inject failures with it.</param>
     /// <returns>The vault in the new epoch and the report.</returns>
     internal ProtectionChangeResult ChangeProtectionToFile(
         ProtectionChange change,
@@ -395,7 +396,8 @@ public sealed class UnlockedVault : IDisposable
         int maxKeyBlockLength = FormatLimits.MaxKeyBlockLength,
         int maxObjects = FormatLimits.MaxObjects,
         Action<string, string>? replace = null,
-        Func<SealedObject[], SealedObject[]>? alterSealed = null)
+        Func<SealedObject[], SealedObject[]>? alterSealed = null,
+        Func<string, byte[], bool>? replaceBackup = null)
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(writer);
@@ -423,8 +425,22 @@ public sealed class UnlockedVault : IDisposable
             throw;
         }
 
-        var backupReplaced = writeOptions?.BackupPath is { } backupPath && TryReplaceBackup(backupPath, build.Bytes);
-        Dispose();
+        var backupReplaced = false;
+        try
+        {
+            backupReplaced = writeOptions?.BackupPath is { } backupPath && (replaceBackup ?? ReplaceBackup)(backupPath, build.Bytes);
+        }
+#pragma warning disable CA1031 // The new file is already in place: any non-fatal failure of the backup is only reported, so the result is not lost.
+        catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException))
+#pragma warning restore CA1031
+        {
+            backupReplaced = false;
+        }
+        finally
+        {
+            Dispose();
+        }
+
         return new ProtectionChangeResult(build.Vault, build.Report with { BackupReplaced = backupReplaced });
     }
 
@@ -575,25 +591,16 @@ public sealed class UnlockedVault : IDisposable
             .Select(static o => new DeviceStateInfo(o.Info.DeviceId, (DeviceStateBody)o.Body))
             .ToArray();
 
-    /// <summary>Replaces the backup with a copy of the new file; a failure leaves the written vault file valid and is only reported.</summary>
-    private static bool TryReplaceBackup(string backupPath, byte[] bytes)
+    /// <summary>Replaces the backup with a copy of the new file; the caller reports a failure and keeps the written vault file valid.</summary>
+    private static bool ReplaceBackup(string backupPath, byte[] bytes)
     {
-        try
+        if (Path.GetDirectoryName(Path.GetFullPath(backupPath)) is { Length: > 0 } directory)
         {
-            if (Path.GetDirectoryName(Path.GetFullPath(backupPath)) is { Length: > 0 } directory)
-            {
-                Directory.CreateDirectory(directory);
-            }
+            Directory.CreateDirectory(directory);
+        }
 
-            AtomicFileWriter.Write(backupPath, stream => stream.Write(bytes));
-            return true;
-        }
-#pragma warning disable CA1031 // The file is already replaced; whatever fails here must not leave the old vault open or hide the result.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            return false;
-        }
+        AtomicFileWriter.Write(backupPath, stream => stream.Write(bytes));
+        return true;
     }
 
     private static void Wipe(ReadOnlyMemory<byte> data)

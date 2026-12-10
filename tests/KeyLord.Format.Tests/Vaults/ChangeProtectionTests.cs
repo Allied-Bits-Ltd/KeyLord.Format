@@ -706,6 +706,58 @@ public partial class ChangeProtectionTests
     }
 
     [Fact]
+    public void ChangeProtectionToFile_BackupStepThrowsOtherException_ResultReturnedOldVaultDisposed()
+    {
+        using var tv = Build();
+        var file = tv.ToBytes();
+        var directory = Directory.CreateTempSubdirectory("klv-protect-");
+        try
+        {
+            var target = Path.Combine(directory.FullName, "v.klv");
+            File.WriteAllBytes(target, file);
+            using var vault = Open(file);
+
+            var result = vault.ChangeProtectionToFile(
+                KeepFirst(tv),
+                TestVaults.Writer(),
+                target,
+                new AtomicWriteOptions(Path.Combine(directory.FullName, "v.klv.bak")),
+                null,
+                CachedKdf,
+                replaceBackup: static (_, _) => throw new InvalidOperationException("The backup step failed."));
+            result.Vault.Dispose();
+
+            Assert.False(result.Report.BackupReplaced);
+            Assert.Throws<ObjectDisposedException>(() => vault.Objects);
+            using var reopened = Open(File.ReadAllBytes(target));
+            Assert.Equal(2u, reopened.KeyBlock.Core.Epoch);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChangeProtection_ReportSave_OwnCounterAndStateChangeId_MatchWrittenState(bool reId)
+    {
+        using var tv = Build(new TestVaultOptions { Passphrases = [TestVaults.Passphrase, Second], ReIdSecondEpoch = true });
+        using var vault = Open(tv.ToBytes());
+        var change = reId ? RemoveSecond(tv) : new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase)), Kept(SlotOf(tv, Second), Second)] };
+
+        var (bytes, result) = Change(vault, change);
+        result.Vault.Dispose();
+
+        Assert.Equal(reId, result.Report.ReId);
+        using var reopened = Open(bytes);
+        var state = reopened.Objects.Single(o => o.Body is DeviceStateBody && o.Info.DeviceId == TestVaults.DeviceId);
+        Assert.Equal(((DeviceStateBody)state.Body).Counter, result.Report.Save.OwnCounter);
+        Assert.Equal(state.ChangeId, result.Report.Save.OwnStateChangeId);
+    }
+
+    [Fact]
     public void ChangeProtectionToFile_BackupReplacedWithNewFile()
     {
         using var tv = Build();
