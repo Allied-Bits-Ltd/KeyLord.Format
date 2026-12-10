@@ -1064,12 +1064,28 @@ internal static class VectorGenerator
         Add("replay_no_entries", "Held [A]; no entries; newer [B]: alert.", Keys(server, [1]), Keys(server, [2]), true, true, true);
         Add(
             "field_over_max_count",
-            "Five ssh_key values on kl.server (maxCount 4) and one of them changed without an entry: the change is marked, the log is not checked.",
+            "Five ssh_key values on kl.server (maxCount 4) and one of them changed without an entry: every field is checked, however many values it holds: changed, alert.",
             Keys(server, [1, 2, 3, 4, 5]),
             Keys(server, [1, 2, 3, 4, 6]),
             true,
             true,
-            false);
+            true);
+        Add(
+            "junk_entry",
+            "Both versions hold key 1 and no pkcs12 field; the newer one appends a pkcs12.file entry that replaces a fingerprint nobody holds: the pair named by the entry is checked, the entry cannot apply: not changed, alert.",
+            Keys(server, [1]),
+            Keys(server, [1]) with { KeyChanges = [Filler(1)] },
+            true,
+            false,
+            true);
+        Add(
+            "entry_for_part_that_is_not_key_bearing",
+            "The newer version appends an entry for ssh_key.comment, which is not a key-bearing part: the entry cannot apply: not changed, alert.",
+            Keys(server, [1]),
+            Keys(server, [1]) with { KeyChanges = [new KeyChange(Stamp, "ssh_key", "comment", null, SHA256.HashData(SshBlob(9)))] },
+            true,
+            false,
+            true);
         Add(
             "cap_removed_all_held_entries",
             "The held version has 10 entries; the newer one has 64 other entries, so the cap removed all held entries: the change is marked, no alert.",

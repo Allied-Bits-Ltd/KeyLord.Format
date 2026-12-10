@@ -129,7 +129,9 @@ decimal, bytes and malformed groups in hexadecimal; a well-formed group lists it
   (the conflict winner: changed, no alert); a matching entry; two entries in sequence and a broken sequence; two keys added in
   one edit; an entry that cannot apply; held [A, B] with "A -> absent" then "B -> C" and newer [C] (holds); held [A] with
   "A -> B" then "absent -> A" and newer [B, A] (holds); held [A], no entries, newer [B] (alert); a field over its `maxCount`
-  and a cap that removed all held entries (marked only); reordered keys (nothing marked); an undecodable `public_key`,
+  without an entry (alert: every field is checked); a junk entry for a field neither version holds and an entry for a part
+  that is not key-bearing (alert: every pair an appended entry names is checked); a cap that removed all held entries (marked
+  only); reordered keys (nothing marked); an undecodable `public_key`,
   unchanged and changed.
 - `fingerprints`: values of key-bearing parts with their fingerprints. A decodable public-key line gives SHA-256 of the
   decoded blob (comments and surrounding spaces, tabs, CR and LF do not matter); a line that does not decode (not a key,

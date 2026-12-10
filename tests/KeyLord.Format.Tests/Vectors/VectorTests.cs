@@ -816,7 +816,7 @@ public class VectorTests
     public void T5a_KeyChangeAuditMatchesListing()
     {
         var listing = Load("t5a-key-changes.json", VectorJsonContext.Default.T5aKeyChangesFile);
-        Assert.Equal(16, listing.Cases.Count);
+        Assert.Equal(18, listing.Cases.Count);
         foreach (var c in listing.Cases)
         {
             var held = DecodeRecord(c.Held);
@@ -834,6 +834,9 @@ public class VectorTests
         Assert.False(Alert("replay_removed_then_changed"));
         Assert.False(Alert("replay_changed_then_re_added"));
         Assert.True(Alert("replay_no_entries"));
+        Assert.True(Alert("field_over_max_count"));
+        Assert.True(Alert("junk_entry"));
+        Assert.True(Alert("entry_for_part_that_is_not_key_bearing"));
         Assert.False(listing.Cases.Single(static c => c.Name == "comment_only_edit_received").ChangedKey);
     }
 
