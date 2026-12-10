@@ -62,6 +62,15 @@ public sealed record TextValue(string Value) : FieldValue
 {
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Text;
+
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Length = ").Append(Value?.Length ?? 0);
+        return true;
+    }
 }
 
 /// <summary>An integer value.</summary>
@@ -70,6 +79,15 @@ public sealed record IntegerValue(long Value) : FieldValue
 {
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Integer;
+
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("<redacted>");
+        return true;
+    }
 }
 
 /// <summary>A flag value.</summary>
@@ -78,6 +96,15 @@ public sealed record FlagValue(bool Value) : FieldValue
 {
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Flag;
+
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("<redacted>");
+        return true;
+    }
 }
 
 /// <summary>A date value; any millisecond count is valid, including dates before 1970.</summary>
@@ -86,6 +113,15 @@ public sealed record DateValue(VaultTimestamp Value) : FieldValue
 {
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Date;
+
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("<redacted>");
+        return true;
+    }
 }
 
 /// <summary>A binary value of at most 64 KiB.</summary>
@@ -94,6 +130,15 @@ public sealed record BinaryValue(ReadOnlyMemory<byte> Bytes) : FieldValue
 {
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Binary;
+
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Length = ").Append(Bytes.Length);
+        return true;
+    }
 }
 
 /// <summary>A field of a record or of a history item.</summary>

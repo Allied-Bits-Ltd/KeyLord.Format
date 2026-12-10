@@ -71,6 +71,15 @@ public sealed record NewVaultSpec(IReadOnlyList<PassphraseSlotSpec> PassphraseSl
 public sealed record PassphraseSlotSpec(char[] Passphrase, string? Hint = null, string? Label = null, KdfParameters? Kdf = null)
 #pragma warning restore CA1819
 {
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Passphrase = <redacted>");
+        return true;
+    }
+
     /// <summary>Gets the Argon2id parameters to use: <see cref="Kdf"/>, or the writer default when it is null.</summary>
     internal KdfParameters ResolvedKdf => Kdf ?? KdfParameters.Default;
 

@@ -65,6 +65,15 @@ public sealed record KeptPassphraseSlot(Id16 SlotId, char[] CurrentPassphrase)
     public char[]? NewPassphrase { get; init; }
 #pragma warning restore CA1819
 
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("SlotId = ").Append(SlotId).Append(", CurrentPassphrase = <redacted>, NewPassphrase = <redacted>");
+        return true;
+    }
+
     /// <summary>
     /// Gets the new Argon2id parameters, or null to keep the current ones unless they are below the writer minimum, which are
     /// raised to <see cref="KdfParameters.Default"/>. New parameters get a new salt.

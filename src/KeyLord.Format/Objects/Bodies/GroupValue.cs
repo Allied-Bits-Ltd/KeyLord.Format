@@ -14,6 +14,15 @@ public sealed record GroupValue(IReadOnlyList<GroupPart> Parts) : FieldValue
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Group;
 
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Parts = ").Append(Parts?.Count ?? 0);
+        return true;
+    }
+
     /// <summary>Gets the elements of the group that this reader does not know, kept so that they are written back unchanged.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
 }
@@ -41,6 +50,15 @@ public sealed record MalformedGroupValue : FieldValue
 
     /// <inheritdoc/>
     public override StorageKind Kind => StorageKind.Group;
+
+    /// <summary>Prints the type only; the value never appears.</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Reason = ").Append(Reason);
+        return true;
+    }
 
     /// <summary>Gets the first rule the group breaks.</summary>
     public MalformedGroupReason Reason { get; }
