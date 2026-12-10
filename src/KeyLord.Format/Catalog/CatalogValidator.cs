@@ -142,7 +142,29 @@ public static partial class CatalogValidator
                 }
             }
 
+            ValidateFlags(where, field, formatKnown, problems);
             ValidateRestrictions(where, field, formatKnown, problems);
+        }
+    }
+
+    private static void ValidateFlags(string where, CardFieldDefinition field, bool formatKnown, List<string> problems)
+    {
+        HashSet<FieldFlag> seenFlags = [];
+        foreach (FieldFlag flag in field.Flags)
+        {
+            if (!Enum.IsDefined(flag))
+            {
+                problems.Add($"{where} has an unknown flag.");
+            }
+            else if (!seenFlags.Add(flag))
+            {
+                problems.Add($"{where} lists the flag '{FieldFlags.NameOf(flag)}' twice.");
+            }
+        }
+
+        if (formatKnown && field.CanCopy && field.Format is FieldFormat.Boolean or FieldFormat.Choice or FieldFormat.Blob or FieldFormat.Pkcs12)
+        {
+            problems.Add($"{where} has the flag 'canCopy' on a format that has no clipboard text.");
         }
     }
 

@@ -116,6 +116,13 @@ public sealed class CardCatalog
 
                 RestrictionsDto r = field.Restrictions ?? new RestrictionsDto();
                 IReadOnlyList<ChoiceOption>? options = r.Options?.Select(o => new ChoiceOption(o.Id, o.LabelKey)).ToList();
+                List<FieldFlag> flags = [];
+                foreach (string flagName in field.Flags ?? [])
+                {
+                    // An unknown name is kept as an undefined value, so that the validator reports it.
+                    flags.Add(FieldFlags.TryParse(flagName, out FieldFlag flag) ? flag : (FieldFlag)(-1));
+                }
+
                 fields.Add(new CardFieldDefinition(
                     field.Id,
                     field.CaptionKey,
@@ -126,7 +133,10 @@ public sealed class CardCatalog
                     field.Searchable,
                     field.Role,
                     field.HintKey,
-                    new FieldRestrictions(r.MinLength, r.MaxLength, r.Pattern, r.Min, r.Max, options, r.Validator, r.MaxCount)));
+                    new FieldRestrictions(r.MinLength, r.MaxLength, r.Pattern, r.Min, r.Max, options, r.Validator, r.MaxCount))
+                {
+                    Flags = flags,
+                });
             }
 
             cards.Add(new CardDefinition(card.Id, card.NameKey, card.IconKey, card.Category, card.Deprecated, fields));

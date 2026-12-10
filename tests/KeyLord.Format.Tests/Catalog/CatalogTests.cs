@@ -515,4 +515,105 @@ public class CatalogTests
 
         Assert.Empty(CatalogCompatibility.CheckGroupFormats(golden, stricter));
     }
+
+    // Row form: "<card id>|<field>:<letters>,..." where the letters are I important and C canCopy (card catalog spec, 5.1).
+    private static readonly string[] FlagRows =
+    [
+        "kl.classic|location:C,location2:C,username:IC,account:C,password:IC",
+        "kl.login|url:IC,username:IC,email:C,password:IC,totp:IC",
+        "kl.payment_card|holder_name:C,card_number:IC,card_expiry:IC,cvv:C,pin:C,issuer:,support_phone:C",
+        "kl.bank_account|bank_name:I,holder_name:C,iban:IC,bic:C,account_number:IC,routing_number:C,url:C,username:C,password:C",
+        "kl.identity|document_type:I,full_name:IC,document_number:IC,issuing_authority:,issue_date:,expiry_date:I,birth_date:,nationality:",
+        "kl.wifi|ssid:IC,password:IC,security:",
+        "kl.server|hostname:IC,port:C,protocol:,username:IC,password:IC,ssh_key:C,key_text:C",
+        "kl.email_account|email:IC,username:C,password:IC,incoming_server:C,incoming_port:C,outgoing_server:C,outgoing_port:C",
+        "kl.license|product:I,license_key:IC,licensed_to:C,email:C,purchase_date:,order_number:C",
+        "kl.note|",
+        "kl.crypto_wallet|wallet_type:I,address:IC,seed_phrase:C,password:C,pin:C,derivation_path:C",
+        "kl.api_key|service:I,url:C,key_id:IC,api_secret:IC,expiry_date:I,scopes:",
+        "kl.membership|program:I,member_number:IC,holder_name:C,pin:C,expiry_date:,support_phone:C,url:C",
+        "kl.ssh_key|ssh_key:IC,hostname:IC,username:C,key_text:C",
+        "kl.certificate|certificate:IC,pkcs12:,expiry_date:I,key_text:C",
+        "kl.database|db_type:I,hostname:IC,port:C,database_name:C,username:C,password:IC,connection_string:C",
+    ];
+
+    [Fact]
+    public void Catalog_FlagsParsed_ImportantAndCanCopy()
+    {
+        CardFieldDefinition password = CardCatalog.Default.FindCard("kl.login")!.Fields.Single(f => f.Id == "password");
+        Assert.Equal([FieldFlag.Important, FieldFlag.CanCopy], password.Flags);
+        Assert.True(password.IsImportant);
+        Assert.True(password.CanCopy);
+
+        CardFieldDefinition issuer = CardCatalog.Default.FindCard("kl.payment_card")!.Fields.Single(f => f.Id == "issuer");
+        Assert.Empty(issuer.Flags);
+        Assert.False(issuer.IsImportant);
+        Assert.False(issuer.CanCopy);
+
+        CardFieldDefinition email = CardCatalog.Default.FindCard("kl.login")!.Fields.Single(f => f.Id == "email");
+        Assert.False(email.IsImportant);
+        Assert.True(email.CanCopy);
+    }
+
+    [Fact]
+    public void Catalog_EveryFieldFlagsMatchSpecTable()
+    {
+        Assert.Equal(CardIds.Length, FlagRows.Length);
+        foreach (string row in FlagRows)
+        {
+            string[] parts = row.Split('|');
+            CardDefinition card = CardCatalog.Default.FindCard(parts[0])!;
+            string[] expected = parts[1].Length == 0 ? [] : parts[1].Split(',');
+            Assert.Equal(expected.Length, card.Fields.Count);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                string[] f = expected[i].Split(':');
+                CardFieldDefinition field = card.Fields[i];
+                string where = parts[0] + "/" + f[0];
+                Assert.True(f[0] == field.Id, where);
+                Assert.True(f[1].Contains('I') == field.IsImportant, where + " important");
+                Assert.True(f[1].Contains('C') == field.CanCopy, where + " canCopy");
+                Assert.Equal(f[1].Length, field.Flags.Count);
+            }
+        }
+    }
+
+    [Fact]
+    public void Load_FlagNamesAreCaseExact_UnknownNameLoadsButValidatorReports()
+    {
+        string json = CatalogTestSupport.ReadEmbeddedJson().Replace("\"canCopy\"", "\"CanCopy\"", StringComparison.Ordinal);
+        CardCatalog loaded = CatalogTestSupport.LoadText(json);
+
+        Assert.NotEmpty(CatalogValidator.Validate(loaded));
+    }
+
+    [Fact]
+    public void Validator_UnknownFlag_SchemaError()
+    {
+        CardCatalog mutated = CatalogTestSupport.WithField(CardCatalog.Default, "kl.login", "username", f => f with { Flags = [(FieldFlag)99] });
+
+        Assert.Contains(CatalogValidator.Validate(mutated), p => p.Contains("unknown flag", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Validator_DuplicateFlag_SchemaError()
+    {
+        CardCatalog mutated = CatalogTestSupport.WithField(
+            CardCatalog.Default, "kl.login", "username", f => f with { Flags = [FieldFlag.Important, FieldFlag.CanCopy, FieldFlag.Important] });
+
+        Assert.Contains(CatalogValidator.Validate(mutated), p => p.Contains("twice", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("kl.identity", "document_type", FieldFormat.Choice)]
+    [InlineData("kl.login", "username", FieldFormat.Boolean)]
+    [InlineData("kl.login", "username", FieldFormat.Blob)]
+    [InlineData("kl.certificate", "pkcs12", FieldFormat.Pkcs12)]
+    public void Validator_CanCopyOnBooleanChoiceBlobPkcs12_SchemaError(string cardId, string fieldId, FieldFormat format)
+    {
+        CardCatalog mutated = CatalogTestSupport.WithField(
+            CardCatalog.Default, cardId, fieldId, f => f with { Format = format, Flags = [FieldFlag.CanCopy] });
+
+        Assert.Contains(CatalogValidator.Validate(mutated), p => p.Contains("canCopy", StringComparison.Ordinal));
+    }
 }

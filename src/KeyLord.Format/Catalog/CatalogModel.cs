@@ -154,6 +154,52 @@ public static class FieldFormats
 /// <param name="LabelKey">The resource key of the label.</param>
 public sealed record ChoiceOption(string Id, string LabelKey);
 
+/// <summary>A flag on a card field: how the app treats the field on that card. Flags are catalog-only and never stored in a vault.</summary>
+public enum FieldFlag
+{
+    /// <summary>The field is one of the card's main fields and is shown prominently.</summary>
+    [JsonStringEnumMemberName("important")]
+    Important,
+
+    /// <summary>A Copy to Clipboard operation is defined for a value of the field.</summary>
+    [JsonStringEnumMemberName("canCopy")]
+    CanCopy,
+}
+
+/// <summary>Helpers for <see cref="FieldFlag"/>.</summary>
+public static class FieldFlags
+{
+    /// <summary>Gets the name that the catalog JSON uses for a flag.</summary>
+    /// <param name="flag">The flag.</param>
+    /// <returns>The name, for example <c>canCopy</c>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The flag is not a defined member.</exception>
+    public static string NameOf(FieldFlag flag) => flag switch
+    {
+        FieldFlag.Important => "important",
+        FieldFlag.CanCopy => "canCopy",
+        _ => throw new ArgumentOutOfRangeException(nameof(flag)),
+    };
+
+    /// <summary>Finds the flag that has the given catalog JSON name; the match is case-sensitive.</summary>
+    /// <param name="name">The name.</param>
+    /// <param name="flag">The flag, when the name is known.</param>
+    /// <returns><see langword="true"/> when the name is known.</returns>
+    public static bool TryParse(string? name, out FieldFlag flag)
+    {
+        foreach (FieldFlag candidate in Enum.GetValues<FieldFlag>())
+        {
+            if (string.Equals(NameOf(candidate), name, StringComparison.Ordinal))
+            {
+                flag = candidate;
+                return true;
+            }
+        }
+
+        flag = default;
+        return false;
+    }
+}
+
 /// <summary>The restrictions of a card field. They are checked only when a user edits a value.</summary>
 /// <param name="MinLength">The minimum length in Unicode scalar values.</param>
 /// <param name="MaxLength">The maximum length in Unicode scalar values.</param>
@@ -196,6 +242,15 @@ public sealed record CardFieldDefinition(
     string? HintKey,
     FieldRestrictions Restrictions)
 {
+    /// <summary>Gets the flags of the field on this card, each at most once in a valid catalog; empty when the field has none.</summary>
+    public IReadOnlyList<FieldFlag> Flags { get; init; } = [];
+
+    /// <summary>Gets a value indicating whether the field has the <see cref="FieldFlag.Important"/> flag.</summary>
+    public bool IsImportant => Flags.Contains(FieldFlag.Important);
+
+    /// <summary>Gets a value indicating whether the field has the <see cref="FieldFlag.CanCopy"/> flag.</summary>
+    public bool CanCopy => Flags.Contains(FieldFlag.CanCopy);
+
     /// <summary>Gets the maximum number of values: the declared <c>maxCount</c>, else 4 for a group format and 16 otherwise.</summary>
     public int EffectiveMaxCount => Restrictions.MaxCount ?? (GroupFormats.IsGroup(Format) ? 4 : 16);
 }

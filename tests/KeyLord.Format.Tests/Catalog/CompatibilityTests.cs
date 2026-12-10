@@ -91,4 +91,15 @@ public class CompatibilityTests
 
         Assert.Empty(CatalogCompatibility.Check(golden, stricter));
     }
+
+    [Fact]
+    public void Compatibility_FlagChangeIsCompatible()
+    {
+        CardCatalog golden = CatalogTestSupport.LoadGolden();
+        CardCatalog flagged = CatalogTestSupport.WithField(golden, "kl.login", "email", f => f with { Flags = [FieldFlag.Important] });
+        flagged = CatalogTestSupport.WithField(flagged, "kl.login", "password", f => f with { Flags = [] });
+
+        Assert.Empty(CatalogCompatibility.Check(golden, flagged));
+        Assert.Empty(CatalogCompatibility.Check(flagged, golden));
+    }
 }

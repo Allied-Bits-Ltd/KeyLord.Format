@@ -491,6 +491,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -503,6 +504,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -515,6 +517,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -527,6 +530,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -539,6 +543,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -560,6 +565,7 @@
           "generator": false,
           "searchable": true,
           "role": "url",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -572,6 +578,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -584,6 +591,7 @@
           "generator": false,
           "searchable": true,
           "role": "email",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -596,6 +604,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -608,6 +617,7 @@
           "generator": false,
           "searchable": false,
           "role": "totp",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -629,6 +639,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -641,6 +652,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {
             "validator": "luhn",
@@ -656,6 +668,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -668,6 +681,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "pattern": "^[0-9]{3,4}$"
@@ -682,6 +696,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "validator": "digits"
@@ -708,6 +723,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -729,6 +745,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -741,6 +758,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -753,6 +771,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {
             "validator": "iban"
@@ -767,6 +786,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "validator": "bic"
@@ -781,6 +801,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -793,6 +814,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -805,6 +827,7 @@
           "generator": false,
           "searchable": true,
           "role": "url",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -817,6 +840,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -829,6 +853,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -850,6 +875,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {
             "options": [
@@ -885,6 +911,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -897,6 +924,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -933,6 +961,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -978,6 +1007,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -990,6 +1020,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1050,6 +1081,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1062,6 +1094,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "min": "1",
@@ -1120,6 +1153,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1132,6 +1166,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1144,6 +1179,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "maxCount": 4
@@ -1158,6 +1194,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -1179,6 +1216,7 @@
           "generator": false,
           "searchable": true,
           "role": "email",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1191,6 +1229,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1203,6 +1242,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1215,6 +1255,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1227,6 +1268,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "min": "1",
@@ -1242,6 +1284,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1254,6 +1297,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "min": "1",
@@ -1278,6 +1322,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1290,6 +1335,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1302,6 +1348,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1314,6 +1361,7 @@
           "generator": false,
           "searchable": true,
           "role": "email",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1338,6 +1386,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -1367,6 +1416,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1379,6 +1429,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1391,6 +1442,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1403,6 +1455,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1415,6 +1468,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "validator": "digits"
@@ -1429,6 +1483,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -1450,6 +1505,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1462,6 +1518,7 @@
           "generator": false,
           "searchable": true,
           "role": "url",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1474,6 +1531,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1486,6 +1544,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1498,6 +1557,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1531,6 +1591,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1543,6 +1604,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1555,6 +1617,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1567,6 +1630,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "validator": "digits"
@@ -1593,6 +1657,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1605,6 +1670,7 @@
           "generator": false,
           "searchable": true,
           "role": "url",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -1626,6 +1692,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {
             "options": [
@@ -1677,6 +1744,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1689,6 +1757,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {
             "min": "1",
@@ -1704,6 +1773,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1716,6 +1786,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1728,6 +1799,7 @@
           "generator": true,
           "searchable": false,
           "role": "password",
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1740,6 +1812,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -1761,6 +1834,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1773,6 +1847,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1785,6 +1860,7 @@
           "generator": false,
           "searchable": true,
           "role": "username",
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1797,6 +1873,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }
@@ -1818,6 +1895,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important", "canCopy"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1842,6 +1920,7 @@
           "generator": false,
           "searchable": true,
           "role": null,
+          "flags": ["important"],
           "hintKey": null,
           "restrictions": {}
         },
@@ -1854,6 +1933,7 @@
           "generator": false,
           "searchable": false,
           "role": null,
+          "flags": ["canCopy"],
           "hintKey": null,
           "restrictions": {}
         }

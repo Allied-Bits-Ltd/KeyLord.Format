@@ -96,6 +96,8 @@ internal sealed class CardFieldDto
 
     public string? HintKey { get; init; }
 
+    public List<string>? Flags { get; init; }
+
     public RestrictionsDto? Restrictions { get; init; }
 }
 

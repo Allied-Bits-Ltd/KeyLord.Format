@@ -168,6 +168,7 @@ public static class CatalogCompatibility
             sb.Append(CultureInfo.InvariantCulture, $"r|{e.Id}|{e.Storage}|{e.CaptionKey}|{e.Secret}|{e.History}|{e.Deprecated}\n");
         }
 
+        // Field flags (Flags) are left out on purpose: they change only how the app presents and acts on a value (rule R7).
         foreach (CardDefinition c in catalog.Cards)
         {
             sb.Append(CultureInfo.InvariantCulture, $"c|{c.Id}|{c.NameKey}|{c.IconKey}|{c.Category}|{c.Deprecated}\n");
