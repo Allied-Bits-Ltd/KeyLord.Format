@@ -3,7 +3,9 @@
 namespace KeyLord.Format.Trust;
 
 using System.Collections.ObjectModel;
+using System.Globalization;
 using KeyLord.Format.KeyBlocks;
+using KeyLord.Format.Objects;
 using KeyLord.Format.Vaults;
 
 /// <summary>
@@ -92,6 +94,156 @@ public static class TrustPolicy
             ? null
             : new LineagePin(entry.Head.Epoch, entry.LineageDigest) { VerifiedKeyBlockDigest = verifiedKeyBlockDigest };
 
+    /// <summary>
+    /// Returns the entry to pin after a file's key block is accepted (spec 9.3): a new entry for an Unknown vault (trust on first
+    /// use), or the existing one moved to the file's head for a Known or Extended file. The app calls it on every trusted open,
+    /// after the user confirmed any blocking condition.
+    /// </summary>
+    /// <remarks>
+    /// <para>Both kinds of entry take the file's head (<c>Head</c>, <c>HeadKeyBlockId</c>, <c>LineageDigest</c>), <c>PinnedAt</c> =
+    /// <paramref name="now"/>, and the file's slots in file order, each labelled from the <paramref name="recipients"/> entry with
+    /// the same <c>SlotId</c> (<see cref="RecipientInfo.DisplayLabel"/>), or null.</para>
+    /// <para><b>New entry.</b> It takes <paramref name="fingerprint"/>, the file's genesis link and <paramref name="newDeviceId"/>, with
+    /// no device states, unlocked slots, revocations or last slot. Its epoch log holds only the head epoch: the rate rule counts
+    /// the epochs this device accepted, not the vault's history. Its <c>LastCurrent</c> is <paramref name="now"/> when
+    /// <paramref name="confirmedCurrent"/>, else the earliest time, so the currency rule applies until the head is confirmed
+    /// current.</para>
+    /// <para><b>Existing entry.</b> It keeps the fingerprint, genesis, device identifier, device states, unlocked slots, last slot
+    /// and maximum revision, and ignores <paramref name="fingerprint"/> and <paramref name="newDeviceId"/>. One acceptance is
+    /// logged for each epoch after the old head up to the file's epoch (none for a Known file). The pinned slots removed by the
+    /// file (by <c>SlotId</c> and type, as <see cref="Classify"/> reports them) are revoked at the file's epoch; a <c>SlotId</c>
+    /// already revoked keeps its earliest revocation. <c>LastCurrent</c> becomes <paramref name="now"/> only when
+    /// <paramref name="confirmedCurrent"/>.</para>
+    /// <para>The epoch log keeps only the acceptances of the last 30 days (accepted after now - 30 days; future times are kept).</para>
+    /// </remarks>
+    /// <param name="entry">The pinned entry for the file's vault; null to pin a new one.</param>
+    /// <param name="file">The accepted key block, its lineage validated.</param>
+    /// <param name="recipients">The verified recipients of the file's epoch, for the slot labels.</param>
+    /// <param name="fingerprint">The vault fingerprint (spec 6.6) for a new entry; ignored otherwise.</param>
+    /// <param name="newDeviceId">This device's identifier for the vault, for a new entry; ignored otherwise.</param>
+    /// <param name="now">The current time.</param>
+    /// <param name="confirmedCurrent">Whether the head is confirmed current: a Known open, or a sync that found no newer key block.</param>
+    /// <returns>The new entry.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="entry"/> is kept for another vault, or <see cref="Classify"/> gives <see cref="TrustCase.ForkOrRollback"/>.
+    /// </exception>
+    public static TrustEntry Accept(
+        TrustEntry? entry,
+        KeyBlockSummary file,
+        IReadOnlyList<RecipientInfo> recipients,
+        ReadOnlyMemory<byte> fingerprint,
+        Id16 newDeviceId,
+        VaultTimestamp now,
+        bool confirmedCurrent)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(recipients);
+        var labels = new Dictionary<Id16, string?>();
+        foreach (var recipient in recipients)
+        {
+            labels.TryAdd(recipient.SlotId, recipient.DisplayLabel);
+        }
+
+        var slots = file.Slots
+            .Select(s => new PinnedSlot(s.SlotId, s.SlotType, s.SlotContext, s.Kdf, s.KdfSalt, s.Hint, labels.GetValueOrDefault(s.SlotId)))
+            .ToList()
+            .AsReadOnly();
+        var head = file.Head.Identity;
+        var lineageDigest = file.ComputeLineageDigest(file.Epoch);
+        if (entry is null)
+        {
+            return new TrustEntry(
+                file.VaultId,
+                fingerprint.ToArray(),
+                file.Genesis.Identity,
+                head,
+                file.KeyBlockId,
+                lineageDigest,
+                now,
+                confirmedCurrent ? now : default,
+                new[] { new EpochAcceptance(file.Epoch, now) }.AsReadOnly(),
+                slots,
+                Array.Empty<RevokedIdentity>().AsReadOnly(),
+                new Dictionary<Id16, long>().AsReadOnly(),
+                newDeviceId,
+                Array.Empty<Id16>().AsReadOnly(),
+                null,
+                0);
+        }
+
+        // Classify also refuses an entry of another vault.
+        var verdict = Classify(entry, file, now);
+        if (verdict.Case == TrustCase.ForkOrRollback)
+        {
+            throw new ArgumentException("The file is a fork or a rollback of the pinned head; it can't be accepted.", nameof(file));
+        }
+
+        var log = entry.EpochLog.ToList();
+        for (var epoch = entry.Head.Epoch + 1; epoch <= file.Epoch; epoch++)
+        {
+            log.Add(new EpochAcceptance(epoch, now));
+        }
+
+        log.RemoveAll(e => !IsRecent(e.AcceptedAt, now));
+        var revoked = entry.Revoked.ToList();
+        foreach (var removed in verdict.RemovedSlots)
+        {
+            var index = revoked.FindIndex(r => r.SlotId == removed.SlotId);
+            if (index < 0)
+            {
+                revoked.Add(new RevokedIdentity(removed.SlotId, removed.SlotType, file.Epoch));
+            }
+            else if (revoked[index].Epoch > file.Epoch)
+            {
+                revoked[index] = revoked[index] with { Epoch = file.Epoch };
+            }
+        }
+
+        return entry with
+        {
+            Head = head,
+            HeadKeyBlockId = file.KeyBlockId,
+            LineageDigest = lineageDigest,
+            PinnedAt = now,
+            LastCurrent = confirmedCurrent ? now : entry.LastCurrent,
+            EpochLog = log.AsReadOnly(),
+            Slots = slots,
+            Revoked = revoked.AsReadOnly(),
+        };
+    }
+
+    /// <summary>
+    /// Chooses the default branch of a fork (spec 9.3, "Fork choice"): the branch whose identity set is a strict subset of the
+    /// other's, which is the more restrictive one, typically the one that carried out a removal.
+    /// </summary>
+    /// <remarks>
+    /// The identity of a passphrase slot is the full (<c>SlotId</c>, <c>KdfSalt</c>, parameters, raw hint), so a changed passphrase
+    /// or hint is another identity. Any other slot is (<c>SlotId</c>, <c>SlotType</c>, <c>SlotContext</c>). The sets are compared
+    /// as sets.
+    /// </remarks>
+    /// <param name="first">The key block of the first branch.</param>
+    /// <param name="second">The key block of the second branch.</param>
+    /// <returns>0 or 1, the index of the branch whose set is a strict subset of the other's; null when the sets are equal or neither is a subset.</returns>
+    /// <exception cref="ArgumentException">The two key blocks belong to different vaults.</exception>
+    public static int? ChooseForkDefault(KeyBlockSummary first, KeyBlockSummary second)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        if (first.VaultId != second.VaultId)
+        {
+            throw new ArgumentException("The two key blocks belong to different vaults.", nameof(second));
+        }
+
+        var a = Identities(first);
+        var b = Identities(second);
+        if (a.IsProperSubsetOf(b))
+        {
+            return 0;
+        }
+
+        return b.IsProperSubsetOf(a) ? 1 : null;
+    }
+
     private static TrustVerdict Plain(TrustCase trustCase)
         => new(
             trustCase,
@@ -152,7 +304,7 @@ public static class TrustPolicy
         }
 
         // "In the last 30 days": accepted after now - 30 days, so times in the future count. Int128 keeps extreme stamps from overflowing.
-        var recent = entry.EpochLog.Count(e => (Int128)now.UnixMilliseconds - e.AcceptedAt.UnixMilliseconds < ThirtyDaysMs);
+        var recent = entry.EpochLog.Count(e => IsRecent(e.AcceptedAt, now));
         if ((long)recent + spanned > MaxEpochsIn30Days)
         {
             reasons.Add(BlockingReason.TooManyEpochsIn30Days);
@@ -180,6 +332,33 @@ public static class TrustPolicy
 
         return new TrustVerdict(TrustCase.Extended, reasons.AsReadOnly(), added.AsReadOnly(), removed.AsReadOnly(), changed.AsReadOnly(), spanned);
     }
+
+    /// <summary>Whether a time is in the last 30 days: after now - 30 days, so future times count.</summary>
+    private static bool IsRecent(VaultTimestamp time, VaultTimestamp now) => (Int128)now.UnixMilliseconds - time.UnixMilliseconds < ThirtyDaysMs;
+
+    /// <summary>Returns the identity set of a key block for the fork choice, each identity as an unambiguous string.</summary>
+    private static HashSet<string> Identities(KeyBlockSummary file)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var slot in file.Slots)
+        {
+            var id = slot.SlotId.ToString();
+            if (slot.SlotType == SlotTypes.Passphrase)
+            {
+                // The hint is last, so its text can't run into another field.
+                var kdf = slot.Kdf is { } p ? string.Create(CultureInfo.InvariantCulture, $"{p.MemoryKiB},{p.Iterations},{p.Parallelism}") : "-";
+                set.Add($"P|{id}|{Hex(slot.KdfSalt)}|{kdf}|{(slot.Hint is null ? "-" : "+" + slot.Hint)}");
+            }
+            else
+            {
+                set.Add(string.Create(CultureInfo.InvariantCulture, $"O|{id}|{slot.SlotType}|{Hex(slot.SlotContext)}"));
+            }
+        }
+
+        return set;
+    }
+
+    private static string Hex(ReadOnlyMemory<byte>? bytes) => bytes is { } b ? Convert.ToHexString(b.Span) : "-";
 
     private static bool SameBytes(ReadOnlyMemory<byte>? a, ReadOnlyMemory<byte>? b)
         => a.HasValue == b.HasValue && (!a.HasValue || a.Value.Span.SequenceEqual(b!.Value.Span));
