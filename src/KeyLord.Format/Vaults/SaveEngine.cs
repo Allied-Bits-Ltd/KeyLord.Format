@@ -474,6 +474,8 @@ internal sealed partial class SaveEngine
             Repairs = _repairs.ToArray(),
             HistoryTrims = _historyTrims.OrderBy(static t => t.ObjectId).ToArray(),
             OwnCounterAtCap = _ownCounterAtCap,
+            OwnCounter = ((DeviceStateBody)stateObject.Body).Counter,
+            OwnStateChangeId = stateObject.ChangeId,
             LiveObjectsInSalvagedEntries = _liveInSalvagedEntries.ToArray(),
         };
         var quarantinedAfter = _vault.Quarantined

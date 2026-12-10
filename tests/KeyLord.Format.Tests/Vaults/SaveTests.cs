@@ -1577,6 +1577,27 @@ public class SaveTests
         return locked.UnlockWithPassphrase(FirstPassphraseSlot(locked), TestVaults.Passphrase, CachedKdf);
     }
 
+    [Fact]
+    public void Save_ReportsOwnCounterAndStateChangeId()
+    {
+        var file = TestVaults.CreateNewBytes(out var created);
+        created.Dispose();
+        using var vault = Open(file);
+        Assert.Equal(1, OwnState(vault).Counter);
+
+        var (_, first) = SaveWithReport(vault, vault.BeginChanges());
+        Assert.Equal(2, first.OwnCounter);
+        var (bytes2, second) = SaveWithReport(vault, vault.BeginChanges());
+        Assert.Equal(3, second.OwnCounter);
+        Assert.Equal(3, OwnState(vault).Counter);
+
+        using var reopened = Open(bytes2);
+        Assert.Equal(3, OwnState(reopened).Counter);
+        var state = reopened.Objects.Single(o => o.Body is DeviceStateBody && o.Info.DeviceId == TestVaults.DeviceId);
+        Assert.Equal(state.ChangeId, second.OwnStateChangeId);
+        Assert.NotEqual(first.OwnStateChangeId, second.OwnStateChangeId);
+    }
+
     private static UnlockedVault Open(byte[] file)
     {
         var locked = VaultFile.ReadLocked(new MemoryStream(file), TestVaults.Context("save tests"));

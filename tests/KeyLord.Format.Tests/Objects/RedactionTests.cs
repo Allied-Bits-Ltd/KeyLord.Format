@@ -144,7 +144,7 @@ public sealed class RedactionTests
         Assert.DoesNotContain(Marker, new RecipientInfo(slot, 1, Marker + "label", true).ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(Marker, new ManifestInfo(1, stamp, "app", slot, Marker + "name").ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(Marker, new WriterIdentity(slot, "app", "1", Marker + "label").ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain(Marker, new SlotSummary(slot, 1, null, true, null, null, Marker + "hint").ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(Marker, new SlotSummary(slot, 1, null, true, null, null, Marker + "hint", Marker + "raw").ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(Marker, new DeviceStateBody(1, 1, new byte[32], 1, stamp, [], [], false, Marker + "label").ToString(), StringComparison.Ordinal);
     }
 

@@ -45,6 +45,9 @@ public enum ProtectionRefusal
     /// <see cref="ProtectionChange.DeleteUnreadableQuarantined"/>. The refusal lists them.
     /// </summary>
     UnreadableQuarantined,
+
+    /// <summary>The new file would hold more objects than a vault may (500,000), the writer's state and the new recipients object included.</summary>
+    TooManyObjects,
 }
 
 /// <summary>A ChangeProtection was refused before anything was written; the vault is unchanged and stays usable.</summary>
@@ -83,6 +86,7 @@ public sealed class ProtectionChangeException : InvalidOperationException
         ProtectionRefusal.NoSlotsLeft => "A vault needs at least one slot.",
         ProtectionRefusal.TooManySlots => "A vault holds at most 32 slots.",
         ProtectionRefusal.UnreadableQuarantined => "Quarantined objects that cannot be read must be deleted first.",
+        ProtectionRefusal.TooManyObjects => "The new file would hold more than 500,000 objects.",
         _ => "The protection change was refused.",
     };
 }

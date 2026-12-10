@@ -38,6 +38,12 @@ public sealed record SaveReport(
     /// </summary>
     public bool OwnCounterAtCap { get; init; }
 
+    /// <summary>Gets the <c>Counter</c> of this device's state as written; a trust store records it after the file has been replaced.</summary>
+    public long OwnCounter { get; init; }
+
+    /// <summary>Gets the change identifier of this device's state as written.</summary>
+    public Id16 OwnStateChangeId { get; init; }
+
     /// <summary>Gets the live objects that salvaged deleted-set entries name.</summary>
     public IReadOnlyList<Id16> LiveObjectsInSalvagedEntries { get; init; } = [];
 }

@@ -54,6 +54,7 @@ internal sealed class ProtectionEngine
     /// <param name="options">Device-local state, as for a save.</param>
     /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
     /// <param name="maxKeyBlockLength">The longest key block allowed; 8 MiB unless a test sets less.</param>
+    /// <param name="maxObjects">The most objects the new file may hold; 500,000 unless a test sets less.</param>
     /// <param name="alterSealed">Changes the sealed objects before the file is assembled; null outside tests, which inject sealing faults with it.</param>
     /// <returns>The bytes of the new file, the vault read back from them and the report; the caller disposes the vault.</returns>
     /// <exception cref="ProtectionChangeException">The change was refused.</exception>
@@ -65,6 +66,7 @@ internal sealed class ProtectionEngine
         SaveOptions options,
         KdfFunction deriveKey,
         int maxKeyBlockLength,
+        int maxObjects = FormatLimits.MaxObjects,
         Func<SealedObject[], SealedObject[]>? alterSealed = null)
     {
         ArgumentNullException.ThrowIfNull(vault);
@@ -73,7 +75,7 @@ internal sealed class ProtectionEngine
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(deriveKey);
         writer.Validate();
-        return new ProtectionEngine(vault, change, writer).Run(options, deriveKey, maxKeyBlockLength, alterSealed);
+        return new ProtectionEngine(vault, change, writer).Run(options, deriveKey, maxKeyBlockLength, maxObjects, alterSealed);
     }
 
     private static Id16[] NewSlotIds(IRandomSource random, IEnumerable<Id16> taken, int count)
@@ -156,7 +158,7 @@ internal sealed class ProtectionEngine
         };
     }
 
-    private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength, Func<SealedObject[], SealedObject[]>? alterSealed)
+    private ProtectionBuild Run(SaveOptions options, KdfFunction deriveKey, int maxKeyBlockLength, int maxObjects, Func<SealedObject[], SealedObject[]>? alterSealed)
     {
         // What sits at a derived identifier of the old epoch is never resealed: the writer's own state and the shards are
         // repaired by the save step below (under re-ID the shards are rebuilt instead), everything else there is dropped with
@@ -201,6 +203,11 @@ internal sealed class ProtectionEngine
         move.AddHead(recipients.ObjectId, recipients.ChangeId, ObjectKind.EpochRecipients);
         var ownState = SealOwnState(move, built, map);
         var sealedInOrder = move.Sealed.Append(recipients.Sealed).Append(ownState).OrderBy(static s => s.ObjectId).ToArray();
+        if (sealedInOrder.Length > maxObjects)
+        {
+            throw new ProtectionChangeException(ProtectionRefusal.TooManyObjects);
+        }
+
         var assembled = alterSealed?.Invoke(sealedInOrder) ?? sealedInOrder;
 
         var headerBytes = new byte[VaultHeader.Length];

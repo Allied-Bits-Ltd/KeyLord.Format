@@ -335,6 +335,7 @@ public sealed class UnlockedVault : IDisposable
     /// <param name="options">Device-local state; null for none.</param>
     /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
     /// <param name="maxKeyBlockLength">The longest key block allowed; tests set less than 8 MiB.</param>
+    /// <param name="maxObjects">The most objects the new file may hold; tests set less than 500,000.</param>
     /// <param name="alterSealed">Changes the sealed objects before the file is assembled; tests inject sealing faults with it.</param>
     /// <returns>The vault in the new epoch and the report.</returns>
     internal ProtectionChangeResult ChangeProtection(
@@ -344,6 +345,7 @@ public sealed class UnlockedVault : IDisposable
         SaveOptions? options,
         KdfFunction deriveKey,
         int maxKeyBlockLength = FormatLimits.MaxKeyBlockLength,
+        int maxObjects = FormatLimits.MaxObjects,
         Func<SealedObject[], SealedObject[]>? alterSealed = null)
     {
         ArgumentNullException.ThrowIfNull(change);
@@ -355,7 +357,7 @@ public sealed class UnlockedVault : IDisposable
             throw new ArgumentException("The destination is not writable.", nameof(destination));
         }
 
-        var build = ProtectionEngine.Build(this, change, writer, options ?? new SaveOptions(), deriveKey, maxKeyBlockLength, alterSealed);
+        var build = ProtectionEngine.Build(this, change, writer, options ?? new SaveOptions(), deriveKey, maxKeyBlockLength, maxObjects, alterSealed);
         try
         {
             destination.Write(build.Bytes);
@@ -379,6 +381,7 @@ public sealed class UnlockedVault : IDisposable
     /// <param name="options">Device-local state; null for none.</param>
     /// <param name="deriveKey">The key derivation function of the passphrase slots.</param>
     /// <param name="maxKeyBlockLength">The longest key block allowed.</param>
+    /// <param name="maxObjects">The most objects the new file may hold.</param>
     /// <param name="replace">The atomic replace step (temporary file, target); null for the platform's.</param>
     /// <param name="alterSealed">Changes the sealed objects before the file is assembled; tests inject sealing faults with it.</param>
     /// <returns>The vault in the new epoch and the report.</returns>
@@ -390,6 +393,7 @@ public sealed class UnlockedVault : IDisposable
         SaveOptions? options,
         KdfFunction deriveKey,
         int maxKeyBlockLength = FormatLimits.MaxKeyBlockLength,
+        int maxObjects = FormatLimits.MaxObjects,
         Action<string, string>? replace = null,
         Func<SealedObject[], SealedObject[]>? alterSealed = null)
     {
@@ -398,7 +402,7 @@ public sealed class UnlockedVault : IDisposable
         ArgumentException.ThrowIfNullOrEmpty(path);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var build = ProtectionEngine.Build(this, change, writer, options ?? new SaveOptions(), deriveKey, maxKeyBlockLength, alterSealed);
+        var build = ProtectionEngine.Build(this, change, writer, options ?? new SaveOptions(), deriveKey, maxKeyBlockLength, maxObjects, alterSealed);
         try
         {
             // The backup is not handed to the replacement: it would receive the old file before a replacement that may fail.
@@ -584,7 +588,9 @@ public sealed class UnlockedVault : IDisposable
             AtomicFileWriter.Write(backupPath, stream => stream.Write(bytes));
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+#pragma warning disable CA1031 // The file is already replaced; whatever fails here must not leave the old vault open or hide the result.
+        catch (Exception)
+#pragma warning restore CA1031
         {
             return false;
         }

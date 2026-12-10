@@ -691,6 +691,7 @@ public partial class ChangeProtectionTests
                 null,
                 CachedKdf,
                 FormatLimits.MaxKeyBlockLength,
+                FormatLimits.MaxObjects,
                 static (_, _) => throw new IOException("The target is locked.")));
 
             Assert.Equal(file, File.ReadAllBytes(target));
@@ -935,6 +936,51 @@ public partial class ChangeProtectionTests
         vault.Save(changes, TestVaults.Writer(), destination);
         using var reopened = Open(destination.ToArray());
         Assert.Equal(vault.KeyBlock.Core.Epoch, reopened.KeyBlock.Core.Epoch);
+    }
+
+    [Fact]
+    public void ChangeProtection_NewFileOverObjectCap_RefusedTooManyObjects()
+    {
+        using var tv = Build(new TestVaultOptions { Passphrases = [TestVaults.Passphrase, Second] });
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var change = new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase))] };
+        using var destination = new MemoryStream();
+
+        var ex = Assert.Throws<ProtectionChangeException>(
+            () => vault.ChangeProtection(change, TestVaults.Writer(), destination, null, CachedKdf, maxObjects: vault.Objects.Count - 1));
+
+        Assert.Equal(ProtectionRefusal.TooManyObjects, ex.Reason);
+        Assert.Equal(0, destination.Length);
+        AssertUsable(vault);
+    }
+
+    [Fact]
+    public void ChangeProtectionToFile_BackupStepThrows_ResultReturnedOldVaultDisposed()
+    {
+        using var tv = Build();
+        var file = tv.ToBytes();
+        var directory = Directory.CreateTempSubdirectory("klv-protect-");
+        try
+        {
+            var target = Path.Combine(directory.FullName, "v.klv");
+            var backup = Path.Combine(directory.FullName, "v.klv.bak");
+            File.WriteAllBytes(target, file);
+            Directory.CreateDirectory(backup);
+            using var vault = Open(file);
+
+            var result = vault.ChangeProtectionToFile(KeepFirst(tv), TestVaults.Writer(), target, new AtomicWriteOptions(backup), null, CachedKdf);
+            result.Vault.Dispose();
+
+            Assert.False(result.Report.BackupReplaced);
+            Assert.Throws<ObjectDisposedException>(() => vault.Objects);
+            using var reopened = Open(File.ReadAllBytes(target));
+            Assert.Equal(2u, reopened.KeyBlock.Core.Epoch);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     private static UnlockedVault Open(byte[] file, string passphrase = TestVaults.Passphrase, Func<Id16, long?>? recordedCounter = null)

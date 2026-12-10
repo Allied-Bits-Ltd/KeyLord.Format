@@ -143,10 +143,11 @@ public sealed class KeyBlockSummary
                 passphrase.IsUsable,
                 passphrase.Kdf,
                 passphrase.KdfSalt.ToArray(),
-                passphrase.Hint is null ? null : HintText.ForDisplay(passphrase.Hint));
+                passphrase.Hint is null ? null : HintText.ForDisplay(passphrase.Hint),
+                passphrase.Hint);
         }
 
-        return new SlotSummary(slot.SlotId, slot.SlotType, slotContext, false, null, null, null);
+        return new SlotSummary(slot.SlotId, slot.SlotType, slotContext, false, null, null, null, null);
     }
 }
 
@@ -158,6 +159,7 @@ public sealed class KeyBlockSummary
 /// <param name="Kdf">The Argon2id parameters of a passphrase slot; null otherwise.</param>
 /// <param name="KdfSalt">The salt of a passphrase slot; null otherwise.</param>
 /// <param name="DisplayHint">The hint of a passphrase slot, made safe for display; null without a hint and for other slots.</param>
+/// <param name="Hint">The hint of a passphrase slot exactly as stored, control and bidirectional characters included, as a trust store pins it; null without a hint and for other slots. Never display it; use <see cref="DisplayHint"/>.</param>
 public sealed record SlotSummary(
     Id16 SlotId,
     long SlotType,
@@ -165,7 +167,8 @@ public sealed record SlotSummary(
     bool IsUsable,
     KdfParameters? Kdf,
     ReadOnlyMemory<byte>? KdfSalt,
-    string? DisplayHint)
+    string? DisplayHint,
+    string? Hint)
 {
     /// <summary>Prints the members that are not vault content; text and bytes never appear, only lengths and counts.</summary>
     /// <param name="builder">The builder to print to.</param>
