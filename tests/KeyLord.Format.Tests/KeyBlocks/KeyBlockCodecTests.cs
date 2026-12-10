@@ -277,6 +277,19 @@ public class KeyBlockCodecTests
     }
 
     [Theory]
+    [InlineData(949u, false)]
+    [InlineData(950u, true)]
+    [InlineData(1_024u, true)]
+    public void KeyBlockSummary_IsNearEpochCap_ComparesTheCurrentEpoch(uint epoch, bool near)
+    {
+        var bytes = Concat(Core(epoch, PassphraseSlotBytes(SlotId(1))), Lineage(Link(epoch)));
+        var header = new VaultHeader(0, 0, VaultId, (uint)bytes.Length);
+        var summary = new KeyLord.Format.Vaults.KeyBlockSummary(header, new byte[32], bytes, Parse(bytes), LineageVerification.Full);
+        Assert.Equal(epoch, summary.Epoch);
+        Assert.Equal(near, summary.IsNearEpochCap);
+    }
+
+    [Theory]
     [InlineData("root")]
     [InlineData("core")]
     [InlineData("slot")]

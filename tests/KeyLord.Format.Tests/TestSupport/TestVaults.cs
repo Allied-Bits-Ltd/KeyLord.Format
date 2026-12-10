@@ -72,6 +72,12 @@ internal static class TestVaults
 /// <param name="Recipient">The Kind 8 entry; null to leave the slot without one.</param>
 internal sealed record TestOpaqueSlot(Id16 SlotId, long SlotType, IReadOnlyList<TlvElement> TypeSpecific, RecipientEntry? Recipient);
 
+/// <summary>A well-formed passphrase slot with the given key derivation function and random wrap fields, so it never unwraps.</summary>
+/// <param name="SlotId">The slot identifier.</param>
+/// <param name="KdfId">The key derivation function identifier.</param>
+/// <param name="Kdf">The parameters, which may be outside the reader bounds.</param>
+internal sealed record TestRawPassphraseSlot(Id16 SlotId, long KdfId, KdfParameters Kdf);
+
 /// <summary>The options of <see cref="TestVaults.Build"/>.</summary>
 internal sealed record TestVaultOptions
 {
@@ -83,6 +89,9 @@ internal sealed record TestVaultOptions
 
     /// <summary>Gets the opaque slots added to the core.</summary>
     public IReadOnlyList<TestOpaqueSlot> OpaqueSlots { get; init; } = [];
+
+    /// <summary>Gets the passphrase slots with random wrap fields added to the core, each with a Kind 8 entry.</summary>
+    public IReadOnlyList<TestRawPassphraseSlot> RawPassphraseSlots { get; init; } = [];
 
     /// <summary>Gets the <c>format_minor</c> of the header.</summary>
     public byte FormatMinor { get; init; }
@@ -290,6 +299,17 @@ internal sealed class TestVault : IDisposable
                     bypass: WriterCheckBypass.KdfMinimum));
             }
 
+            foreach (var raw in options.RawPassphraseSlots)
+            {
+                var salt = new byte[PassphraseSlot.MaxSaltLength];
+                var nonce = new byte[Slot.WrapNonceLength];
+                var wrapped = new byte[Slot.WrappedVdkLength];
+                random.Fill(salt);
+                random.Fill(nonce);
+                random.Fill(wrapped);
+                slots.Add(new PassphraseSlot(raw.SlotId, raw.KdfId, salt, raw.Kdf, null, nonce, wrapped, []));
+            }
+
             foreach (var opaque in options.OpaqueSlots)
             {
                 var nonce = new byte[Slot.WrapNonceLength];
@@ -322,6 +342,7 @@ internal sealed class TestVault : IDisposable
 
         var vault = new TestVault(built, context, options);
         var recipients = passphraseIds.Select(static id => new RecipientEntry(id))
+            .Concat(options.RawPassphraseSlots.Select(static s => new RecipientEntry(s.SlotId)))
             .Concat(options.OpaqueSlots.Select(static s => s.Recipient).OfType<RecipientEntry>())
             .ToArray();
         vault.Put(vault.Seal(vault.RecipientsId, vault.Info(ObjectKind.EpochRecipients), new EpochRecipientsBody(built.KeyBlock.CoreDigest, recipients)));

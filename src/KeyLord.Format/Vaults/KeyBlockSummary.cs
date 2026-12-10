@@ -95,8 +95,9 @@ public sealed class KeyBlockSummary
     public bool ReId { get; }
 
     /// <summary>
-    /// Gets a value indicating whether the vault's epoch is near the epoch cap: <see cref="FormatLimits.EpochCapWarning"/> (950)
-    /// or higher. At <see cref="FormatLimits.EpochCap"/> (1,024) no further protection change is possible.
+    /// Gets a value indicating whether the vault's current epoch is near the epoch cap: <see cref="FormatLimits.EpochCapWarning"/>
+    /// (950) or higher, for display. At <see cref="FormatLimits.EpochCap"/> (1,024) no further protection change is possible.
+    /// A writer's warning compares the epoch it is about to write (this epoch + 1) instead, so it starts one change earlier.
     /// </summary>
     public bool IsNearEpochCap => Epoch >= FormatLimits.EpochCapWarning;
 

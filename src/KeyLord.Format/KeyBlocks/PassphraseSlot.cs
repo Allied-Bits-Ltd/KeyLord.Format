@@ -174,14 +174,63 @@ public sealed class PassphraseSlot : Slot
         }
 
         var draft = Draft(slotId, salt, kdf, hint);
-        var context = SlotContext.Compute(vaultId, epoch, evk, draft);
-        var nonce = new byte[WrapNonceLength];
-        random.Fill(nonce);
         using var s = (deriveKey ?? Argon2id.Derive)(material.Span, salt.Span, kdf, 32);
-        using var kek = KeyDerivation.Kek(s.Span, vaultId, context);
-        var wrapped = new byte[WrappedVdkLength];
-        Aead.Seal(kek.Span, nonce, vdk.Span, context, wrapped);
-        return draft.WithWrap(nonce, wrapped);
+        return Wrap(draft, s.Span, vdk.Span, vaultId, epoch, evk, random);
+    }
+
+    /// <summary>
+    /// Creates a passphrase slot from a slot secret that is already known, such as the one <see cref="TryUnwrap"/> returned:
+    /// a new wrap of the vault data key with a fresh wrap nonce, and no Argon2id run.
+    /// </summary>
+    /// <remarks>
+    /// The caller has checked the writer rules: the parameters, and the hint against the passphrase the slot secret was derived
+    /// from. The slot secret must be Argon2id of that passphrase with <paramref name="kdfSalt"/> and <paramref name="kdf"/>.
+    /// </remarks>
+    /// <param name="slotId">The slot identifier.</param>
+    /// <param name="kdfSalt">The salt the slot secret was derived with, 16 to 32 bytes.</param>
+    /// <param name="kdf">The Argon2id parameters the slot secret was derived with.</param>
+    /// <param name="hint">The hint, or null; an empty hint is written as absent.</param>
+    /// <param name="slotSecret">The 32-byte slot secret. It is borrowed, not disposed.</param>
+    /// <param name="context">The vault, epoch, epoch verify key and data key of the core that will hold the slot.</param>
+    /// <param name="random">The random source of the wrap nonce.</param>
+    /// <returns>The wrapped slot.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The parameters are outside the reader bounds.</exception>
+    /// <exception cref="ArgumentException">The salt, a key or the epoch verify key has the wrong length.</exception>
+    internal static PassphraseSlot CreateFromSecret(
+        Id16 slotId,
+        ReadOnlyMemory<byte> kdfSalt,
+        KdfParameters kdf,
+        string? hint,
+        SecretBuffer slotSecret,
+        SlotBuildContext context,
+        IRandomSource random)
+    {
+        ArgumentNullException.ThrowIfNull(kdf);
+        ArgumentNullException.ThrowIfNull(slotSecret);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(random);
+        if (!kdf.IsWithinReaderBounds)
+        {
+            throw new ArgumentOutOfRangeException(nameof(kdf), "The Argon2id parameters are outside the reader bounds.");
+        }
+
+        if (slotSecret.Length != 32)
+        {
+            throw new ArgumentException("The slot secret must be 32 bytes.", nameof(slotSecret));
+        }
+
+        if (context.Vdk.Length != 32)
+        {
+            throw new ArgumentException("The data key must be 32 bytes.", nameof(context));
+        }
+
+        if (context.EpochVerifyKey.Length != FormatLimits.EpochVerifyKeyLength)
+        {
+            throw new ArgumentException("The epoch verify key must be 2,049 bytes.", nameof(context));
+        }
+
+        var draft = Draft(slotId, kdfSalt.ToArray(), kdf, string.IsNullOrEmpty(hint) ? null : hint);
+        return Wrap(draft, slotSecret.Span, context.Vdk.Span, context.VaultId, context.Epoch, context.EpochVerifyKey.Span, random);
     }
 
     /// <summary>Unwraps the vault data key with a passphrase.</summary>
@@ -204,13 +253,38 @@ public sealed class PassphraseSlot : Slot
     /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
     internal SecretBuffer? TryUnwrapVdk(ReadOnlySpan<char> passphrase, Id16 vaultId, uint epoch, ReadOnlySpan<byte> evk, KdfFunction deriveKey)
     {
+        var vdk = TryUnwrap(passphrase, vaultId, epoch, evk, deriveKey, out var slotSecret);
+        slotSecret?.Dispose();
+        return vdk;
+    }
+
+    /// <summary>Unwraps the vault data key with a passphrase and returns the slot secret too, so the slot can be wrapped again without Argon2id.</summary>
+    /// <param name="passphrase">The passphrase.</param>
+    /// <param name="vaultId">The vault identifier.</param>
+    /// <param name="epoch">The epoch of the core that holds the slot.</param>
+    /// <param name="evk">The 2,049-byte epoch verify key of that core.</param>
+    /// <param name="deriveKey">The key derivation function; it is not called for a slot that cannot be used.</param>
+    /// <param name="slotSecret">The 32-byte slot secret S in a pinned buffer that the caller disposes, or null when the result is null.</param>
+    /// <returns>The vault data key in a pinned buffer that the caller disposes, or null when the slot cannot be used or the passphrase is wrong.</returns>
+    /// <exception cref="PlatformNotSupportedException">Unicode normalization is not available (globalization invariant mode).</exception>
+    internal SecretBuffer? TryUnwrap(
+        ReadOnlySpan<char> passphrase,
+        Id16 vaultId,
+        uint epoch,
+        ReadOnlySpan<byte> evk,
+        KdfFunction deriveKey,
+        out SecretBuffer? slotSecret)
+    {
         ArgumentNullException.ThrowIfNull(deriveKey);
+        slotSecret = null;
         if (!CanUnlock)
         {
             return null;
         }
 
         SecretBuffer? material = null;
+        SecretBuffer? s = null;
+        SecretBuffer? vdk = null;
         try
         {
             try
@@ -223,20 +297,25 @@ public sealed class PassphraseSlot : Slot
             }
 
             var context = SlotContext.Compute(vaultId, epoch, evk, this);
-            using var s = deriveKey(material.Span, KdfSalt.Span, Kdf, 32);
+            s = deriveKey(material.Span, KdfSalt.Span, Kdf, 32);
             using var kek = KeyDerivation.Kek(s.Span, vaultId, context);
-            var vdk = SecretBuffer.Allocate(32);
-            if (Aead.TryOpen(kek.Span, WrapNonce.Span, WrappedVdk.Span, context, vdk.Span))
+            vdk = SecretBuffer.Allocate(32);
+            if (!Aead.TryOpen(kek.Span, WrapNonce.Span, WrappedVdk.Span, context, vdk.Span))
             {
-                return vdk;
+                return null;
             }
 
-            vdk.Dispose();
-            return null;
+            // Ownership passes to the caller; the finally block must not dispose these.
+            (slotSecret, s) = (s, null);
+            var result = vdk;
+            vdk = null;
+            return result;
         }
         finally
         {
             material?.Dispose();
+            s?.Dispose();
+            vdk?.Dispose();
         }
     }
 
@@ -257,6 +336,33 @@ public sealed class PassphraseSlot : Slot
         }
 
         return new PassphraseSlot(SlotId, KdfId, KdfSalt, Kdf, Hint, wrapNonce, wrappedVdk, UnknownElements);
+    }
+
+    /// <summary>Wraps the vault data key into a draft under the key derived from the slot secret and the draft's slot context.</summary>
+    /// <param name="draft">The draft.</param>
+    /// <param name="slotSecret">The 32-byte slot secret.</param>
+    /// <param name="vdk">The 32-byte vault data key.</param>
+    /// <param name="vaultId">The vault identifier.</param>
+    /// <param name="epoch">The epoch of the core that will hold the slot.</param>
+    /// <param name="evk">The epoch verify key of that core.</param>
+    /// <param name="random">The random source of the wrap nonce.</param>
+    /// <returns>The wrapped slot.</returns>
+    private static PassphraseSlot Wrap(
+        PassphraseSlot draft,
+        ReadOnlySpan<byte> slotSecret,
+        ReadOnlySpan<byte> vdk,
+        Id16 vaultId,
+        uint epoch,
+        ReadOnlySpan<byte> evk,
+        IRandomSource random)
+    {
+        var context = SlotContext.Compute(vaultId, epoch, evk, draft);
+        var nonce = new byte[WrapNonceLength];
+        random.Fill(nonce);
+        using var kek = KeyDerivation.Kek(slotSecret, vaultId, context);
+        var wrapped = new byte[WrappedVdkLength];
+        Aead.Seal(kek.Span, nonce, vdk, context, wrapped);
+        return draft.WithWrap(nonce, wrapped);
     }
 
     /// <inheritdoc/>
