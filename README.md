@@ -13,11 +13,15 @@ specification, and read or write KeyLord vaults from their own tools.
 
 - **The file format is frozen** for format 4.0 (text revision 0.7.4). Later corrections are recorded in the
   specification's "Changes after freeze" section.
-- **The implementation is in progress.** The library creates, opens and saves passphrase-protected vaults,
-  and reads their attachments. Other slot types (X.509, device key, OpenPGP), changing a vault's protection,
-  re-IDing and synchronization are not implemented yet. There are no releases or NuGet packages.
-- **Test vectors** (specification §16) T1, T4, T5, T5a and T7 are published in [testvectors/](testvectors/); the
-  others will follow with the features they need.
+- **The implementation is in progress.** The library creates, opens, saves and repairs passphrase-protected
+  vaults and reads their attachments. Vault keys are protected by composite epoch keys (ML-DSA-65 and ECDSA
+  P-384), with helpers for pinning the key lineage. It handles group values and the key-change log, and
+  `ChangeProtection` changes a vault's passphrases and members, with or without re-ID. X.509, device-key and
+  OpenPGP slots and the merge and synchronization engine are not implemented yet. There are no releases or
+  NuGet packages.
+- **Test vectors** (specification section 16) T0, T1, T4, T5, T5a, a subset of T6 and T7 are published in
+  [testvectors/](testvectors/); T2 and T3 follow with the slot mechanisms they need. CI regenerates the
+  vectors and fails if they differ from the committed files.
 
 ## Specifications
 
