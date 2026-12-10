@@ -932,7 +932,7 @@ The **input shards** of rebuilt shard *s* are the old shards that contribute at 
 - Switching needs the user's credential for the chosen branch's key block.
 - Inverses older than the last settled epoch are deleted.
 
-**Devices that missed epochs.** A device that adopts a head several epochs ahead reads the Kind 9 history and applies, **in ascending order**, the mapping of every re-ID epoch after its old head. The mapping covers its whole local store, its pending edits, its `seen` entries and any old-epoch object accepted in review. It rebuilds its deleted-set shards **once**, for the head epoch, from its entries mapped through every one of those epochs, with `IdKey` of the head epoch and, for the `ChangedAt` fallback, the `Created` time of the head core; it never builds shards for an intermediate epoch, whose core it may not hold. Such a rebuild usually differs from the head file's shards, and the two converge by union (§10.3).
+**Devices that missed epochs.** A device that adopts a head several epochs ahead reads the Kind 9 history and applies, **in ascending order**, the mapping of every re-ID epoch after its old head. The mapping covers its whole local store, its pending edits, its `seen` entries and any old-epoch object accepted in review. It rebuilds its deleted-set shards **once**, for the head epoch, from its entries mapped through every one of those epochs, with `IdKey` of the head epoch (in KLRESH4 too, whether or not the head epoch itself re-IDed) and, for the `ChangedAt` fallback, the `Created` time of the head core; it never builds shards for an intermediate epoch, whose core it may not hold. Such a rebuild usually differs from the head file's shards, and the two converge by union (§10.3).
 
 **Devices that cannot map.** A device can fail to map because the Kind 9 history has not arrived, or does not verify. Such a device:
 - MUST NOT reseal unmapped objects;
@@ -1003,7 +1003,7 @@ A sealed object (§7.1) plus its `vault_id`.
 - A received version whose Lamport exceeds the highest seen for that object by more than 2³², or exceeds 2⁶², is quarantined.
 - Total order of versions: (Lamport, DeviceId, change_id), compared numerically, then by raw bytes.
 - `DeviceId` is shown as unverified.
-- A device that sees another writer using its own `device_id` regenerates its `device_id`.
+- A device that sees another writer using its own `device_id` regenerates its `device_id`. Another writer is detected when a valid version of the device's own state is neither its last known own state nor a descendant of it (one whose `Ancestors` contain that change ID). A descendant it can't account for, such as its own version lost in a crash before the trust store was updated, is counted, within the jump bound of §8.5 (§9.2a).
 
 ### 10.3 Merging two versions of one object
 
@@ -1757,3 +1757,10 @@ These settle questions the text left open while planning the implementation. Non
 | Tests | T5a junk entry; T6 catch-up across two re-ID epochs; T8 raised parameters on `last_slot` | §16 |
 | Changed-key replay | Pairs checked: every pair named by an entry and every key-bearing pair whose multiset differs; entries for non-key parts fail; "appended since" defined by the longest suffix that is a prefix; the `maxCount` exception is dropped | §11.5 |
 | Wording | A structural fault at a group's header quarantines the record; `device_id` regeneration (§10.2) applies before the own-state maximum | §8.1, §9.2a |
+
+### 2026-12-10: detecting another writer; catch-up `IdKey`
+
+| Topic | Change | Section |
+|---|---|---|
+| Another writer | Detected when a valid own-state version is neither the last known own state nor a descendant of it; an unaccounted descendant is counted within the jump bound | §10.2 |
+| Catch-up rebuild | KLRESH4 uses `IdKey` of the head epoch, whether or not the head re-IDed | §9.4a |
