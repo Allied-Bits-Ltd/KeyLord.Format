@@ -283,8 +283,9 @@ public sealed class UnlockedVault : IDisposable
     /// in the plaintexts (quarantined objects only in their headers), the deleted-set shards are rebuilt from their mapped
     /// entries, and the re-ID key history records the new key. <see cref="ProtectionChangeReport.ObjectIdMap"/> and
     /// <see cref="ProtectionChangeReport.ChangeIdMap"/> list the renaming of the objects carried; <see cref="ReIdMapFor"/> maps
-    /// any other device-local identifier. For the rebuild to match other devices', <see cref="SaveOptions.LastValidShard"/>
-    /// must give the held version's clock values.
+    /// any other device-local identifier; the maps must stay device-local. Held shard versions
+    /// (<see cref="SaveOptions.LastValidShard"/>) are replaced with the new epoch's shards afterwards. A valid shard over the
+    /// unknown-data limit is its own input of the rebuild, while without re-ID it is repaired.
     /// </para>
     /// </remarks>
     /// <param name="change">The new slot set.</param>

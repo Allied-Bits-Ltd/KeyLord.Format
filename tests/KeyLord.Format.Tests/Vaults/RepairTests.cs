@@ -92,7 +92,7 @@ public class RepairTests
         tv.RefreshDeviceState();
         using var vault = Open(tv.ToBytes());
         Assert.Single(vault.Quarantined);
-        var options = new SaveOptions { LastValidShard = s => s == Shard ? new HeldShardVersion(IdStartingWith(0x77, 1), [held]) : null };
+        var options = new SaveOptions { LastValidShard = s => s == Shard ? new HeldShardVersion(IdStartingWith(0x77, 1), [held], 1, OtherDevice, Earlier) : null };
 
         var (bytes, _) = SaveWithReport(vault, vault.BeginChanges(), options: options);
 
@@ -285,7 +285,7 @@ public class RepairTests
                 break;
             case "held":
                 PlantAeadFailedShard(tv, shardId, IdStartingWith(Shard, 9));
-                options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), entries) };
+                options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), entries, 1, OtherDevice, Earlier) };
                 break;
             default:
                 tv.Put(tv.Seal(
@@ -326,7 +326,7 @@ public class RepairTests
         PlantAeadFailedShard(tv, shardId, IdStartingWith(Shard, 9));
         tv.RefreshDeviceState();
         using var vault = Open(tv.ToBytes());
-        var options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), [new DeletedEntry(chunk, IdStartingWith(0x99, 1), Earlier)]) };
+        var options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), [new DeletedEntry(chunk, IdStartingWith(0x99, 1), Earlier)], 1, OtherDevice, Earlier) };
 
         var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
 
@@ -389,6 +389,46 @@ public class RepairTests
         Assert.Equal(1, withoutRecord.Find(shardId)!.Info.Lamport);
     }
 
+    [Theory]
+    [InlineData(9L, 7L, 10L)]
+    [InlineData(3L, 7L, 8L)]
+    [InlineData(4_611_686_018_427_387_904L, 0L, 4_611_686_018_427_387_904L)]
+    public void Save_RepairedShard_LamportCountsHeldVersion(long heldLamport, long highestSeen, long expected)
+    {
+        using var tv = TestVaults.Build();
+        var shardId = DerivedIds.DeletedShard(tv.Keys, Shard);
+        PlantAeadFailedShard(tv, shardId, IdStartingWith(Shard, 9));
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var held = new DeletedEntry(IdStartingWith(Shard, 1), IdStartingWith(0x99, 1), Earlier);
+        var options = new SaveOptions(HighestSeenLamport: id => id == shardId ? highestSeen : null)
+        {
+            LastValidShard = s => s == Shard ? new HeldShardVersion(IdStartingWith(0x77, 1), [held], heldLamport, OtherDevice, Earlier) : null,
+        };
+
+        using var reopened = Open(SaveBytes(vault, vault.BeginChanges(), options: options));
+
+        Assert.Equal(expected, reopened.Find(shardId)!.Info.Lamport);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    [InlineData(4_611_686_018_427_387_905L)]
+    public void HeldShardVersion_LamportOutsideRange_ArgumentException(long lamport)
+    {
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new HeldShardVersion(IdStartingWith(0x77, 1), [], lamport, OtherDevice, Earlier));
+        Assert.Equal("lamport", ex.ParamName);
+    }
+
+    [Fact]
+    public void HeldShardVersion_ValidValues_Kept_NullEntriesRefused()
+    {
+        var held = new HeldShardVersion(IdStartingWith(0x77, 1), [], FormatLimits.MaxLamport, OtherDevice, Earlier);
+        Assert.Equal((FormatLimits.MaxLamport, OtherDevice, Earlier), (held.Lamport, held.DeviceId, held.ChangedAt));
+        Assert.Throws<ArgumentNullException>(() => new HeldShardVersion(IdStartingWith(0x77, 1), null!, 1, OtherDevice, Earlier));
+    }
+
     [Fact]
     public void Save_LastValidShardEntries_Merged()
     {
@@ -406,7 +446,7 @@ public class RepairTests
         var heldElsewhere = new DeletedEntry(IdStartingWith(0x43, 1), IdStartingWith(0x99, 6), Earlier);
         var options = new SaveOptions
         {
-            LastValidShard = s => s == Shard ? new HeldShardVersion(lastValidChange, [held2, heldElsewhere, held1]) : null,
+            LastValidShard = s => s == Shard ? new HeldShardVersion(lastValidChange, [held2, heldElsewhere, held1], 1, OtherDevice, Earlier) : null,
         };
 
         var changes = vault.BeginChanges();
@@ -525,7 +565,7 @@ public class RepairTests
         var recordChange = vault.Find(recordId)!.ChangeId;
         var held = new DeletedEntry(recordId, IdStartingWith(0x99, 7), Earlier);
         var heldTombstoned = new DeletedEntry(tombstoned, IdStartingWith(0x99, 8), Earlier);
-        var options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), [held, heldTombstoned]) };
+        var options = new SaveOptions { LastValidShard = _ => new HeldShardVersion(IdStartingWith(0x77, 1), [held, heldTombstoned], 1, OtherDevice, Earlier) };
 
         var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
 
@@ -547,7 +587,7 @@ public class RepairTests
         PlantAeadFailedShard(tv, shardId, IdStartingWith(shard, 1));
         tv.RefreshDeviceState();
         using var vault = Open(tv.ToBytes());
-        var options = new SaveOptions { LastValidShard = s => s == shard ? new HeldShardVersion(IdStartingWith(0x77, 1), [salvaged]) : null };
+        var options = new SaveOptions { LastValidShard = s => s == shard ? new HeldShardVersion(IdStartingWith(0x77, 1), [salvaged], 1, OtherDevice, Earlier) : null };
 
         var (bytes, report) = SaveWithReport(vault, vault.BeginChanges(), options: options);
 

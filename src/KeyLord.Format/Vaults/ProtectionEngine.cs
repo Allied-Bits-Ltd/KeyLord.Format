@@ -2,6 +2,7 @@
 
 namespace KeyLord.Format.Vaults;
 
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using KeyLord.Format.Crypto;
 using KeyLord.Format.KeyBlocks;
@@ -475,6 +476,7 @@ internal sealed class ProtectionEngine
         var keyBytes = newKey.Span.ToArray();
         newKey.Dispose();
         byte[]? plaintext = null;
+        ReIdKeyHistoryBody? old = null;
         try
         {
             ObjectInfo info;
@@ -495,7 +497,7 @@ internal sealed class ProtectionEngine
 
                 ReIdRewriter.MapInPlace(plaintext, map);
                 var decoded = ObjectPlaintextCodec.Decode(plaintext);
-                var old = (ReIdKeyHistoryBody)BodyCodec.Decode(ObjectKind.ReIdKeyHistory, decoded.Body);
+                old = (ReIdKeyHistoryBody)BodyCodec.Decode(ObjectKind.ReIdKeyHistory, decoded.Body);
                 var lamport = decoded.Info.Lamport >= FormatLimits.MaxLamport ? FormatLimits.MaxLamport : decoded.Info.Lamport + 1;
                 info = decoded.Info with
                 {
@@ -522,6 +524,16 @@ internal sealed class ProtectionEngine
         finally
         {
             CryptographicOperations.ZeroMemory(keyBytes);
+
+            // The decoder copied every old ID key out of the plaintext; the new version shares those copies.
+            foreach (var entry in old?.Entries ?? [])
+            {
+                if (MemoryMarshal.TryGetArray(entry.IdKey, out var segment))
+                {
+                    CryptographicOperations.ZeroMemory(segment.AsSpan());
+                }
+            }
+
             if (plaintext is not null)
             {
                 CryptographicOperations.ZeroMemory(plaintext);

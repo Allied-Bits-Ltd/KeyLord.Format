@@ -410,7 +410,7 @@ public partial class ChangeProtectionTests
         using var vault = Open(tv.ToBytes());
         Assert.Equal(oldShardId, Assert.Single(vault.Quarantined).ObjectId);
         var heldChange = IdStartingWith(0x77, 1);
-        var options = new SaveOptions { LastValidShard = s => s == Shard ? new HeldShardVersion(heldChange, [c]) : null };
+        var options = new SaveOptions { LastValidShard = s => s == Shard ? new HeldShardVersion(heldChange, [c], 3, OtherDevice, Earlier) : null };
 
         var (bytes, result) = Change(vault, KeepFirst(tv), options);
         result.Vault.Dispose();
@@ -423,7 +423,7 @@ public partial class ChangeProtectionTests
         var shard = reopened.Find(DerivedIds.DeletedShard(reopened.Keys, Shard))!;
         Assert.Equal(new[] { a, b, c }, Assert.IsType<DeletedSetShardBody>(shard.Body).Entries);
         Assert.Equal(new[] { damagedChange, heldChange }, shard.Info.Ancestors);
-        Assert.Equal(1, shard.Info.Lamport);
+        Assert.Equal(4, shard.Info.Lamport);
         Assert.Equal(TestVaults.DeviceId, shard.Info.DeviceId);
         Assert.Equal(Now, shard.Info.ChangedAt);
         Assert.NotEqual(damagedChange, shard.ChangeId);

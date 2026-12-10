@@ -325,7 +325,7 @@ public partial class ChangeProtectionTests
         using var vault = Open(tv.ToBytes());
         var heldChange = IdStartingWith(0x77, 1);
         var heldAt = new VaultTimestamp(Earlier.UnixMilliseconds + 77);
-        var held = new HeldShardVersion(heldChange, [c]) { Lamport = 6, DeviceId = OtherDevice, ChangedAt = heldAt };
+        var held = new HeldShardVersion(heldChange, [c], 6, OtherDevice, heldAt);
         var options = new SaveOptions { LastValidShard = s => s == Shard ? held : null };
 
         var (bytes, result) = Change(vault, RemoveSecond(tv), options);
@@ -366,7 +366,7 @@ public partial class ChangeProtectionTests
         var heldAt = new VaultTimestamp(Earlier.UnixMilliseconds + 9);
         var options = new SaveOptions
         {
-            LastValidShard = s => s == Shard ? new HeldShardVersion(heldChange, [a]) { Lamport = 4, DeviceId = OtherDevice, ChangedAt = heldAt } : null,
+            LastValidShard = s => s == Shard ? new HeldShardVersion(heldChange, [a], 4, OtherDevice, heldAt) : null,
         };
 
         var (bytes, result) = Change(vault, RemoveSecond(tv), options);

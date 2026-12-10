@@ -25,7 +25,9 @@ public sealed record SaveOptions(
     /// Gets a function that returns the last valid version of a deleted-set shard that this device holds outside the file (for
     /// example from an earlier copy or a sync cache), by shard number; null when it holds none. A save that repairs a damaged
     /// shard keeps the entries of that version and names its change in the new version's ancestors. When this property is null,
-    /// no such version is used.
+    /// no such version is used. The version must carry its own clock values (see <see cref="HeldShardVersion"/>). After a
+    /// ChangeProtection that re-IDs the vault, the held versions belong to the old epoch: replace them with the new epoch's
+    /// rebuilt shards instead of mapping them.
     /// </summary>
     public Func<byte, HeldShardVersion?>? LastValidShard { get; init; }
 

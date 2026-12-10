@@ -59,8 +59,10 @@ internal sealed partial class SaveEngine
     /// input, one input per damaged shard, and the entries this change adds. No intermediate repaired version is built. A damaged
     /// shard's input holds the entries of the last valid version this device holds and those salvaged from it, with the damaged
     /// change identifier and the clock of that valid version; when the salvage adds nothing, the valid version itself is the
-    /// input. A shard that is valid but over the unknown-data limit is itself the last valid version held. Every damaged shard is
-    /// reported as repaired, and live objects that its entries name are reported.
+    /// input. A shard that is valid but over the unknown-data limit is itself the last valid version held, so it is its own
+    /// input and a version from <see cref="SaveOptions.LastValidShard"/> is not used for it; only that reading lets every device
+    /// holding the file build the same shard. (Without re-ID such a shard is repaired instead, merging both.) Every damaged shard
+    /// is reported as repaired, and live objects that its entries name are reported.
     /// </summary>
     private ReIdShardWork CollectReIdShards()
     {
@@ -91,7 +93,7 @@ internal sealed partial class SaveEngine
             }
             else if (_options.LastValidShard?.Invoke(shard) is { } held)
             {
-                var entries = (held.Entries ?? [])
+                var entries = held.Entries
                     .Where(e => e is not null && FirstByte(e.ObjectId) == shard)
                     .Select(static e => new DeletedEntry(e.ObjectId, e.FinalChangeId, e.DeletedAt))
                     .ToArray();
@@ -337,9 +339,9 @@ internal sealed partial class SaveEngine
         }
 
         // Lamport from valid versions only: a quarantined version's value may be anything a member chose. A version over the
-        // unknown-data limit is valid, so its value counts. The new version descends from the damaged one through Ancestors,
-        // so it is taken regardless of Lamport.
-        var seen = Math.Max(_options.HighestSeenLamport?.Invoke(damage.Id) ?? 0, damage.ValidLamport ?? 0);
+        // unknown-data limit is valid, so its value counts, and so does the held valid version's. The new version descends from
+        // the damaged one through Ancestors, so it is taken regardless of Lamport.
+        var seen = Math.Max(Math.Max(_options.HighestSeenLamport?.Invoke(damage.Id) ?? 0, damage.ValidLamport ?? 0), held?.Lamport ?? 0);
         var lamport = NextLamport(seen);
         var ancestors = new List<Id16> { damage.ChangeId };
         if (held is not null && held.ChangeId != damage.ChangeId)

@@ -70,6 +70,12 @@ public sealed record ProtectionChangeReport(
     /// identifiers. Objects rebuilt or written anew (this device's state, the shards, the epoch recipients and the re-ID key
     /// history) and dropped objects are not listed. Empty when the change does not re-ID.
     /// </summary>
+    /// <remarks>
+    /// This map is exactly the correspondence that the re-ID hides from removed members. Use it only to update device-local
+    /// state (seen change identifiers, pending edits, UI state, the undo of a re-ID); never persist it beyond that state,
+    /// never sync, transmit or log it, and drop it once the update is done. The identifiers are not secret on their own, so they
+    /// cannot be wiped as key material can; the caller should clear its references.
+    /// </remarks>
     public IReadOnlyDictionary<Id16, Id16> ObjectIdMap { get; init; } = new Dictionary<Id16, Id16>();
 
     /// <summary>
@@ -77,6 +83,7 @@ public sealed record ProtectionChangeReport(
     /// <see cref="ObjectIdMap"/>. Other change identifiers (ancestors, seen changes) map through
     /// <see cref="UnlockedVault.ReIdMapFor"/>. Empty when the change does not re-ID.
     /// </summary>
+    /// <remarks>The same rules as for <see cref="ObjectIdMap"/> apply: device-local updates only, never persisted, synced or logged.</remarks>
     public IReadOnlyDictionary<Id16, Id16> ChangeIdMap { get; init; } = new Dictionary<Id16, Id16>();
 
     /// <summary>
