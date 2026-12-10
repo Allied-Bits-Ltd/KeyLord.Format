@@ -1584,12 +1584,6 @@ internal static class VectorGenerator
 
         var summaries = keyBlocks.ToDictionary(static p => p.Key, static p => Summary8(p.Value), StringComparer.Ordinal);
         var otherSummary = Summary8(KeyBlockOf(other));
-        var links = new Dictionary<LinkIdentity, LineageLink>();
-        foreach (var link in summaries.Values.Append(otherSummary).SelectMany(static k => k.Links))
-        {
-            links.TryAdd(link.Identity, link);
-        }
-
         var d = summaries["e3'"].Slots.Single(s => s.SlotId != a && s.SlotId != b && s.SlotId != c).SlotId;
         var fingerprint = summaries["e1"].ComputeFingerprint().Bytes.ToArray();
         var now = Stamp;
@@ -1619,20 +1613,20 @@ internal static class VectorGenerator
             var expected = new T8Expected(
                 expectedCase.ToString(),
                 blocking.Select(static r => r.ToString()).ToArray(),
-                added.Select(x => IdHex(ids[x])).ToArray(),
-                removed.Select(x => IdHex(ids[x])).ToArray(),
+                added.Select(x => IdText(ids[x])).ToArray(),
+                removed.Select(x => IdText(ids[x])).ToArray(),
                 changed ?? [],
                 expectedCase == TrustCase.Extended ? summaries[file].Epoch - pinned!.Head.Epoch : 0,
                 expectedCase == TrustCase.Known);
-            var json = new T8Case(name, description, pinned is null ? null : PinnedJson(pinned, links), Hex(keyBlocks[file]), now.UnixMilliseconds, ownCounter, expected);
+            var json = new T8Case(name, description, pinned is null ? null : PinnedJson(pinned), file, now.UnixMilliseconds, ownCounter, expected);
 
             // The listing is checked against the policy, with the entry rebuilt from its JSON form.
-            var verdict = TrustPolicy.Classify(json.Pinned is null ? null : EntryFromJson(json.Pinned), Summary8(Convert.FromHexString(json.KeyBlock)), now, ownCounter);
+            var verdict = TrustPolicy.Classify(json.Pinned is null ? null : EntryFromJson(json.Pinned), Summary8(keyBlocks[json.KeyBlock]), now, ownCounter);
             if (verdict.Case.ToString() != expected.Case
                 || !verdict.Blocking.Select(static r => r.ToString()).SequenceEqual(expected.Blocking)
-                || !verdict.AddedSlots.Select(static s => IdHex(s.SlotId)).SequenceEqual(expected.Added)
-                || !verdict.RemovedSlots.Select(static s => IdHex(s.SlotId)).SequenceEqual(expected.Removed)
-                || !verdict.ChangedSlots.Select(static s => new T8ChangedSlot(IdHex(s.SlotId), s.SaltChanged, s.ParametersChanged, s.HintChanged)).SequenceEqual(expected.Changed)
+                || !verdict.AddedSlots.Select(static s => IdText(s.SlotId)).SequenceEqual(expected.Added)
+                || !verdict.RemovedSlots.Select(static s => IdText(s.SlotId)).SequenceEqual(expected.Removed)
+                || !verdict.ChangedSlots.Select(static s => new T8ChangedSlot(IdText(s.SlotId), s.SaltChanged, s.ParametersChanged, s.HintChanged)).SequenceEqual(expected.Changed)
                 || verdict.EpochsSpanned != expected.EpochsSpanned
                 || verdict.AllowsAutomaticUnlock != expected.AllowsAutomaticUnlock)
             {
@@ -1642,7 +1636,7 @@ internal static class VectorGenerator
             cases.Add(json);
         }
 
-        T8ChangedSlot Changed(char slot, bool salt, bool parameters, bool hint) => new(IdHex(ids[slot]), salt, parameters, hint);
+        T8ChangedSlot Changed(char slot, bool salt, bool parameters, bool hint) => new(IdText(ids[slot]), salt, parameters, hint);
         BlockingReason[] none = [];
         var stalePin = Pin("e5") with { DeviceStates = new Dictionary<Id16, long> { [DeviceA] = 3 } };
 
@@ -1734,15 +1728,24 @@ internal static class VectorGenerator
                 throw new InvalidOperationException($"T8 fork case {name} does not give the listed default.");
             }
 
-            forkCases.Add(new T8ForkCase(name, description, Hex(keyBlocks[first]), Hex(keyBlocks[second]), expected));
+            forkCases.Add(new T8ForkCase(name, description, first, second, expected));
         }
 
         AddFork("removal_branch_default", "e3 {A, C} against e3' {A, B, C, D}: e3 is a strict subset.", "e3", "e3'", 0);
         AddFork("neither_subset", "e3 {A, C} against e3''' {A, B}, both made from e2: neither is a subset of the other.", "e3", "e3'''", null);
         AddFork("salt_change_is_new_identity", "e3 {A, C} against e4 {A', C}: A with a new salt is another identity.", "e3", "e4", null);
 
+        // Each key block is stored once, under its name; only the ones a case uses are written.
+        var used = cases.Select(static x => x.KeyBlock).Concat(forkCases.SelectMany(static f => new[] { f.First, f.Second }));
+        var stored = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in used)
+        {
+            stored[name] = Hex(keyBlocks[name]);
+        }
+
         var document = new T8File(
             "Trust store and trust policy (spec 9.3): pre-unlock decisions of a key block against a pinned entry, and fork defaults. The lineage holds passphrase slots only.",
+            stored,
             cases,
             forkCases);
         files["t8-trust.json"] = Serialize(document, VectorJsonContext.Default.T8File);
@@ -1760,50 +1763,42 @@ internal static class VectorGenerator
 
     private static KeyBlockSummary Summary8(byte[] bytes) => VaultFile.ReadLocked(new MemoryStream(bytes)).KeyBlock;
 
-    private static string IdHex(Id16 id)
-    {
-        var bytes = new byte[16];
-        id.WriteTo(bytes);
-        return Hex(bytes);
-    }
+    private static string IdText(Id16 id) => id.ToString();
 
     private static string? HexOrNull(ReadOnlyMemory<byte>? bytes) => bytes is { } b ? Hex(b.Span) : null;
 
-    private static T8Link LinkJson(LinkIdentity identity, IReadOnlyDictionary<LinkIdentity, LineageLink> links)
-    {
-        var link = links[identity];
-        return new T8Link(link.Epoch, Hex(link.CoreDigest), Hex(link.EpochVerifyKey), Hex(link.PrevCoreDigest), link.ReId, link.ReId ? Hex(link.IdKeyCommit!) : null);
-    }
+    private static T8Link LinkJson(LinkIdentity link)
+        => new(link.Epoch, Hex(link.CoreDigest.Span), Hex(link.EpochVerifyKey.Span), Hex(link.PrevCoreDigest.Span), link.ReId, HexOrNull(link.IdKeyCommit));
 
-    private static T8Pinned PinnedJson(TrustEntry e, IReadOnlyDictionary<LinkIdentity, LineageLink> links)
+    private static T8Pinned PinnedJson(TrustEntry e)
         => new(
-            IdHex(e.VaultId),
+            IdText(e.VaultId),
             Hex(e.Fingerprint.Span),
-            LinkJson(e.Genesis, links),
-            LinkJson(e.Head, links),
-            IdHex(e.HeadKeyBlockId),
+            LinkJson(e.Genesis),
+            LinkJson(e.Head),
+            IdText(e.HeadKeyBlockId),
             Hex(e.LineageDigest.Span),
             e.PinnedAt.UnixMilliseconds,
             e.LastCurrent.UnixMilliseconds,
             e.EpochLog.Select(static l => new T8EpochAcceptance(l.Epoch, l.AcceptedAt.UnixMilliseconds)).ToArray(),
             e.Slots.Select(static s => new T8PinnedSlot(
-                IdHex(s.SlotId),
+                IdText(s.SlotId),
                 s.SlotType,
                 HexOrNull(s.SlotContext),
                 s.Kdf is { } k ? new KdfModel(k.MemoryKiB, k.Iterations, k.Parallelism) : null,
                 HexOrNull(s.KdfSalt),
                 s.Hint,
                 s.Label)).ToArray(),
-            e.Revoked.Select(static r => new T8Revoked(IdHex(r.SlotId), r.SlotType, r.Epoch)).ToArray(),
-            new SortedDictionary<string, long>(e.DeviceStates.ToDictionary(static p => IdHex(p.Key), static p => p.Value), StringComparer.Ordinal),
-            IdHex(e.DeviceId),
-            e.UnlockedSlots.Select(IdHex).ToArray(),
-            e.LastSlot is { } last ? IdHex(last) : null,
+            e.Revoked.Select(static r => new T8Revoked(IdText(r.SlotId), r.SlotType, r.Epoch)).ToArray(),
+            new SortedDictionary<string, long>(e.DeviceStates.ToDictionary(static p => IdText(p.Key), static p => p.Value), StringComparer.Ordinal),
+            IdText(e.DeviceId),
+            e.UnlockedSlots.Select(IdText).ToArray(),
+            e.LastSlot is { } last ? IdText(last) : null,
             e.MaxRevision);
 
     private static TrustEntry EntryFromJson(T8Pinned p)
     {
-        static Id16 Id(string hex) => Id16.FromBytes(Convert.FromHexString(hex));
+        static Id16 Id(string text) => Id16.Parse(text);
         static byte[]? Bytes(string? hex) => hex is null ? null : Convert.FromHexString(hex);
         static LinkIdentity Link(T8Link l) => new((uint)l.Epoch, Bytes(l.CoreDigest)!, Bytes(l.EpochVerifyKey)!, Bytes(l.PrevCoreDigest)!, l.ReId, Bytes(l.IdKeyCommit));
         return new TrustEntry(

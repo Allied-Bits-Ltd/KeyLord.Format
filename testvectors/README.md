@@ -16,8 +16,7 @@ Not published yet:
   written as `\uXXXX` escapes.
 - Byte strings are lowercase hexadecimal without separators.
 - Identifiers (`vault_id`, `slot_id`, `object_id`, `change_id`, `keyblock_id`, device IDs) are canonical UUID text, 8-4-4-4-12
-  hexadecimal digits in RFC 9562 byte order. They are 16-byte identifiers; not every one of them is a version-4 UUID. T8 is
-  the exception: it writes identifiers as 32 lowercase hexadecimal digits (the 16 bytes in RFC 9562 order).
+  hexadecimal digits in RFC 9562 byte order. They are 16-byte identifiers; not every one of them is a version-4 UUID.
 - Integers are numbers. The times inside the vault files come from a fixed clock: `2026-01-01T00:00:00Z`
   (1,767,225,600,000 ms). Times in the JSON are milliseconds since the Unix epoch.
 - `.klv` files are binary and are never converted: `.gitattributes` marks them `binary`, and the JSON files and this README as
@@ -197,9 +196,11 @@ part is wrong.
 
 ### T8: `t8-trust.json`
 
-Pre-unlock trust decisions (spec 9.3) of a key block against a pinned trust-store entry, and fork defaults. Each key block is
-the file's first 32 bytes (the header) followed by its `keyblock_length` bytes of key block, never a whole file; a reader
-passes them to its key-block parser and lineage validation as if they began a file.
+Pre-unlock trust decisions (spec 9.3) of a key block against a pinned trust-store entry, and fork defaults. The key blocks
+are stored once, in the top-level `key_blocks` object, which maps each name below (`e1`, `e3'`, ...) to the hexadecimal of the
+file's first 32 bytes (the header) followed by its `keyblock_length` bytes of key block, never a whole file; a reader passes
+them to its key-block parser and lineage validation as if they began a file. Cases and fork cases refer to them by name, and
+only the key blocks that a case uses are stored.
 
 The lineage is made by real protection changes, with the writer-minimum Argon2id parameters (m = 65,536 KiB, t = 3, p = 1).
 Slots are named here by their labels; the JSON lists the slot identifiers.
@@ -227,8 +228,8 @@ Each case of `cases` has:
 - `pinned`: the trust-store entry, or null for none. It is a complete serialization of the entry, from which an
   implementation can rebuild it:
   - `vault_id`, `head_key_block_id`, `device_id`, every `slot_id`, `unlocked_slots`, `last_slot` and the keys of
-    `device_states` are 32 lowercase hexadecimal digits; `fingerprint`, `lineage_digest`, `slot_context` and `kdf_salt` are
-    lowercase hexadecimal;
+    `device_states` are identifiers (canonical UUID text, as everywhere); `fingerprint`, `lineage_digest`, `slot_context` and
+    `kdf_salt` are lowercase hexadecimal;
   - `genesis` and `head` hold the six equality fields of a link: `epoch`, `core_digest`, `epoch_verify_key`,
     `prev_core_digest`, `re_id` and `id_key_commit` (null unless `re_id`);
   - `pinned_at`, `last_current` and `epoch_log[].accepted_at` are Unix milliseconds;
@@ -238,7 +239,7 @@ Each case of `cases` has:
 
   Each entry is what accepting the named key block on first use gives (its head, its slots, an epoch log holding only its
   own epoch accepted at `now`, and `last_current` = `now`), with the fields that the case description names changed.
-- `key_block`, `now` (Unix milliseconds) and `own_counter_in_file` (this device's own device-state `Counter` in the file, or
+- `key_block` (a name in `key_blocks`), `now` (Unix milliseconds) and `own_counter_in_file` (this device's own device-state `Counter` in the file, or
   null when unknown).
 - `expected`: `case` (`Known`, `Extended`, `Unknown` or `ForkOrRollback`); `blocking`, in this order and each at most once:
   `AddedIdentity`, `ReAddedIdentity`, `TooManyEpochsAtOnce`, `TooManyEpochsIn30Days`, `NotCurrentFor30Days`,
@@ -274,14 +275,14 @@ for `device_id`.
 | `rollback` | e3 | e2 | ForkOrRollback |
 | `genesis_mismatch_equal_head` | e3, genesis of another vault | e3 | ForkOrRollback |
 
-`fork_cases` hold two key blocks (`first`, `second`) and the `default`: 0 or 1 for the branch whose identity set is a strict
+`fork_cases` hold two key-block names (`first`, `second`) and the `default`: 0 or 1 for the branch whose identity set is a strict
 subset of the other's, null when the sets are equal or neither is a subset. A passphrase slot's identity is the full
 (`SlotId`, `KdfSalt`, parameters, raw hint); any other slot's is (`SlotId`, `SlotType`, `SlotContext`).
 
 | Case | Key blocks | Default |
 |---|---|---|
 | `removal_branch_default` | e3, e3' | 0 |
-| `neither_subset` | e3, e3''' | null |
+| `neither_subset` | e3 {A, C}, e3''' {A, B}: each set holds a slot the other lacks | null |
 | `salt_change_is_new_identity` | e3, e4 | null |
 
 The T8 rows of section 16 that this file does not hold, and where they are covered:

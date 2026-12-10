@@ -87,6 +87,34 @@ public class LineageDigestTests
     }
 
     [Fact]
+    public void LinkIdentity_Accessors_RoundTripThroughPublicConstructor()
+    {
+        using var tv = ThreeEpochs();
+        foreach (var link in tv.KeyBlock.Lineage)
+        {
+            var identity = link.Identity;
+
+            var rebuilt = new LinkIdentity(
+                identity.Epoch,
+                identity.CoreDigest.ToArray(),
+                identity.EpochVerifyKey.ToArray(),
+                identity.PrevCoreDigest.ToArray(),
+                identity.ReId,
+                identity.IdKeyCommit?.ToArray());
+
+            Assert.Equal(identity, rebuilt);
+            Assert.Equal(link.CoreDigest, identity.CoreDigest.ToArray());
+            Assert.Equal(link.EpochVerifyKey, identity.EpochVerifyKey.ToArray());
+            Assert.Equal(link.PrevCoreDigest, identity.PrevCoreDigest.ToArray());
+            Assert.Equal(link.ReId ? link.IdKeyCommit : null, identity.IdKeyCommit?.ToArray());
+        }
+
+        // IdKeyCommit counts only with ReId: a commitment passed without it is not exposed.
+        var first = tv.KeyBlock.Lineage[0];
+        Assert.Null(new LinkIdentity(1, first.CoreDigest, first.EpochVerifyKey, first.PrevCoreDigest, false, new byte[32]).IdKeyCommit);
+    }
+
+    [Fact]
     public void Validate_PinMatches_OldSignaturesNotChecked_AfterPin()
     {
         using var tv = ThreeEpochs();

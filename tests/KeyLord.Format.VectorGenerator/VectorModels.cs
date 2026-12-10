@@ -330,8 +330,8 @@ internal sealed record T8EpochAcceptance(long Epoch, long AcceptedAt);
 internal sealed record T8Revoked(string SlotId, long SlotType, long Epoch);
 
 /// <summary>
-/// A complete trust-store entry (<c>TrustEntry</c>). Identifiers and byte strings are lowercase hexadecimal (identifiers 32
-/// digits), times are Unix milliseconds, and <c>DeviceStates</c> is keyed by the device identifier in hexadecimal.
+/// A complete trust-store entry (<c>TrustEntry</c>). Identifiers are canonical UUID text, byte strings lowercase hexadecimal,
+/// times Unix milliseconds, and <c>DeviceStates</c> is keyed by the device identifier.
 /// </summary>
 internal sealed record T8Pinned(
     string VaultId,
@@ -354,7 +354,7 @@ internal sealed record T8Pinned(
 /// <summary>A slot kept under the same identifier with other public data, and what changed.</summary>
 internal sealed record T8ChangedSlot(string SlotId, bool SaltChanged, bool ParametersChanged, bool HintChanged);
 
-/// <summary>The expected verdict. Case and blocking reasons are the enumeration names; slot identifiers are hexadecimal.</summary>
+/// <summary>The expected verdict. Case and blocking reasons are the enumeration names.</summary>
 internal sealed record T8Expected(
     string Case,
     IReadOnlyList<string> Blocking,
@@ -364,14 +364,14 @@ internal sealed record T8Expected(
     long EpochsSpanned,
     bool AllowsAutomaticUnlock);
 
-/// <summary>One trust decision: the pinned entry (null for none), the file's header and key block, and the expected verdict.</summary>
+/// <summary>One trust decision: the pinned entry (null for none), the name of the key block in <c>KeyBlocks</c>, and the expected verdict.</summary>
 internal sealed record T8Case(string Name, string Description, T8Pinned? Pinned, string KeyBlock, long Now, long? OwnCounterInFile, T8Expected Expected);
 
-/// <summary>Two branches of a fork and the index of the default branch, null for none.</summary>
+/// <summary>Two branches of a fork, by key-block name, and the index of the default branch, null for none.</summary>
 internal sealed record T8ForkCase(string Name, string Description, string First, string Second, int? Default);
 
-/// <summary>The trust-store vector.</summary>
-internal sealed record T8File(string Description, IReadOnlyList<T8Case> Cases, IReadOnlyList<T8ForkCase> ForkCases);
+/// <summary>The trust-store vector. <c>KeyBlocks</c> maps each name to the hexadecimal header and key block (the file's first 32 + <c>keyblock_length</c> bytes).</summary>
+internal sealed record T8File(string Description, IReadOnlyDictionary<string, string> KeyBlocks, IReadOnlyList<T8Case> Cases, IReadOnlyList<T8ForkCase> ForkCases);
 
 /// <summary>The JSON serialization of every vector document.</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, WriteIndented = true)]

@@ -1391,9 +1391,11 @@ public class VectorTests
         Assert.Equal(19, file.Cases.Count);
         Assert.Equal(3, file.ForkCases.Count);
         Assert.Equal(file.Cases.Count, file.Cases.Select(static c => c.Name).Distinct(StringComparer.Ordinal).Count());
+        var used = file.Cases.Select(static c => c.KeyBlock).Concat(file.ForkCases.SelectMany(static f => new[] { f.First, f.Second })).ToHashSet(StringComparer.Ordinal);
+        Assert.True(used.SetEquals(file.KeyBlocks.Keys), "Every stored key block is used and every used one is stored.");
         foreach (var c in file.Cases)
         {
-            var summary = T8KeyBlock(c.KeyBlock);
+            var summary = T8KeyBlock(file.KeyBlocks[c.KeyBlock]);
             var entry = c.Pinned is null ? null : T8Entry(c.Pinned);
             var verdict = TrustPolicy.Classify(entry, summary, new VaultTimestamp(c.Now), c.OwnCounterInFile);
 
@@ -1410,14 +1412,14 @@ public class VectorTests
             // The pinned lineage digest works as a pin: a file that continues the head reads with it.
             if (verdict.Case is TrustCase.Known or TrustCase.Extended)
             {
-                using var stream = new MemoryStream(Convert.FromHexString(c.KeyBlock));
+                using var stream = new MemoryStream(Convert.FromHexString(file.KeyBlocks[c.KeyBlock]));
                 Assert.Equal(summary.Epoch, VaultFile.ReadLocked(stream, TrustPolicy.PinFor(entry, null)).KeyBlock.Epoch);
             }
         }
 
         foreach (var f in file.ForkCases)
         {
-            Assert.True(f.Default == TrustPolicy.ChooseForkDefault(T8KeyBlock(f.First), T8KeyBlock(f.Second)), f.Name);
+            Assert.True(f.Default == TrustPolicy.ChooseForkDefault(T8KeyBlock(file.KeyBlocks[f.First]), T8KeyBlock(file.KeyBlocks[f.Second])), f.Name);
         }
     }
 
@@ -1429,14 +1431,9 @@ public class VectorTests
         return VaultFile.ReadLocked(new MemoryStream(bytes)).KeyBlock;
     }
 
-    private static string T8Id(Id16 id)
-    {
-        var bytes = new byte[16];
-        id.WriteTo(bytes);
-        return Convert.ToHexStringLower(bytes);
-    }
+    private static string T8Id(Id16 id) => id.ToString();
 
-    private static Id16 T8ParseId(string hex) => Id16.FromBytes(Convert.FromHexString(hex));
+    private static Id16 T8ParseId(string text) => Id16.Parse(text);
 
     private static byte[]? T8Bytes(string? hex) => hex is null ? null : Convert.FromHexString(hex);
 

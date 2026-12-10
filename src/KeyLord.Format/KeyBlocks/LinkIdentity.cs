@@ -40,6 +40,18 @@ public readonly struct LinkIdentity : IEquatable<LinkIdentity>
     /// <summary>Gets a value indicating whether the epoch re-IDs the vault.</summary>
     public bool ReId { get; }
 
+    /// <summary>Gets the core digest, for persisting the identity (a trust store pins it, spec 9.3).</summary>
+    public ReadOnlyMemory<byte> CoreDigest => _coreDigest;
+
+    /// <summary>Gets the epoch verify key.</summary>
+    public ReadOnlyMemory<byte> EpochVerifyKey => _epochVerifyKey;
+
+    /// <summary>Gets the previous core digest.</summary>
+    public ReadOnlyMemory<byte> PrevCoreDigest => _prevCoreDigest;
+
+    /// <summary>Gets the ID key commitment; null unless <see cref="ReId"/> is true.</summary>
+    public ReadOnlyMemory<byte>? IdKeyCommit => _idKeyCommit is null ? default(ReadOnlyMemory<byte>?) : new ReadOnlyMemory<byte>(_idKeyCommit);
+
     /// <summary>Compares two identities.</summary>
     /// <param name="left">The first identity.</param>
     /// <param name="right">The second identity.</param>
