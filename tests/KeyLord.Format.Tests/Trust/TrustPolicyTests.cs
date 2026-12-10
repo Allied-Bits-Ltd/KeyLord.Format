@@ -3,9 +3,11 @@
 namespace KeyLord.Format.Tests.Trust;
 
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using KeyLord.Format.Crypto;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Tests.TestSupport;
+using KeyLord.Format.Tlv;
 using KeyLord.Format.Trust;
 using KeyLord.Format.Vaults;
 using Xunit;
@@ -252,6 +254,76 @@ public sealed class TrustPolicyTests
         Assert.Equal(TrustCase.Extended, verdict.Case);
         Assert.Equal([BlockingReason.ChangedOwnSlot], verdict.Blocking);
         Assert.Equal([new ChangedSlot(L.C, SaltChanged: false, ParametersChanged: false, HintChanged: true)], verdict.ChangedSlots);
+    }
+
+    [Fact]
+    public void Classify_SlotTypeChangedUnderSameSlotId_RemovedAndAdded()
+    {
+        // The pinned type of slot C is doctored to X.509; the file keeps C as a passphrase slot: a different identity.
+        var pinned = Entry(L.Epoch(5));
+        var entry = pinned with { Slots = pinned.Slots.Select(static s => s.Hint is null ? s : s with { SlotType = SlotTypes.X509 }).ToArray() };
+
+        var verdict = TrustPolicy.Classify(entry, L.Epoch(6), Now);
+
+        Assert.Equal(TrustCase.Extended, verdict.Case);
+        Assert.Equal([BlockingReason.AddedIdentity], verdict.Blocking);
+        Assert.Equal([L.C], verdict.AddedSlots.Select(static s => s.SlotId));
+        Assert.Equal([L.C], verdict.RemovedSlots.Select(static s => s.SlotId));
+        Assert.Equal(SlotTypes.X509, verdict.RemovedSlots[0].SlotType);
+        Assert.Empty(verdict.ChangedSlots);
+
+        var revoked = entry with { Revoked = [new RevokedIdentity(L.C, SlotTypes.Passphrase, 3)] };
+        Assert.Equal([BlockingReason.AddedIdentity, BlockingReason.ReAddedIdentity], TrustPolicy.Classify(revoked, L.Epoch(6), Now).Blocking);
+    }
+
+    [Fact]
+    public void Classify_UnchangedNonPassphraseSlot_ReportedAdded()
+    {
+        // An X.509 slot with the same SlotId and type in both epochs: without a pinned verified identity it can't be matched.
+        var x509 = Id16.Parse("c0c0c0c0-0000-4000-8000-0000000000a1");
+        using var tv = TestVaults.Build(new TestVaultOptions
+        {
+            Seed = "trust policy x509",
+            ReIdSecondEpoch = true,
+            OpaqueSlots = [new TestOpaqueSlot(x509, SlotTypes.X509, [], null)],
+        });
+        var file = VaultFile.ReadLocked(new MemoryStream(tv.ToBytes())).KeyBlock;
+        Assert.Equal(2u, file.Epoch);
+        var entry = Entry(file) with { Head = file.Links[0].Identity, LineageDigest = file.ComputeLineageDigest(1) };
+
+        var verdict = TrustPolicy.Classify(entry, file, Now);
+
+        Assert.Equal(TrustCase.Extended, verdict.Case);
+        Assert.Equal([BlockingReason.AddedIdentity], verdict.Blocking);
+        Assert.Equal([x509], verdict.AddedSlots.Select(static s => s.SlotId));
+        Assert.Empty(verdict.RemovedSlots);
+        Assert.Empty(verdict.ChangedSlots);
+    }
+
+    [Fact]
+    public void Classify_EntryOfOtherVault_Throws()
+    {
+        Assert.Throws<ArgumentException>(() => TrustPolicy.Classify(Entry(L.OtherVault), L.Epoch(3), Now));
+    }
+
+    [Fact]
+    public void Classify_VerdictLists_ReadOnly()
+    {
+        var entry = Entry(L.Epoch(1)) with { Revoked = [new RevokedIdentity(L.B, SlotTypes.Passphrase, 1)] };
+        foreach (var verdict in new[]
+        {
+            TrustPolicy.Classify(entry, L.Epoch(2), Now),
+            TrustPolicy.Classify(Entry(L.Epoch(8)), L.Epoch(9), Now),
+            TrustPolicy.Classify(Entry(L.Epoch(2)), L.Epoch(3), Now),
+            TrustPolicy.Classify(Entry(L.Epoch(3)), L.Epoch(3), Now),
+            TrustPolicy.Classify(null, L.Epoch(3), Now),
+        })
+        {
+            Assert.IsType<ReadOnlyCollection<BlockingReason>>(verdict.Blocking);
+            Assert.IsType<ReadOnlyCollection<SlotSummary>>(verdict.AddedSlots);
+            Assert.IsType<ReadOnlyCollection<PinnedSlot>>(verdict.RemovedSlots);
+            Assert.IsType<ReadOnlyCollection<ChangedSlot>>(verdict.ChangedSlots);
+        }
     }
 
     [Fact]

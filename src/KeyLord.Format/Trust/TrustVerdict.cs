@@ -4,14 +4,17 @@ namespace KeyLord.Format.Trust;
 
 using KeyLord.Format.Vaults;
 
-/// <summary>The result of <see cref="TrustPolicy.Classify"/> (spec 9.3, "Pre-unlock decision").</summary>
+/// <summary>The result of <see cref="TrustPolicy.Classify"/> (spec 9.3, "Pre-unlock decision"); <see cref="TrustPolicy.Classify"/> returns read-only lists.</summary>
 /// <param name="Case">The trust case.</param>
 /// <param name="Blocking">
 /// The blocking conditions, in the declaration order of <see cref="BlockingReason"/>, each at most once; only an Extended verdict has any.
 /// </param>
-/// <param name="AddedSlots">The file's slots whose <c>SlotId</c> is not pinned, in the file's slot order; Extended only.</param>
-/// <param name="RemovedSlots">The pinned slots whose <c>SlotId</c> is missing from the file, in pinned order; Extended only.</param>
-/// <param name="ChangedSlots">The slots kept under the same <c>SlotId</c> with a different salt, parameters or raw hint, in the file's slot order; Extended only.</param>
+/// <param name="AddedSlots">
+/// The file's slots that match no pinned slot by <c>SlotId</c> and type, plus every non-passphrase slot (no verified identity is
+/// pinned to compare), in the file's slot order; Extended only.
+/// </param>
+/// <param name="RemovedSlots">The pinned slots with no file slot of the same <c>SlotId</c> and type, in pinned order; Extended only.</param>
+/// <param name="ChangedSlots">The passphrase slots kept under the same <c>SlotId</c> with a different salt, parameters or raw hint, in the file's slot order; Extended only.</param>
 /// <param name="EpochsSpanned">The file's epoch minus the pinned head's epoch; 0 unless Extended.</param>
 public sealed record TrustVerdict(
     TrustCase Case,

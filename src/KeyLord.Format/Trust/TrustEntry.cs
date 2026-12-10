@@ -17,7 +17,7 @@ using KeyLord.Format.KeyBlocks;
 /// <param name="PinnedAt">When the head was pinned.</param>
 /// <param name="LastCurrent">When this device last confirmed that its head was current: a Known open, or a sync that found no newer key block.</param>
 /// <param name="EpochLog">When each accepted epoch was accepted, for the rate rule.</param>
-/// <param name="Slots">The slots of the head.</param>
+/// <param name="Slots">The slots of the head; their <c>SlotId</c>s are expected to be unique (when not, the first one is compared).</param>
 /// <param name="Revoked">The identities removed at some epoch, with that epoch.</param>
 /// <param name="DeviceStates">The highest device-state <c>Counter</c> seen from each device.</param>
 /// <param name="DeviceId">This device's identifier for this vault.</param>
@@ -42,7 +42,11 @@ public sealed record TrustEntry(
     Id16? LastSlot,
     long MaxRevision);
 
-/// <summary>One slot of a pinned head (spec 9.3, <c>slots</c>).</summary>
+/// <summary>
+/// One slot of a pinned head (spec 9.3, <c>slots</c>). It carries no verified identity yet (certificate, SPKI or OpenPGP
+/// fingerprint), so <see cref="TrustPolicy.Classify"/> matches passphrase slots by <c>SlotId</c> and type and reports every
+/// non-passphrase slot of a file as added until such identities are pinned and compared.
+/// </summary>
 /// <param name="SlotId">The slot identifier.</param>
 /// <param name="SlotType">The slot type.</param>
 /// <param name="SlotContext">The 32-byte SlotContext (spec 6.2a), pinned as is; null when the slot has none.</param>
