@@ -57,7 +57,7 @@ public enum BlockingReason
     /// <summary>A slot whose <c>SlotId</c> is not pinned was added.</summary>
     AddedIdentity,
 
-    /// <summary>An added <c>SlotId</c> is listed as revoked.</summary>
+    /// <summary>An added identity (<c>SlotId</c> and <c>SlotType</c>) is listed as revoked.</summary>
     ReAddedIdentity,
 
     /// <summary>The change spans more than 3 epochs at once.</summary>
@@ -69,10 +69,13 @@ public enum BlockingReason
     /// <summary>The head was last confirmed current more than 30 days ago.</summary>
     NotCurrentFor30Days,
 
-    /// <summary>A passphrase slot this device has unlocked with changed its salt, parameters or hint.</summary>
+    /// <summary>A passphrase slot this device has unlocked with (<c>UnlockedSlots</c> or <c>LastSlot</c>) changed its salt, parameters or hint.</summary>
     ChangedOwnSlot,
 
-    /// <summary>The file holds this device's own device-state counter higher than the trust store records: the store is stale.</summary>
+    /// <summary>
+    /// The file holds this device's own device-state counter higher than the trust store records, or the store records none:
+    /// the store is stale. Known only after the unlock.
+    /// </summary>
     StaleTrustStore,
 }
 

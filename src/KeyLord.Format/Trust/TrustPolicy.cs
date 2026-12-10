@@ -23,6 +23,9 @@ public static class TrustPolicy
     /// <summary>The most epochs that may be accepted in 30 days without blocking.</summary>
     private const int MaxEpochsIn30Days = 10;
 
+    /// <summary>The length of a vault fingerprint (spec 6.6).</summary>
+    private const int FingerprintLength = 30;
+
     /// <summary>
     /// Classifies a file's key block against the pinned entry (spec 9.3, "Pre-unlock decision" and "Extended handling").
     /// </summary>
@@ -35,7 +38,14 @@ public static class TrustPolicy
     /// <item><b>Extended</b>: otherwise, with the slot differences and the blocking conditions.</item>
     /// </list>
     /// <para>Links are compared by <see cref="LinkIdentity"/>. Staleness of the trust store blocks only an Extended verdict; it never
-    /// blocks Known.</para>
+    /// blocks Known. The store is stale (spec 9.3, "Freshness") when <paramref name="ownCounterInFile"/> is set and the entry
+    /// records no counter for its <c>DeviceId</c>, or a lower one: nothing recorded counts as lower.</para>
+    /// <para>This device's own device-state object can be read only after the unlock, so a call before the unlock passes no
+    /// <paramref name="ownCounterInFile"/> and the staleness rule can't run. The caller classifies the file again after the
+    /// unlock (spec 9.1 step 7) with the counter, before it accepts anything other than Known.</para>
+    /// <para>A changed passphrase slot blocks when it is one this device has unlocked with: in <c>UnlockedSlots</c>, or the
+    /// <c>LastSlot</c>. Identities are (<c>SlotId</c>, <c>SlotType</c>) pairs, for the revoked list as for the slots: an added
+    /// slot is re-added only when the pair is revoked.</para>
     /// <para>Slots are matched by <c>SlotId</c> and <c>SlotType</c>; pinned <c>SlotId</c>s are expected to be unique, and when they
     /// are not, the first pinned slot with an identifier is the one compared. A file slot whose <c>SlotId</c> is pinned under
     /// another <c>SlotType</c> is a different identity: the pinned slot is listed as removed and the file slot as added. A
@@ -48,7 +58,9 @@ public static class TrustPolicy
     /// <param name="entry">The pinned entry for the file's vault; null when the trust store has none.</param>
     /// <param name="file">The file's key block, its lineage validated.</param>
     /// <param name="now">The current time.</param>
-    /// <param name="ownCounterInFile">The <c>Counter</c> of this device's own device-state object in the file, when known; null otherwise.</param>
+    /// <param name="ownCounterInFile">
+    /// The <c>Counter</c> of this device's own device-state object in the file, when known (after the unlock); null otherwise.
+    /// </param>
     /// <returns>The verdict; its lists are read-only.</returns>
     /// <exception cref="ArgumentException"><paramref name="entry"/> is kept for another <c>vault_id</c> than the file's.</exception>
     public static TrustVerdict Classify(TrustEntry? entry, KeyBlockSummary file, VaultTimestamp now, long? ownCounterInFile = null)
@@ -100,10 +112,11 @@ public static class TrustPolicy
     /// after the user confirmed any blocking condition.
     /// </summary>
     /// <remarks>
-    /// <para>Both kinds of entry take the file's head (<c>Head</c>, <c>HeadKeyBlockId</c>, <c>LineageDigest</c>), <c>PinnedAt</c> =
-    /// <paramref name="now"/>, and the file's slots in file order, each labelled from the <paramref name="recipients"/> entry with
+    /// <para>Both kinds of entry take the file's head (<c>Head</c>, <c>HeadKeyBlockId</c>, <c>LineageDigest</c>) and the file's slots in file order, each labelled from the <paramref name="recipients"/> entry with
     /// the same <c>SlotId</c> (<see cref="RecipientInfo.DisplayLabel"/>), or null.</para>
-    /// <para><b>New entry.</b> It takes <paramref name="fingerprint"/>, the file's genesis link and <paramref name="newDeviceId"/>, with
+    /// <para><c>PinnedAt</c> is <paramref name="now"/> for a new entry and when the head moves; an existing entry whose head is the
+    /// file's (a Known file) keeps its <c>PinnedAt</c>, the time that head was pinned.</para>
+    /// <para><b>New entry.</b> It takes <paramref name="fingerprint"/> (30 bytes), the file's genesis link and <paramref name="newDeviceId"/>, with
     /// no device states, unlocked slots, revocations or last slot. Its epoch log holds only the head epoch: the rate rule counts
     /// the epochs this device accepted, not the vault's history. Its <c>LastCurrent</c> is <paramref name="now"/> when
     /// <paramref name="confirmedCurrent"/>, else the earliest time, so the currency rule applies until the head is confirmed
@@ -111,8 +124,8 @@ public static class TrustPolicy
     /// <para><b>Existing entry.</b> It keeps the fingerprint, genesis, device identifier, device states, unlocked slots, last slot
     /// and maximum revision, and ignores <paramref name="fingerprint"/> and <paramref name="newDeviceId"/>. One acceptance is
     /// logged for each epoch after the old head up to the file's epoch (none for a Known file). The pinned slots removed by the
-    /// file (by <c>SlotId</c> and type, as <see cref="Classify"/> reports them) are revoked at the file's epoch; a <c>SlotId</c>
-    /// already revoked keeps its earliest revocation. <c>LastCurrent</c> becomes <paramref name="now"/> only when
+    /// file (by <c>SlotId</c> and type, as <see cref="Classify"/> reports them) are revoked at the file's epoch; an identity
+    /// (<c>SlotId</c> and <c>SlotType</c>) already revoked keeps its earliest revocation. <c>LastCurrent</c> becomes <paramref name="now"/> only when
     /// <paramref name="confirmedCurrent"/>.</para>
     /// <para>The epoch log keeps only the acceptances of the last 30 days (accepted after now - 30 days; future times are kept).</para>
     /// </remarks>
@@ -125,7 +138,8 @@ public static class TrustPolicy
     /// <param name="confirmedCurrent">Whether the head is confirmed current: a Known open, or a sync that found no newer key block.</param>
     /// <returns>The new entry.</returns>
     /// <exception cref="ArgumentException">
-    /// <paramref name="entry"/> is kept for another vault, or <see cref="Classify"/> gives <see cref="TrustCase.ForkOrRollback"/>.
+    /// <paramref name="entry"/> is kept for another vault, or <see cref="Classify"/> gives <see cref="TrustCase.ForkOrRollback"/>,
+    /// or <paramref name="entry"/> is null and <paramref name="fingerprint"/> is not 30 bytes.
     /// </exception>
     public static TrustEntry Accept(
         TrustEntry? entry,
@@ -152,6 +166,11 @@ public static class TrustPolicy
         var lineageDigest = file.ComputeLineageDigest(file.Epoch);
         if (entry is null)
         {
+            if (fingerprint.Length != FingerprintLength)
+            {
+                throw new ArgumentException("A vault fingerprint is 30 bytes.", nameof(fingerprint));
+            }
+
             return new TrustEntry(
                 file.VaultId,
                 fingerprint.ToArray(),
@@ -188,7 +207,7 @@ public static class TrustPolicy
         var revoked = entry.Revoked.ToList();
         foreach (var removed in verdict.RemovedSlots)
         {
-            var index = revoked.FindIndex(r => r.SlotId == removed.SlotId);
+            var index = revoked.FindIndex(r => r.SlotId == removed.SlotId && r.SlotType == removed.SlotType);
             if (index < 0)
             {
                 revoked.Add(new RevokedIdentity(removed.SlotId, removed.SlotType, file.Epoch));
@@ -204,7 +223,7 @@ public static class TrustPolicy
             Head = head,
             HeadKeyBlockId = file.KeyBlockId,
             LineageDigest = lineageDigest,
-            PinnedAt = now,
+            PinnedAt = head == entry.Head ? entry.PinnedAt : now,
             LastCurrent = confirmedCurrent ? now : entry.LastCurrent,
             EpochLog = log.AsReadOnly(),
             Slots = slots,
@@ -224,7 +243,7 @@ public static class TrustPolicy
     /// <param name="first">The key block of the first branch.</param>
     /// <param name="second">The key block of the second branch.</param>
     /// <returns>0 or 1, the index of the branch whose set is a strict subset of the other's; null when the sets are equal or neither is a subset.</returns>
-    /// <exception cref="ArgumentException">The two key blocks belong to different vaults.</exception>
+    /// <exception cref="ArgumentException">The two key blocks belong to different vaults, or don't share the same genesis link.</exception>
     public static int? ChooseForkDefault(KeyBlockSummary first, KeyBlockSummary second)
     {
         ArgumentNullException.ThrowIfNull(first);
@@ -232,6 +251,11 @@ public static class TrustPolicy
         if (first.VaultId != second.VaultId)
         {
             throw new ArgumentException("The two key blocks belong to different vaults.", nameof(second));
+        }
+
+        if (first.Genesis.Identity != second.Genesis.Identity)
+        {
+            throw new ArgumentException("The two key blocks don't share the same genesis link; they are not branches of one vault.", nameof(second));
         }
 
         var a = Identities(first);
@@ -292,8 +316,8 @@ public static class TrustPolicy
             reasons.Add(BlockingReason.AddedIdentity);
         }
 
-        var revoked = entry.Revoked.Select(static r => r.SlotId).ToHashSet();
-        if (added.Exists(s => revoked.Contains(s.SlotId)))
+        var revoked = entry.Revoked.Select(static r => (r.SlotId, r.SlotType)).ToHashSet();
+        if (added.Exists(s => revoked.Contains((s.SlotId, s.SlotType))))
         {
             reasons.Add(BlockingReason.ReAddedIdentity);
         }
@@ -316,16 +340,21 @@ public static class TrustPolicy
             reasons.Add(BlockingReason.NotCurrentFor30Days);
         }
 
+        // The slots this device unlocks with: every one it has unlocked with, and the one it used last.
         var unlocked = entry.UnlockedSlots.ToHashSet();
+        if (entry.LastSlot is { } last)
+        {
+            unlocked.Add(last);
+        }
+
         if (changed.Exists(c => unlocked.Contains(c.SlotId)))
         {
             reasons.Add(BlockingReason.ChangedOwnSlot);
         }
 
-        // Without a recorded counter for this device there is nothing to be stale against.
+        // Spec 9.3 "Freshness": a counter higher than the store records is stale, and nothing recorded counts as lower.
         if (ownCounterInFile is { } own
-            && entry.DeviceStates.TryGetValue(entry.DeviceId, out var recorded)
-            && own > recorded)
+            && (!entry.DeviceStates.TryGetValue(entry.DeviceId, out var recorded) || own > recorded))
         {
             reasons.Add(BlockingReason.StaleTrustStore);
         }

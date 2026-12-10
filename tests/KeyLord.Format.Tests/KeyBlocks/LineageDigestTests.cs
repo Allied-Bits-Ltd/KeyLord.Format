@@ -115,6 +115,30 @@ public class LineageDigestTests
     }
 
     [Fact]
+    public void LinkIdentity_PublicConstructor_CopiesArrays()
+    {
+        using var tv = ThreeEpochs();
+        var link = tv.KeyBlock.Lineage.Single(static l => l.Epoch == 2);
+        var core = link.CoreDigest.ToArray();
+        var key = link.EpochVerifyKey.ToArray();
+        var prev = link.PrevCoreDigest.ToArray();
+        var commit = new byte[32];
+        var identity = new LinkIdentity(2, core, key, prev, true, commit);
+        var expected = new LinkIdentity(2, link.CoreDigest.ToArray(), link.EpochVerifyKey.ToArray(), link.PrevCoreDigest.ToArray(), true, new byte[32]);
+
+        core[0] ^= 0xFF;
+        key[0] ^= 0xFF;
+        prev[0] ^= 0xFF;
+        commit[0] ^= 0xFF;
+
+        Assert.Equal(expected, identity);
+        Assert.Equal(link.CoreDigest, identity.CoreDigest.ToArray());
+        Assert.Equal(link.EpochVerifyKey, identity.EpochVerifyKey.ToArray());
+        Assert.Equal(link.PrevCoreDigest, identity.PrevCoreDigest.ToArray());
+        Assert.Equal(new byte[32], identity.IdKeyCommit!.Value.ToArray());
+    }
+
+    [Fact]
     public void Validate_PinMatches_OldSignaturesNotChecked_AfterPin()
     {
         using var tv = ThreeEpochs();

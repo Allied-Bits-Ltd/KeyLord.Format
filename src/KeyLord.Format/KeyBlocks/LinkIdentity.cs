@@ -14,7 +14,7 @@ public readonly struct LinkIdentity : IEquatable<LinkIdentity>
     private readonly byte[] _prevCoreDigest;
     private readonly byte[]? _idKeyCommit;
 
-    /// <summary>Initializes a new instance of the <see cref="LinkIdentity"/> struct.</summary>
+    /// <summary>Initializes a new instance of the <see cref="LinkIdentity"/> struct. The arrays are copied, so later changes to them don't change the identity.</summary>
     /// <param name="epoch">The epoch.</param>
     /// <param name="coreDigest">The core digest.</param>
     /// <param name="epochVerifyKey">The epoch verify key.</param>
@@ -27,11 +27,11 @@ public readonly struct LinkIdentity : IEquatable<LinkIdentity>
         ArgumentNullException.ThrowIfNull(epochVerifyKey);
         ArgumentNullException.ThrowIfNull(prevCoreDigest);
         Epoch = epoch;
-        _coreDigest = coreDigest;
-        _epochVerifyKey = epochVerifyKey;
-        _prevCoreDigest = prevCoreDigest;
+        _coreDigest = (byte[])coreDigest.Clone();
+        _epochVerifyKey = (byte[])epochVerifyKey.Clone();
+        _prevCoreDigest = (byte[])prevCoreDigest.Clone();
         ReId = reId;
-        _idKeyCommit = reId ? idKeyCommit : null;
+        _idKeyCommit = reId ? (byte[]?)idKeyCommit?.Clone() : null;
     }
 
     /// <summary>Gets the epoch.</summary>
@@ -40,7 +40,7 @@ public readonly struct LinkIdentity : IEquatable<LinkIdentity>
     /// <summary>Gets a value indicating whether the epoch re-IDs the vault.</summary>
     public bool ReId { get; }
 
-    /// <summary>Gets the core digest, for persisting the identity (a trust store pins it, spec 9.3).</summary>
+    /// <summary>Gets the core digest, for persisting the identity (a trust store pins it, spec 9.3). It is a read-only view of the identity's own copy.</summary>
     public ReadOnlyMemory<byte> CoreDigest => _coreDigest;
 
     /// <summary>Gets the epoch verify key.</summary>

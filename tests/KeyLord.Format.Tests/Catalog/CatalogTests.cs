@@ -604,6 +604,22 @@ public class CatalogTests
         Assert.Contains(CatalogValidator.Validate(mutated), p => p.Contains("twice", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void CardFieldDefinition_Flags_ReadOnlyCopy()
+    {
+        List<FieldFlag> source = [FieldFlag.Important];
+        CardFieldDefinition field = CardCatalog.Default.Cards.First(c => c.Id == "kl.login").Fields.First(f => f.Id == "username") with { Flags = source };
+        source.Add(FieldFlag.CanCopy);
+
+        Assert.Equal([FieldFlag.Important], field.Flags);
+        Assert.False(field.Flags is List<FieldFlag>);
+        Assert.True(((ICollection<FieldFlag>)field.Flags).IsReadOnly);
+        foreach (CardFieldDefinition loaded in CardCatalog.Default.Cards.SelectMany(static c => c.Fields))
+        {
+            Assert.True(((ICollection<FieldFlag>)loaded.Flags).IsReadOnly);
+        }
+    }
+
     [Theory]
     [InlineData("kl.identity", "document_type", FieldFormat.Choice)]
     [InlineData("kl.login", "username", FieldFormat.Boolean)]

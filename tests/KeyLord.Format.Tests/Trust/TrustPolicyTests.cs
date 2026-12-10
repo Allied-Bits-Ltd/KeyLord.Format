@@ -336,9 +336,36 @@ public sealed class TrustPolicyTests
         Assert.Equal([BlockingReason.StaleTrustStore], verdict.Blocking);
         Assert.Equal([L.B], verdict.RemovedSlots.Select(static s => s.SlotId));
 
-        // Without a recorded counter for this device, the store is never stale.
-        var unrecorded = Entry(L.Epoch(2)) with { DeviceStates = new Dictionary<Id16, long>() };
-        Assert.Empty(TrustPolicy.Classify(unrecorded, L.Epoch(3), Now, ownCounterInFile: 6).Blocking);
+        // Nothing recorded for this device counts as lower than any counter in the file (spec 9.3, "Freshness").
+        var unrecorded = Entry(L.Epoch(2)) with { DeviceStates = new Dictionary<Id16, long> { [L.A] = 9 } };
+        Assert.Equal([BlockingReason.StaleTrustStore], TrustPolicy.Classify(unrecorded, L.Epoch(3), Now, ownCounterInFile: 1).Blocking);
+
+        // An equal or lower counter is not stale, and without the file's counter (before unlock) the rule can't run.
+        Assert.Empty(TrustPolicy.Classify(Entry(L.Epoch(2)), L.Epoch(3), Now, ownCounterInFile: 5).Blocking);
+        Assert.Empty(TrustPolicy.Classify(Entry(L.Epoch(2)), L.Epoch(3), Now, ownCounterInFile: 4).Blocking);
+        Assert.Empty(TrustPolicy.Classify(unrecorded, L.Epoch(3), Now).Blocking);
+    }
+
+    [Fact]
+    public void Classify_ChangedLastSlotNotInUnlocked_BlockingChangedOwnSlot()
+    {
+        var entry = Entry(L.Epoch(8)) with { UnlockedSlots = [L.C], LastSlot = L.A };
+
+        var verdict = TrustPolicy.Classify(entry, L.Epoch(9), Now);
+
+        Assert.Equal([BlockingReason.ChangedOwnSlot], verdict.Blocking);
+        Assert.Equal([new ChangedSlot(L.A, SaltChanged: true, ParametersChanged: false, HintChanged: false)], verdict.ChangedSlots);
+    }
+
+    [Fact]
+    public void Classify_RevokedUnderOtherSlotType_NotReAdded()
+    {
+        var entry = Entry(L.Epoch(1)) with { Revoked = [new RevokedIdentity(L.B, SlotTypes.X509, 1)] };
+
+        var verdict = TrustPolicy.Classify(entry, L.Epoch(2), Now);
+
+        Assert.Equal([BlockingReason.AddedIdentity], verdict.Blocking);
+        Assert.Equal([L.B], verdict.AddedSlots.Select(static s => s.SlotId));
     }
 
     [Fact]
@@ -379,7 +406,7 @@ public sealed class TrustPolicyTests
     public void Accept_NewEntry_PinsHeadGenesisFingerprintDeviceId()
     {
         var file = L.Epoch(4);
-        var fingerprint = Enumerable.Range(1, 32).Select(static i => (byte)i).ToArray();
+        var fingerprint = Enumerable.Range(1, 30).Select(static i => (byte)i).ToArray();
         var device = Id16.Parse("d0d0d0d0-0000-4000-8000-0000000000b2");
         RecipientInfo[] recipients = [new(L.C, SlotTypes.Passphrase, "phone", true), new(L.A, SlotTypes.Passphrase, null, true)];
 
@@ -438,10 +465,18 @@ public sealed class TrustPolicyTests
         Assert.Equal(L.A, entry.LastSlot);
         Assert.Equal(7, entry.MaxRevision);
 
-        // A SlotId already revoked keeps its earliest revocation and isn't listed twice.
+        // A moved head is pinned now.
+        Assert.Equal(Now, entry.PinnedAt);
+
+        // An identity already revoked keeps its earliest revocation and isn't listed twice.
         var revokedBefore = old with { Revoked = [new RevokedIdentity(L.B, SlotTypes.Passphrase, 1)] };
         var again = TrustPolicy.Accept(revokedBefore, L.Epoch(5), recipients, new byte[32], old.DeviceId, Now, confirmedCurrent: true);
         Assert.Equal([new RevokedIdentity(L.B, SlotTypes.Passphrase, 1)], again.Revoked);
+
+        // Identities are (SlotId, SlotType): a revocation of the same SlotId under another type is another identity.
+        var otherType = old with { Revoked = [new RevokedIdentity(L.B, SlotTypes.X509, 1)] };
+        var both = TrustPolicy.Accept(otherType, L.Epoch(5), recipients, new byte[32], old.DeviceId, Now, confirmedCurrent: true);
+        Assert.Equal([new RevokedIdentity(L.B, SlotTypes.X509, 1), new RevokedIdentity(L.B, SlotTypes.Passphrase, 5)], both.Revoked);
     }
 
     [Fact]
@@ -475,22 +510,36 @@ public sealed class TrustPolicyTests
         Assert.Equal(Now, TrustPolicy.Accept(old, L.Epoch(5), [], new byte[32], old.DeviceId, Now, confirmedCurrent: true).LastCurrent);
 
         // A new entry was never confirmed current: the earliest time, so the currency rule applies until it is.
-        Assert.Equal(default, TrustPolicy.Accept(null, L.Epoch(5), [], new byte[32], old.DeviceId, Now, confirmedCurrent: false).LastCurrent);
+        Assert.Equal(default, TrustPolicy.Accept(null, L.Epoch(5), [], new byte[30], old.DeviceId, Now, confirmedCurrent: false).LastCurrent);
     }
 
     [Fact]
-    public void Accept_Known_RefreshesPinnedAtWithoutLogging()
+    public void Accept_Known_KeepsPinnedAtWithoutLogging()
     {
         var log = new EpochAcceptance(5, new VaultTimestamp(Now.UnixMilliseconds - Day));
-        var old = Entry(L.Epoch(5)) with { PinnedAt = new VaultTimestamp(Now.UnixMilliseconds - (2 * Day)), EpochLog = [log] };
+        var pinnedAt = new VaultTimestamp(Now.UnixMilliseconds - (2 * Day));
+        var old = Entry(L.Epoch(5)) with { PinnedAt = pinnedAt, EpochLog = [log] };
 
         var entry = TrustPolicy.Accept(old, L.Epoch(5), [], new byte[32], old.DeviceId, Now, confirmedCurrent: true);
 
-        Assert.Equal(Now, entry.PinnedAt);
+        // The head did not change, so it keeps the time it was pinned.
+        Assert.Equal(pinnedAt, entry.PinnedAt);
         Assert.Equal(Now, entry.LastCurrent);
         Assert.Equal([log], entry.EpochLog);
         Assert.Empty(entry.Revoked);
         Assert.Equal(old.Head, entry.Head);
+    }
+
+    [Fact]
+    public void Accept_NewEntryFingerprintNot30Bytes_Throws()
+    {
+        foreach (var length in new[] { 0, 29, 31, 32 })
+        {
+            Assert.Throws<ArgumentException>(() => TrustPolicy.Accept(null, L.Epoch(3), [], new byte[length], TestVaults.DeviceId, Now, true));
+        }
+
+        // An existing entry keeps its fingerprint, so the argument is not checked.
+        Assert.NotNull(TrustPolicy.Accept(Entry(L.Epoch(3)), L.Epoch(3), [], default, TestVaults.DeviceId, Now, true));
     }
 
     [Fact]
@@ -504,7 +553,7 @@ public sealed class TrustPolicyTests
     [Fact]
     public void Accept_ThenClassifySameFile_Known()
     {
-        var fresh = TrustPolicy.Accept(null, L.Epoch(3), [], new byte[32], TestVaults.DeviceId, Now, confirmedCurrent: true);
+        var fresh = TrustPolicy.Accept(null, L.Epoch(3), [], new byte[30], TestVaults.DeviceId, Now, confirmedCurrent: true);
         Assert.Equal(TrustCase.Known, TrustPolicy.Classify(fresh, L.Epoch(3), Now).Case);
 
         var extended = TrustPolicy.Accept(fresh, L.Epoch(9), [], new byte[32], TestVaults.DeviceId, Now, confirmedCurrent: true);
@@ -544,6 +593,16 @@ public sealed class TrustPolicyTests
     public void ChooseForkDefault_DifferentVaults_Throws()
     {
         Assert.Throws<ArgumentException>(() => TrustPolicy.ChooseForkDefault(L.Epoch(2), L.OtherVault));
+    }
+
+    [Fact]
+    public void ChooseForkDefault_SameVaultIdOtherGenesis_Throws()
+    {
+        Assert.Equal(L.Epoch(1).VaultId, L.OtherGenesis.VaultId);
+        Assert.NotEqual(L.Epoch(1).Genesis.Identity, L.OtherGenesis.Genesis.Identity);
+
+        Assert.Throws<ArgumentException>(() => TrustPolicy.ChooseForkDefault(L.Epoch(1), L.OtherGenesis));
+        Assert.Throws<ArgumentException>(() => TrustPolicy.ChooseForkDefault(L.OtherGenesis, L.Epoch(2)));
     }
 
     [Fact]
@@ -667,6 +726,9 @@ public sealed class TrustPolicyTests
 
         public KeyBlockSummary OtherVault { get; private set; } = null!;
 
+        /// <summary>Gets a vault with the same vault identifier as the lineage but another genesis link (created a day later).</summary>
+        public KeyBlockSummary OtherGenesis { get; private set; } = null!;
+
         public static TrustLineage Build()
         {
             var lineage = new TrustLineage();
@@ -679,6 +741,12 @@ public sealed class TrustPolicyTests
             using (var other = TestVaults.Build(new TestVaultOptions { Seed = "trust policy other", PassphraseKdf = KdfParameters.WriterMinimum }))
             {
                 lineage.OtherVault = Summary(other.ToBytes());
+            }
+
+            var later = TestVaults.Now.AddDays(1);
+            using (var other = TestVaults.Build(new TestVaultOptions { Seed = "trust policy", PassphraseKdf = KdfParameters.WriterMinimum, Clock = later }))
+            {
+                lineage.OtherGenesis = Summary(other.ToBytes());
             }
 
             var a = lineage.A;

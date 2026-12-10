@@ -187,6 +187,17 @@ public sealed record CustomField(string Caption, bool Secret, FieldValue Value)
 /// <param name="WarnDays">How many days before the expiry to warn, 0 to 3,650.</param>
 public sealed record RecordExpiry(VaultTimestamp ExpiresAt, long? WarnDays)
 {
+    /// <summary>Prints no member: the expiry date and the warning days are vault content (spec 11.4).</summary>
+    /// <param name="builder">The builder to print to.</param>
+    /// <returns>True when members were printed.</returns>
+    #pragma warning disable IDE0051, CA1822 // Called by the synthesized ToString.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("ExpiresAt = <redacted>, WarnDays = <redacted>, UnknownElements = ").Append(UnknownElements?.Count ?? 0);
+        return true;
+    }
+    #pragma warning restore IDE0051, CA1822
+
     /// <summary>Gets the elements that this reader does not know, kept so that they are written back unchanged.</summary>
     public IReadOnlyList<TlvElement> UnknownElements { get; init; } = [];
 }

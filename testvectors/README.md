@@ -250,8 +250,9 @@ Each case of `cases` has:
 The rules in brief. 30 days is 2,592,000,000 ms. An epoch-log entry is recent when `accepted_at > now - 30 days` (future times
 count); the rate rule blocks when the recent entries plus `epochs_spanned` exceed 10, so the two rate cases set a synthetic
 log (the rule counts entries, not epoch numbers). `last_current` blocks when `now - last_current > 30 days`. A changed slot
-blocks only when it is in `unlocked_slots`. `StaleTrustStore` needs `own_counter_in_file` and a lower `device_states` entry
-for `device_id`.
+blocks only when it is in `unlocked_slots` or is the `last_slot`. `StaleTrustStore` needs `own_counter_in_file` and either
+no `device_states` entry for `device_id` (nothing recorded counts as lower) or a lower one. Identities in `revoked` are
+(`slot_id`, `slot_type`) pairs.
 
 | Case | Pinned | Key block | Expected |
 |---|---|---|---|

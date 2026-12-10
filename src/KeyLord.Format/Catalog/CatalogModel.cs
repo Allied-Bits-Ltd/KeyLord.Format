@@ -242,8 +242,17 @@ public sealed record CardFieldDefinition(
     string? HintKey,
     FieldRestrictions Restrictions)
 {
-    /// <summary>Gets the flags of the field on this card, each at most once in a valid catalog; empty when the field has none.</summary>
-    public IReadOnlyList<FieldFlag> Flags { get; init; } = [];
+    private readonly IReadOnlyList<FieldFlag> _flags = Array.AsReadOnly(Array.Empty<FieldFlag>());
+
+    /// <summary>
+    /// Gets the flags of the field on this card, each at most once in a valid catalog; empty when the field has none. The list is
+    /// a read-only copy of the one it was set from.
+    /// </summary>
+    public IReadOnlyList<FieldFlag> Flags
+    {
+        get => _flags;
+        init => _flags = Array.AsReadOnly((value ?? throw new ArgumentNullException(nameof(value))).ToArray());
+    }
 
     /// <summary>Gets a value indicating whether the field has the <see cref="FieldFlag.Important"/> flag.</summary>
     public bool IsImportant => Flags.Contains(FieldFlag.Important);

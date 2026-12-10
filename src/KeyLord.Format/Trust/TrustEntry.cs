@@ -9,19 +9,19 @@ using KeyLord.Format.KeyBlocks;
 /// application keeps it, integrity-protected, and passes it to <see cref="TrustPolicy.Classify"/> before any unlock.
 /// </summary>
 /// <param name="VaultId">The vault identifier the entry is kept under.</param>
-/// <param name="Fingerprint">The vault fingerprint (spec 6.6), computed from <paramref name="Genesis"/>.</param>
+/// <param name="Fingerprint">The 30-byte vault fingerprint (spec 6.6), computed from <paramref name="Genesis"/>.</param>
 /// <param name="Genesis">The genesis link the fingerprint was computed from.</param>
 /// <param name="Head">The link of the newest accepted epoch.</param>
 /// <param name="HeadKeyBlockId">The KeyBlockId of the newest accepted epoch.</param>
 /// <param name="LineageDigest">The lineage digest up to <paramref name="Head"/>, as <see cref="KeyBlocks.LineageDigest.Compute"/> returns it.</param>
-/// <param name="PinnedAt">When the head was pinned.</param>
+/// <param name="PinnedAt">When the head was pinned; a later accept of the same head keeps it.</param>
 /// <param name="LastCurrent">When this device last confirmed that its head was current: a Known open, or a sync that found no newer key block.</param>
 /// <param name="EpochLog">When each accepted epoch was accepted, for the rate rule.</param>
 /// <param name="Slots">The slots of the head; their <c>SlotId</c>s are expected to be unique (when not, the first one is compared).</param>
 /// <param name="Revoked">The identities removed at some epoch, with that epoch.</param>
 /// <param name="DeviceStates">The highest device-state <c>Counter</c> seen from each device.</param>
 /// <param name="DeviceId">This device's identifier for this vault.</param>
-/// <param name="UnlockedSlots">Every passphrase slot this device has unlocked with.</param>
+/// <param name="UnlockedSlots">Every passphrase slot this device has unlocked with; with <paramref name="LastSlot"/>, the slots whose change blocks.</param>
 /// <param name="LastSlot">The passphrase slot this device used last; null when none.</param>
 /// <param name="MaxRevision">The highest manifest revision seen; informational.</param>
 public sealed record TrustEntry(
@@ -80,7 +80,7 @@ public sealed record PinnedSlot(
 /// <param name="AcceptedAt">When it was accepted.</param>
 public sealed record EpochAcceptance(uint Epoch, VaultTimestamp AcceptedAt);
 
-/// <summary>An identity removed at some epoch (spec 9.3, <c>revoked</c>).</summary>
+/// <summary>An identity removed at some epoch (spec 9.3, <c>revoked</c>); the identity is the (<c>SlotId</c>, <c>SlotType</c>) pair.</summary>
 /// <param name="SlotId">The slot identifier of the removed identity.</param>
 /// <param name="SlotType">Its slot type.</param>
 /// <param name="Epoch">The epoch that removed it.</param>

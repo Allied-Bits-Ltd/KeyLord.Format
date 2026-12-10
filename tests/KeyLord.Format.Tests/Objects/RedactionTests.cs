@@ -6,12 +6,46 @@ using System.Reflection;
 using KeyLord.Format.KeyBlocks;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
+using KeyLord.Format.Trust;
 using KeyLord.Format.Vaults;
 using Xunit;
 
 public sealed class RedactionTests
 {
     private const string Marker = "zq9marker7x";
+
+    /// <summary>The byte every sample byte array is filled with; its hex form must never appear.</summary>
+    private const byte MarkerByte = 0xA7;
+
+    /// <summary>
+    /// Public records whose content-typed members are all catalog definitions shipped with the application (identifiers,
+    /// resource keys, patterns and limits), never vault content; the sweep leaves them out.
+    /// </summary>
+    private static readonly Dictionary<string, string> CatalogDefinitions = new(StringComparer.Ordinal)
+    {
+        ["ChoiceOption"] = "a choice identifier and the resource key of its label",
+        ["FieldRestrictions"] = "the catalog's pattern, bounds and validator name",
+        ["CardFieldDefinition"] = "a field identifier, resource keys and an autofill role",
+        ["CardDefinition"] = "a card identifier, resource keys and a category",
+        ["FieldRegistryEntry"] = "a registry field identifier and its format",
+        ["GroupPartDefinition"] = "a part identifier and its resource key",
+    };
+
+    /// <summary>
+    /// Public record members of a content type that are not vault content and may print as is, each with the reason. The sweep
+    /// gives them a valid identifier instead of the marker.
+    /// </summary>
+    private static readonly Dictionary<string, string> NotContent = new(StringComparer.Ordinal)
+    {
+        ["RecordField.FieldId"] = "a catalog field identifier",
+        ["GroupPart.PartId"] = "a part identifier defined by the field format",
+        ["KeyChange.FieldId"] = "a catalog field identifier",
+        ["KeyChange.PartId"] = "a part identifier defined by the field format",
+        ["ChangedKeyPart.FieldId"] = "a catalog field identifier",
+        ["ChangedKeyPart.PartId"] = "a part identifier defined by the field format",
+        ["ObjectInfo.WriterVersion"] = "the writing application's name and version",
+        ["AtomicWriteOptions.BackupPath"] = "a file-system path chosen by the application, not vault content",
+    };
 
     [Fact]
     public void TextValue_ToString_HidesValue()
@@ -203,6 +237,122 @@ public sealed class RedactionTests
         }
 
         Assert.True(swept >= 2);
+    }
+
+    [Fact]
+    public void RecordExpiry_ToString_HidesDateAndWarnDays()
+    {
+        var text = new RecordExpiry(new VaultTimestamp(1_812_345_678_901L), 4242).ToString();
+
+        Assert.DoesNotContain("1812345678901", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("4242", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AllPublicRecords_WithContentMembers_Redact()
+    {
+        var swept = new List<string>();
+        var leaks = new List<string>();
+        foreach (var type in typeof(PassphraseSlotSpec).Assembly.GetExportedTypes())
+        {
+            if (type.IsAbstract || type.IsGenericTypeDefinition || type.GetMethod("<Clone>$") is null || CatalogDefinitions.ContainsKey(type.Name))
+            {
+                continue;
+            }
+
+            var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => IsContentType(p.PropertyType)).ToList();
+            if (properties.Count == 0)
+            {
+                continue;
+            }
+
+            // The widest constructor, internal ones included; the record's copy constructor is left out.
+            var ctor = type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .Where(c => c.GetParameters() is not [{ } only] || only.ParameterType != type)
+                .OrderByDescending(c => c.GetParameters().Length)
+                .First();
+            var args = ctor.GetParameters().Select(p => SweepSample(type, p.ParameterType, p.Name!)).ToArray();
+            object instance;
+            try
+            {
+                instance = ctor.Invoke(args);
+            }
+            catch (TargetInvocationException ex)
+            {
+                Assert.Fail($"{type.Name} could not be built for the sweep: {ex.InnerException?.Message}");
+                return;
+            }
+
+            foreach (var property in properties.Where(p => p.SetMethod is { IsPublic: true }))
+            {
+                property.SetValue(instance, SweepSample(type, property.PropertyType, property.Name));
+            }
+
+            var text = instance.ToString()!;
+            if (text.Contains(Marker, StringComparison.Ordinal)
+                || text.Contains("A7A7", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("A7-A7", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("p6en", StringComparison.Ordinal))
+            {
+                leaks.Add(text);
+            }
+
+            swept.Add(type.Name);
+        }
+
+        Assert.Empty(leaks);
+
+        // The sweep reaches the records that carry vault content.
+        Assert.Contains(nameof(RecordBody), swept);
+        Assert.Contains(nameof(PinnedSlot), swept);
+        Assert.Contains(nameof(TrustEntry), swept);
+        Assert.Contains(nameof(SlotSummary), swept);
+        Assert.Contains(nameof(KeyChange), swept);
+
+        // Every allow-listed type exists, and every allow-listed member is a content-typed member of a swept record.
+        var exported = typeof(PassphraseSlotSpec).Assembly.GetExportedTypes().Select(static t => t.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.All(CatalogDefinitions.Keys, name => Assert.Contains(name, exported));
+        foreach (var member in NotContent.Keys)
+        {
+            var parts = member.Split('.');
+            Assert.Contains(parts[0], swept);
+            var type = typeof(PassphraseSlotSpec).Assembly.GetExportedTypes().Single(t => t.Name == parts[0]);
+            Assert.True(type.GetProperty(parts[1]) is { } p && IsContentType(p.PropertyType), member + " is not a content member.");
+        }
+    }
+
+    private static bool IsContentType(Type type)
+        => type == typeof(string)
+        || type == typeof(char[])
+        || type == typeof(byte[])
+        || type == typeof(ReadOnlyMemory<byte>)
+        || type == typeof(ReadOnlyMemory<byte>?);
+
+    private static object? SweepSample(Type owner, Type type, string name)
+    {
+        var member = owner.Name + "." + char.ToUpperInvariant(name[0]) + name[1..];
+        if (type == typeof(string))
+        {
+            return NotContent.ContainsKey(member) ? "abc" : Marker + name;
+        }
+
+        if (type == typeof(byte[]) || type == typeof(ReadOnlyMemory<byte>) || type == typeof(ReadOnlyMemory<byte>?))
+        {
+            var bytes = Enumerable.Repeat(MarkerByte, 32).ToArray();
+            return type == typeof(byte[]) ? bytes : (object)new ReadOnlyMemory<byte>(bytes);
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
+        {
+            return Array.CreateInstance(type.GetGenericArguments()[0], 0);
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))
+        {
+            return Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(type.GetGenericArguments()));
+        }
+
+        return Sample(type, name);
     }
 
     private static object? Sample(Type type, string name)

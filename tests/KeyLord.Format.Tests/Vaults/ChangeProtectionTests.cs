@@ -1008,6 +1008,30 @@ public partial class ChangeProtectionTests
     }
 
     [Fact]
+    public void ChangeProtection_NewFileAtObjectCap_Succeeds()
+    {
+        using var tv = Build(new TestVaultOptions { Passphrases = [TestVaults.Passphrase, Second] });
+        tv.RefreshDeviceState();
+        using var vault = Open(tv.ToBytes());
+        var change = new ProtectionChange { Keep = [Kept(SlotOf(tv, TestVaults.Passphrase))] };
+        using var destination = new MemoryStream();
+
+        // The new file adds the epoch-recipients object of the new epoch.
+        var cap = vault.Objects.Count + 1;
+        using (var refused = new MemoryStream())
+        {
+            Assert.Throws<ProtectionChangeException>(() => vault.ChangeProtection(change, TestVaults.Writer(), refused, null, CachedKdf, maxObjects: cap - 1));
+        }
+
+        var result = vault.ChangeProtection(change, TestVaults.Writer(), destination, null, CachedKdf, maxObjects: cap);
+        result.Vault.Dispose();
+
+        // The new file holds exactly the cap.
+        using var reopened = Open(destination.ToArray());
+        Assert.Equal(cap, reopened.Objects.Count);
+    }
+
+    [Fact]
     public void ChangeProtectionToFile_BackupStepThrows_ResultReturnedOldVaultDisposed()
     {
         using var tv = Build();
