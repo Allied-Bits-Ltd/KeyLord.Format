@@ -1,5 +1,5 @@
 {
-  "description": "Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation and a card change, one record each.",
+  "description": "Card handling: an unknown card, an unknown field, a kind mismatch, a duplicated non-repeatable field, a restriction violation and a card change; an ssh_key group, a group with an unknown and a wrong-kind part, five malformed groups and a group in a custom field; a group in a history item, a comment-only key edit, a key field deleted and re-added, a record trimmed at the object limit, and a record with 65 key changes. One record each. The key material is synthetic.",
   "passphrase": "correct horse battery staple",
   "kdf": {
     "memory_kib": 65536,
@@ -10,6 +10,7 @@
     {
       "name": "unknown_card",
       "description": "A record of a card this reader does not know: every field is shown masked and read-only.",
+      "object_id": "3fe9dab6-64a3-4a4b-9181-7d9302de2e6e",
       "title": "Unknown card",
       "card_type": "kl.future_card",
       "fields": [
@@ -20,7 +21,9 @@
           "placement": "UnknownCard",
           "masked": true,
           "editable": false,
-          "searchable": false
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
         },
         {
           "field_id": "port",
@@ -29,13 +32,22 @@
           "placement": "UnknownCard",
           "masked": true,
           "editable": false,
-          "searchable": false
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
         }
-      ]
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
     },
     {
       "name": "unknown_field",
       "description": "A field the catalog does not know, on a known card.",
+      "object_id": "5c0ccb70-5b2a-4cce-b361-eb49cb133eda",
       "title": "Unknown field",
       "card_type": "kl.login",
       "fields": [
@@ -46,13 +58,22 @@
           "placement": "OtherUnknownField",
           "masked": true,
           "editable": false,
-          "searchable": false
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
         }
-      ]
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
     },
     {
       "name": "kind_mismatch",
       "description": "A password stored as an Integer: the stored kind does not match the registry.",
+      "object_id": "ccd69bd0-4f81-4b4d-bf4f-3c286adb2506",
       "title": "Kind mismatch",
       "card_type": "kl.login",
       "fields": [
@@ -63,13 +84,22 @@
           "placement": "OtherKindMismatch",
           "masked": true,
           "editable": false,
-          "searchable": false
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
         }
-      ]
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
     },
     {
       "name": "duplicated_field",
       "description": "A non-repeatable field stored twice: only the first is editable.",
+      "object_id": "2922ed93-9ad2-4c2e-9a7f-cf2e53ed7d34",
       "title": "Duplicated field",
       "card_type": "kl.login",
       "fields": [
@@ -80,7 +110,9 @@
           "placement": "Card",
           "masked": false,
           "editable": true,
-          "searchable": true
+          "searchable": true,
+          "parts": null,
+          "malformed_reason": null
         },
         {
           "field_id": "username",
@@ -89,13 +121,22 @@
           "placement": "Card",
           "masked": false,
           "editable": false,
-          "searchable": true
+          "searchable": true,
+          "parts": null,
+          "malformed_reason": null
         }
-      ]
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
     },
     {
       "name": "restriction_violation",
       "description": "A cvv of five digits breaks the card\u0027s restriction; it loads unchanged and stays on the card.",
+      "object_id": "194c773b-39dc-46f1-ae33-d78ad49de18b",
       "title": "Restriction violation",
       "card_type": "kl.payment_card",
       "fields": [
@@ -106,13 +147,22 @@
           "placement": "Card",
           "masked": true,
           "editable": true,
-          "searchable": false
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
         }
-      ]
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
     },
     {
       "name": "card_change",
       "description": "A kl.login record saved again as kl.server: url is no longer declared by the card; username and password still are.",
+      "object_id": "a2a19511-b396-47c9-813e-e7e427cfd723",
       "title": "Card change",
       "card_type": "kl.server",
       "fields": [
@@ -123,7 +173,9 @@
           "placement": "OtherRegistryField",
           "masked": false,
           "editable": false,
-          "searchable": false
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
         },
         {
           "field_id": "username",
@@ -132,7 +184,9 @@
           "placement": "Card",
           "masked": false,
           "editable": true,
-          "searchable": true
+          "searchable": true,
+          "parts": null,
+          "malformed_reason": null
         },
         {
           "field_id": "password",
@@ -141,9 +195,867 @@
           "placement": "Card",
           "masked": true,
           "editable": true,
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": null
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "ssh_key_group",
+      "description": "An ssh_key group on kl.ssh_key: secrecy is per part, so the private key and the passphrase are masked and never searched, while the public key and the comment are shown and searched.",
+      "object_id": "f165725c-6647-4d12-b09c-d82cb5fad42c",
+      "title": "SSH key group",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": true,
+          "parts": [
+            {
+              "part_id": "comment",
+              "storage": "Text",
+              "value": "work laptop",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            },
+            {
+              "part_id": "passphrase",
+              "storage": "Text",
+              "value": "synthetic passphrase",
+              "placement": "Defined",
+              "masked": true,
+              "editable": true,
+              "searchable": false
+            },
+            {
+              "part_id": "private_key",
+              "storage": "Text",
+              "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABARUfNr5y\niI2KL4pXYu8694AAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIFn2ji/PWZDQN6EE\nKgnqLKYlSOba8GsaXD9RdjRqUQi1AAAAoK9y6XDloY9ILX9DlTz0swJb4Ys76vT5qzrw7D\nk\u002B2V4\u002Bd1gShziUeZCZ0VD9iO7qmoGk2DU3gwED7pX32iOaKCyJi7U6s/9\u002Bf5ZuA19ri9LN\nPZ9onlqBrkUb817Lc4zXegJ3rttQihCQpN7I/LqOHwO95eQF7ukIOx5pIRl3WttSNvYTy0\nrjmTxMad9uEem4PUb3s7VfzJP3qFb/A\u002B83rDQ=\n-----END OPENSSH PRIVATE KEY-----\n",
+              "placement": "Defined",
+              "masked": true,
+              "editable": true,
+              "searchable": false
+            },
+            {
+              "part_id": "public_key",
+              "storage": "Text",
+              "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFn2ji/PWZDQN6EEKgnqLKYlSOba8GsaXD9RdjRqUQi1 alice@example.com",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            }
+          ],
+          "malformed_reason": null
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "group_unknown_and_wrong_kind_parts",
+      "description": "An ssh_key group with a part the format does not define (future_part) and a passphrase part stored as an Integer: both are masked and read-only, the defined parts are not.",
+      "object_id": "fe713188-ad1c-4b9a-86e2-e9c1d6f51928",
+      "title": "Unknown and wrong-kind parts",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": true,
+          "parts": [
+            {
+              "part_id": "comment",
+              "storage": "Text",
+              "value": "laptop",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            },
+            {
+              "part_id": "future_part",
+              "storage": "Text",
+              "value": "x",
+              "placement": "UnknownPart",
+              "masked": true,
+              "editable": false,
+              "searchable": false
+            },
+            {
+              "part_id": "passphrase",
+              "storage": "Integer",
+              "value": "7",
+              "placement": "KindMismatch",
+              "masked": true,
+              "editable": false,
+              "searchable": false
+            },
+            {
+              "part_id": "public_key",
+              "storage": "Text",
+              "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN6aJb/9ViJjntdsWpUUvbAr6lBwfcK26236tmTJvFRC bob@example.com",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            }
+          ],
+          "malformed_reason": null
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "malformed_duplicate_part_id",
+      "description": "Two parts with the PartId comment. The field is unknown: masked, read-only and preserved byte for byte; the record is valid.",
+      "object_id": "88019141-e649-4408-a951-8fdc86f16d0c",
+      "title": "Duplicate part",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "1500013a0000000100011600000001000307000000636f6d6d656e7410000301000000780100011600000001000307000000636f6d6d656e741000030100000079",
+          "placement": "OtherMalformedGroup",
+          "masked": true,
+          "editable": false,
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": "DuplicatePartId"
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "malformed_parts_out_of_order",
+      "description": "The part public_key before the part comment. The field is unknown: masked, read-only and preserved byte for byte; the record is valid.",
+      "object_id": "cc4f48f7-45a9-4864-8e86-cac55cba21ad",
+      "title": "Parts out of order",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "1500018e0000000100016a0000000100030a0000007075626c69635f6b6579100003520000007373682d65643235353139204141414143334e7a6143316c5a4449314e54453541414141494d6462693053504c467730616c6752464a667949343465664d4a50366b5165757636556d632b654171384720630100011600000001000307000000636f6d6d656e741000030100000078",
+          "placement": "OtherMalformedGroup",
+          "masked": true,
+          "editable": false,
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": "PartsOutOfOrder"
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "malformed_nested_group",
+      "description": "A part that holds another Group. The field is unknown: masked, read-only and preserved byte for byte; the record is valid.",
+      "object_id": "7ab4f8a6-fe91-48a2-9e14-425bf3ac3b04",
+      "title": "Nested group",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "150001390000000100013200000001000307000000636f6d6d656e741500011d0000000100011600000001000307000000636f6d6d656e741000030100000078",
+          "placement": "OtherMalformedGroup",
+          "masked": true,
+          "editable": false,
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": "NestedGroup"
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "malformed_17_parts",
+      "description": "17 parts, p00 to p16. The field is unknown: masked, read-only and preserved byte for byte; the record is valid.",
+      "object_id": "a1d73d62-4469-4577-ad75-1356825444c4",
+      "title": "Seventeen parts",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "150001a90100000100011200000001000303000000703030100003010000007801000112000000010003030000007030311000030100000078010001120000000100030300000070303210000301000000780100011200000001000303000000703033100003010000007801000112000000010003030000007030341000030100000078010001120000000100030300000070303510000301000000780100011200000001000303000000703036100003010000007801000112000000010003030000007030371000030100000078010001120000000100030300000070303810000301000000780100011200000001000303000000703039100003010000007801000112000000010003030000007031301000030100000078010001120000000100030300000070313110000301000000780100011200000001000303000000703132100003010000007801000112000000010003030000007031331000030100000078010001120000000100030300000070313410000301000000780100011200000001000303000000703135100003010000007801000112000000010003030000007031361000030100000078",
+          "placement": "OtherMalformedGroup",
+          "masked": true,
+          "editable": false,
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": "TooManyParts"
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "malformed_two_values",
+      "description": "A part with a Text and an Integer value. The field is unknown: masked, read-only and preserved byte for byte; the record is valid.",
+      "object_id": "ea33b516-f95e-492b-b63e-b4a859bf4093",
+      "title": "Two values",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "1500012c0000000100012500000001000307000000636f6d6d656e741000030100000078110004080000000100000000000000",
+          "placement": "OtherMalformedGroup",
+          "masked": true,
+          "editable": false,
+          "searchable": false,
+          "parts": null,
+          "malformed_reason": "PartValueCount"
+        }
+      ],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "malformed_group_in_custom_field",
+      "description": "A well-formed Group inside a CustomField, which never holds one: the custom field is unknown (masked, not searched), and the record is valid.",
+      "object_id": "e6afcd3e-89c6-48c3-b774-194ac927ac14",
+      "title": "Group in a custom field",
+      "card_type": "kl.ssh_key",
+      "fields": [],
+      "custom_fields": [
+        {
+          "caption": "Key",
+          "secret": false,
+          "storage": "Group",
+          "value": "1500011d0000000100011600000001000307000000636f6d6d656e741000030100000078",
+          "malformed_reason": "InCustomField",
+          "masked": true,
           "searchable": false
         }
-      ]
+      ],
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": false
+    },
+    {
+      "name": "key_swap",
+      "description": "A group in a HistoryItem: an ssh_key group whose key was swapped. The history holds the previous group, and KeyChanges holds one entry for each key-bearing part.",
+      "object_id": "c7ee8987-d8bf-4147-a085-5d15ea15e85f",
+      "title": "Key swap",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": true,
+          "parts": [
+            {
+              "part_id": "private_key",
+              "storage": "Text",
+              "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABCEeNpLsA\nHMqCo4m23SMA4eAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIFfHqZEKQo1pIZPi\n3WttuxQDdulcIQXBEuIiCXd3obRMAAAAoNSsfWjJaSmB0LzS1JwbUphZzLDa8lBt6OB4je\njfqZlKSD/mfRRYZhk1X/1GQNkZcVdhaBOleATuKONCR075q0sMwBLCAMXmu5klzA92fnNc\nsJMFSolMuTNkYtFaGMPzTXzxz56TzQBw0aFFWtOYxjmP9TD1tayCh/YCfLmiSpkW/NishZ\n/cYCdg0or7rFMTXv9K4bmP8psKbUO8KgF8LME=\n-----END OPENSSH PRIVATE KEY-----\n",
+              "placement": "Defined",
+              "masked": true,
+              "editable": true,
+              "searchable": false
+            },
+            {
+              "part_id": "public_key",
+              "storage": "Text",
+              "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFfHqZEKQo1pIZPi3WttuxQDdulcIQXBEuIiCXd3obRM deploy",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            }
+          ],
+          "malformed_reason": null
+        }
+      ],
+      "custom_fields": null,
+      "history": [
+        [
+          {
+            "field_id": "ssh_key",
+            "storage": "Group",
+            "parts": [
+              {
+                "part_id": "private_key",
+                "storage": "Text",
+                "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABB18ORFYE\nXFE9tX8eugPeZRAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAINQNoGmwQIogvJEX\n8MU9Exbhheq8T57ZvqbDHXDGRB0QAAAAoF3J5oeNS2AswQGU9XpJhQnNdP0x4ZnN0FIcLb\nzxM7ncmAJVK61fPD9HgszuAKGLFfdYZjNE/iPXC4Aq5\u002BRnFbEHR7NFgI054yjbcGE\u002B7cZB\npftsa7zJiqQM9MRgIX0mIIw6TaL9hi9THJIzTyoj4ZDpCro9ZoxSrlU3520glg2hgHbH6W\n8lGlKWH1wQX/VD/YoO7YT2n33LTq5ocZQssLU=\n-----END OPENSSH PRIVATE KEY-----\n"
+              },
+              {
+                "part_id": "public_key",
+                "storage": "Text",
+                "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINQNoGmwQIogvJEX8MU9Exbhheq8T57ZvqbDHXDGRB0Q deploy"
+              }
+            ]
+          }
+        ]
+      ],
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": [
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "fcffc9404f17b8039da897f6f35cddc3d86aebb6f2d10309f477280fa28e7a5e",
+          "new_fingerprint": "0db3c88735eb37c2fbee2be4de3e51b329ffdfb2909d500837b457bd46af8b35"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "f34b95d6d87bf4af7970638dea448f4c4c9c034f23dd4cc4b76ce556d43457cc",
+          "new_fingerprint": "77f02d5210a9bf03430b2d441d917e67844ad9e51bb2b9985811ea06aabd2f0a"
+        }
+      ],
+      "quarantined": false
+    },
+    {
+      "name": "comment_only_edit",
+      "description": "Only the comment of the public-key line changed. The previous value is kept in the history (public_key is a key-bearing part), and no KeyChange is written, because the fingerprint of the decoded key is unchanged.",
+      "object_id": "24242359-0ec1-425d-b83f-e25955885132",
+      "title": "Comment-only edit",
+      "card_type": "kl.ssh_key",
+      "fields": [
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": true,
+          "parts": [
+            {
+              "part_id": "private_key",
+              "storage": "Text",
+              "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABCK/XP\u002BF5\nRCWSL4NwhvrQGxAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIF1NjWfk\u002BYBDAMCj\nzZAze6Egp57RlcJ6wOevl9IbqId9AAAAoFXlvXUb3ua82TQ\u002BwQ/VHzx3\u002BQorzhsb1DzZOk\ntY\u002BFzQjH6mHc/CWqROPHSyA9BXG\u002BGfGJh6T0V\u002Bcgf3y3Zp9MSdN5FoYDmH55K/xNS1SGZQ\nLrc0CWNRm10ObavV6xAI4ovIfA/qCNodP5eJAF3o8k793XF4uWrdkhwDoG3psqnwDkFn/t\n7oEClvvCDy2df3Ei\u002BDPZeDkFa83iO14KRxIpA=\n-----END OPENSSH PRIVATE KEY-----\n",
+              "placement": "Defined",
+              "masked": true,
+              "editable": true,
+              "searchable": false
+            },
+            {
+              "part_id": "public_key",
+              "storage": "Text",
+              "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF1NjWfk\u002BYBDAMCjzZAze6Egp57RlcJ6wOevl9IbqId9 bob",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            }
+          ],
+          "malformed_reason": null
+        }
+      ],
+      "custom_fields": null,
+      "history": [
+        [
+          {
+            "field_id": "ssh_key",
+            "storage": "Group",
+            "parts": [
+              {
+                "part_id": "private_key",
+                "storage": "Text",
+                "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABCK/XP\u002BF5\nRCWSL4NwhvrQGxAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIF1NjWfk\u002BYBDAMCj\nzZAze6Egp57RlcJ6wOevl9IbqId9AAAAoFXlvXUb3ua82TQ\u002BwQ/VHzx3\u002BQorzhsb1DzZOk\ntY\u002BFzQjH6mHc/CWqROPHSyA9BXG\u002BGfGJh6T0V\u002Bcgf3y3Zp9MSdN5FoYDmH55K/xNS1SGZQ\nLrc0CWNRm10ObavV6xAI4ovIfA/qCNodP5eJAF3o8k793XF4uWrdkhwDoG3psqnwDkFn/t\n7oEClvvCDy2df3Ei\u002BDPZeDkFa83iO14KRxIpA=\n-----END OPENSSH PRIVATE KEY-----\n"
+              },
+              {
+                "part_id": "public_key",
+                "storage": "Text",
+                "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF1NjWfk\u002BYBDAMCjzZAze6Egp57RlcJ6wOevl9IbqId9 alice"
+              }
+            ]
+          }
+        ]
+      ],
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": [],
+      "quarantined": false
+    },
+    {
+      "name": "key_deleted_and_re_added",
+      "description": "An ssh_key field deleted in one save and another key added in the next: KeyChanges records each key-bearing part, first as removed (no new fingerprint), then as added (no old fingerprint). The history holds the deleted group.",
+      "object_id": "1a7e9205-0fb2-453a-b50e-525ada089191",
+      "title": "Key deleted and re-added",
+      "card_type": "kl.server",
+      "fields": [
+        {
+          "field_id": "hostname",
+          "storage": "Text",
+          "value": "build.example.com",
+          "placement": "Card",
+          "masked": false,
+          "editable": true,
+          "searchable": true,
+          "parts": null,
+          "malformed_reason": null
+        },
+        {
+          "field_id": "ssh_key",
+          "storage": "Group",
+          "value": "",
+          "placement": "Card",
+          "masked": true,
+          "editable": true,
+          "searchable": true,
+          "parts": [
+            {
+              "part_id": "private_key",
+              "storage": "Text",
+              "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABDuVNOxzU\nVJ354NEDJMfOUiAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIB\u002BdhqG6\u002BCptIN\u002BI\nAr0mGtiUogChYDYHFe64xjATKvD/AAAAoEUrtA\u002Bu57f3cPR7LxGNEFlH86DG4B71d2VaR/\nwKDiQ7von6klb9ugPWmfo98FwLCbRW7x5NCpKsGiolFoBDPBCY0IkGj3zsE6q2Gx/0ffyD\ndCgiU8nccyAgonAJfXzdI2l/oxNlPKI7NR/G0HYkZ7P3yLlTVTKXduMBjJU5smQIqBNYff\n97BbH\u002BkuRYL1UONtEc6F1l1iwLHdwSxITZ0Rc=\n-----END OPENSSH PRIVATE KEY-----\n",
+              "placement": "Defined",
+              "masked": true,
+              "editable": true,
+              "searchable": false
+            },
+            {
+              "part_id": "public_key",
+              "storage": "Text",
+              "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB\u002BdhqG6\u002BCptIN\u002BIAr0mGtiUogChYDYHFe64xjATKvD/ build",
+              "placement": "Defined",
+              "masked": false,
+              "editable": true,
+              "searchable": true
+            }
+          ],
+          "malformed_reason": null
+        }
+      ],
+      "custom_fields": null,
+      "history": [
+        [
+          {
+            "field_id": "ssh_key",
+            "storage": "Group",
+            "parts": [
+              {
+                "part_id": "private_key",
+                "storage": "Text",
+                "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABDnLEqxm0\nGuBfVohU4aFcCzAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIOXBC8yNPiCubBVG\nStN1HV7s6Sv4SinIAXaZzkmUxUA6AAAAoPvH3xxEqJUvvURnRHmw3WQbcJVPExCZ9Uib\u002BA\nc2riMH3J5D54U5gqPnAiHuXmcPf\u002ByO79afGPSyR2\u002BfmVRI5Mf\u002BjQ8wjy\u002B9cXcXC6NJL\u002BSA\nUWZI1t6nxrD6a/rK7C3NpewnosWVpInde/NoyeIsAwV\u002BmqnvHFSqAKwcPGjPi1I2T1BRSM\nnRh8lIeFg3w7hWP4wLOEpln9VZA6Cysar4REw=\n-----END OPENSSH PRIVATE KEY-----\n"
+              },
+              {
+                "part_id": "public_key",
+                "storage": "Text",
+                "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOXBC8yNPiCubBVGStN1HV7s6Sv4SinIAXaZzkmUxUA6 build"
+              }
+            ]
+          }
+        ]
+      ],
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": [
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "a50ee488eed521c63051f61a7aeb89cff87e2cb2a30a8fb179bdb6407258d3a0",
+          "new_fingerprint": null
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "f7384113ae5991a8e9b24c81165d469aa98a9e2fa4aac536372cb9923595fed4",
+          "new_fingerprint": null
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": null,
+          "new_fingerprint": "918d0616abc18eef54f89b335c3b696d2950a5a50abdcde656f33321835fadb1"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": null,
+          "new_fingerprint": "ca890d9028ea06694532536e28fde2d6ae0e60afcb5f4ff373074b94b59ff0a3"
+        }
+      ],
+      "quarantined": false
+    },
+    {
+      "name": "trimmed_history",
+      "description": "An ssh_key group of about 180 KiB (a synthetic key, a passphrase of 60,000 \u0027p\u0027 and a comment of 60,000 \u0027c\u0027) swapped in 25 saves. The history would take the record over 4 MiB, so the writer dropped the oldest items; KeyChanges keeps every swap, including those whose history items were dropped. The field values are not listed.",
+      "object_id": "6c4eb664-69e2-4443-bd4b-262f410a1398",
+      "title": "Trimmed history",
+      "card_type": "kl.ssh_key",
+      "fields": [],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": 22,
+      "dropped_history_items": 3,
+      "key_changes": [
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "151bc085c9a19cfea0a62b3ec5850a73de9b4c5dde98a6d595559f61d6a6e326",
+          "new_fingerprint": "862da9410c4965e7d777fb80ab9d5552204319cb7787465e11ba144676a3b80d"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "789e05c4c3b9bd8ed6162ed0239876cfb8d0ada35b59f3d9f4e200c286047381",
+          "new_fingerprint": "45902b4a0e12b48ed2484399c15b07b3cd6dd560542a945725e862076b63c43d"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "862da9410c4965e7d777fb80ab9d5552204319cb7787465e11ba144676a3b80d",
+          "new_fingerprint": "74f25bdddd2f4d033877699dec4f9a15944d01f87f38e4c7245c02e4f39ffe24"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "45902b4a0e12b48ed2484399c15b07b3cd6dd560542a945725e862076b63c43d",
+          "new_fingerprint": "deb5fb70861b7f0b99233ec5266550e33b6d2844ed67615a4f8b2a802576bf06"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "74f25bdddd2f4d033877699dec4f9a15944d01f87f38e4c7245c02e4f39ffe24",
+          "new_fingerprint": "af43670fc42cf3713fbd44314b66de7f5349161ff2e3075068c5158ff00431fb"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "deb5fb70861b7f0b99233ec5266550e33b6d2844ed67615a4f8b2a802576bf06",
+          "new_fingerprint": "72f0ed1cf1e3db3fe26617a9884c0eece3a73c29b410a2470b44a93ae575f922"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "af43670fc42cf3713fbd44314b66de7f5349161ff2e3075068c5158ff00431fb",
+          "new_fingerprint": "8f0652b3db7c90d64f8e753a3d40050c103268e1cb1a98b4b5d382eb4b447d18"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "72f0ed1cf1e3db3fe26617a9884c0eece3a73c29b410a2470b44a93ae575f922",
+          "new_fingerprint": "0e43082161561888d435b32497c2a914a62704cf7309c57179c492f8ff328407"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "8f0652b3db7c90d64f8e753a3d40050c103268e1cb1a98b4b5d382eb4b447d18",
+          "new_fingerprint": "bfaf4a6083a771c0cc373e001d056257e302041d8e3a1e44050c240dd668d656"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "0e43082161561888d435b32497c2a914a62704cf7309c57179c492f8ff328407",
+          "new_fingerprint": "723936c2b68b4553c98db65655b69ce9d3dd272007f68758bb15341fcac1ad39"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "bfaf4a6083a771c0cc373e001d056257e302041d8e3a1e44050c240dd668d656",
+          "new_fingerprint": "256d635bf3f82f26708aa848d7328231a973fe6728b025ef3d7cbcddd2315804"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "723936c2b68b4553c98db65655b69ce9d3dd272007f68758bb15341fcac1ad39",
+          "new_fingerprint": "9a3bba8ab6710340706988cb4dec539712e107e69b92e401ef80bc8cb7dfb527"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "256d635bf3f82f26708aa848d7328231a973fe6728b025ef3d7cbcddd2315804",
+          "new_fingerprint": "db91e0f220292250d9e94302d8e6e854c9facf06a70ad95f91afd4d5230ca269"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "9a3bba8ab6710340706988cb4dec539712e107e69b92e401ef80bc8cb7dfb527",
+          "new_fingerprint": "6162f53faeefba949139c8cd61328f883711f4903d4e33cb5e7144aecf92cded"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "db91e0f220292250d9e94302d8e6e854c9facf06a70ad95f91afd4d5230ca269",
+          "new_fingerprint": "909466eb2760d3c02ce6af5ee7bd3f61e2e14592dc3b0051c3b0257e2620914c"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "6162f53faeefba949139c8cd61328f883711f4903d4e33cb5e7144aecf92cded",
+          "new_fingerprint": "5a6f2e49c8637efa0d1378b57fcd5b8ee3427dc9aaa1dac50b792356b9a064f1"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "909466eb2760d3c02ce6af5ee7bd3f61e2e14592dc3b0051c3b0257e2620914c",
+          "new_fingerprint": "6f1eecd0f7d15e9fd6e9ccaf7173ffb51f75488255d315bfe4ecb9a1a31309b4"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "5a6f2e49c8637efa0d1378b57fcd5b8ee3427dc9aaa1dac50b792356b9a064f1",
+          "new_fingerprint": "b45107cab27f3f769279106db29ff323a7bb069db8b587abdf022bcffb07a876"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "6f1eecd0f7d15e9fd6e9ccaf7173ffb51f75488255d315bfe4ecb9a1a31309b4",
+          "new_fingerprint": "fc0c6ac251ee04047382b606209460e8b9939fc735a03d26ff046a9df9cbd225"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "b45107cab27f3f769279106db29ff323a7bb069db8b587abdf022bcffb07a876",
+          "new_fingerprint": "e84de0dea0c936ceeba013ee520ac89001d9419a192141176afe9620d03e15b7"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "fc0c6ac251ee04047382b606209460e8b9939fc735a03d26ff046a9df9cbd225",
+          "new_fingerprint": "5a1f9669f7d78472885bf9c268c8581ea77d50a6f1fd786eafbf55ed24253a0d"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "e84de0dea0c936ceeba013ee520ac89001d9419a192141176afe9620d03e15b7",
+          "new_fingerprint": "e4b9c4a336d672f08e392061b136b6f629f16a08339410ddf9a164953440d08e"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "5a1f9669f7d78472885bf9c268c8581ea77d50a6f1fd786eafbf55ed24253a0d",
+          "new_fingerprint": "23a0348707785e8facf011c0def2c7970889d402fe6e65facd337ed8ecae5665"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "e4b9c4a336d672f08e392061b136b6f629f16a08339410ddf9a164953440d08e",
+          "new_fingerprint": "159d3bf0e3cd882216f9809d1087e111ae379804b799b50626b28126e4223ca6"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "23a0348707785e8facf011c0def2c7970889d402fe6e65facd337ed8ecae5665",
+          "new_fingerprint": "c3014c0b1eda2c8099acabd372efec06ebfda7f0c7c734387dd9ed8fe4c674f5"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "159d3bf0e3cd882216f9809d1087e111ae379804b799b50626b28126e4223ca6",
+          "new_fingerprint": "c2f8cdcf8192d97d004a5886882c73c85eb7fbf4b82d667427b4e21b327dab69"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "c3014c0b1eda2c8099acabd372efec06ebfda7f0c7c734387dd9ed8fe4c674f5",
+          "new_fingerprint": "e8150a8ed4e818cac1e2b09ec8efa710bbf895c9cb71ea71391cb165b8e7ec9b"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "c2f8cdcf8192d97d004a5886882c73c85eb7fbf4b82d667427b4e21b327dab69",
+          "new_fingerprint": "21aaf2c51983f986962aa13d4a9b143c7a66abbc4da8dfae529f00715458be29"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "e8150a8ed4e818cac1e2b09ec8efa710bbf895c9cb71ea71391cb165b8e7ec9b",
+          "new_fingerprint": "a1eff0fc836b1cbad4dc465c6664733c2685c37c1e5bea69f4085579167c1bcd"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "21aaf2c51983f986962aa13d4a9b143c7a66abbc4da8dfae529f00715458be29",
+          "new_fingerprint": "d7111f7f03aa8d920edd0c6036785f374cf574138474a6a1f79d0e53ec20bb1d"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "a1eff0fc836b1cbad4dc465c6664733c2685c37c1e5bea69f4085579167c1bcd",
+          "new_fingerprint": "3bf58c942b38f75a3f62c4222afaca771584636c771e797f6d0133653ff05f59"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "d7111f7f03aa8d920edd0c6036785f374cf574138474a6a1f79d0e53ec20bb1d",
+          "new_fingerprint": "4769d6824fea440405392aa2cc1486c4a77d1b7bd830259723347ebd5ebe0a86"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "3bf58c942b38f75a3f62c4222afaca771584636c771e797f6d0133653ff05f59",
+          "new_fingerprint": "e5ceded2185042e84da417d5166c15f07dd4e19a1cb906885af55552a04e3e4c"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "4769d6824fea440405392aa2cc1486c4a77d1b7bd830259723347ebd5ebe0a86",
+          "new_fingerprint": "0172216d516a665f5a3fbe55cc162a5e61a6c0b3b3e73e7341a018ce6387f497"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "e5ceded2185042e84da417d5166c15f07dd4e19a1cb906885af55552a04e3e4c",
+          "new_fingerprint": "d8c8daf4464379acb2b8c837369cf1401a4a9a391808f771f27e22166b39dd4b"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "0172216d516a665f5a3fbe55cc162a5e61a6c0b3b3e73e7341a018ce6387f497",
+          "new_fingerprint": "04e0c37d958887893f8f428e333eec45822a4b950be23390722b45700687188b"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "d8c8daf4464379acb2b8c837369cf1401a4a9a391808f771f27e22166b39dd4b",
+          "new_fingerprint": "8f0bb881162c81e736a723a92b5cbad0a3e0b9cf66fe3c54812c59f27f4d1db1"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "04e0c37d958887893f8f428e333eec45822a4b950be23390722b45700687188b",
+          "new_fingerprint": "f044088d1f35576716e5d6539307b53be2c66b466c18b15aa900407d2341f0b7"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "8f0bb881162c81e736a723a92b5cbad0a3e0b9cf66fe3c54812c59f27f4d1db1",
+          "new_fingerprint": "ff8d3c2820b77342bc08a6d1053a582c086db8061e930242a1013f034b181d40"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "f044088d1f35576716e5d6539307b53be2c66b466c18b15aa900407d2341f0b7",
+          "new_fingerprint": "8455851c8ba3648ad628bde2e340ec538693b3c0a57df5cd5ba1d3b39f810407"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "ff8d3c2820b77342bc08a6d1053a582c086db8061e930242a1013f034b181d40",
+          "new_fingerprint": "5c67b9c092cb29c63264b68063359bb605773cb57b6ac709ec695eb4a6e2c519"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "8455851c8ba3648ad628bde2e340ec538693b3c0a57df5cd5ba1d3b39f810407",
+          "new_fingerprint": "50ccbc5dafbaf6ee4209191a4b107064ed6242b764fe9bad8ded1580bafd1663"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "5c67b9c092cb29c63264b68063359bb605773cb57b6ac709ec695eb4a6e2c519",
+          "new_fingerprint": "c615029fee2888c40965694b3127f413c374ee3a4e3c0206fb3517994666152f"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "50ccbc5dafbaf6ee4209191a4b107064ed6242b764fe9bad8ded1580bafd1663",
+          "new_fingerprint": "5995e0f2f20b7fd18437e7b9250dc594d8cae4ddead09fcd38768c576312e405"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "c615029fee2888c40965694b3127f413c374ee3a4e3c0206fb3517994666152f",
+          "new_fingerprint": "7b56bc7b9015f6417757d11ed0cae92aace7ddf2095a1de58828e575f15c7dfe"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "5995e0f2f20b7fd18437e7b9250dc594d8cae4ddead09fcd38768c576312e405",
+          "new_fingerprint": "b324cf0a04e2aa83cea0c0f334fb5accd3a623bde8a0ec59bde16f3ac8d3ba70"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "7b56bc7b9015f6417757d11ed0cae92aace7ddf2095a1de58828e575f15c7dfe",
+          "new_fingerprint": "8dbf35739cab7a2ea30179588122ffa93842fc9f837a24805c12bd4ac9679407"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "b324cf0a04e2aa83cea0c0f334fb5accd3a623bde8a0ec59bde16f3ac8d3ba70",
+          "new_fingerprint": "a692a30f24543dfcd930445328e027a8df341f6900221c06396f8d9b675fc997"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "private_key",
+          "old_fingerprint": "8dbf35739cab7a2ea30179588122ffa93842fc9f837a24805c12bd4ac9679407",
+          "new_fingerprint": "2a8ec68a0f45c80773043850482e63946e50521c1c7eadbd5fe0054689f25dba"
+        },
+        {
+          "field_id": "ssh_key",
+          "part_id": "public_key",
+          "old_fingerprint": "a692a30f24543dfcd930445328e027a8df341f6900221c06396f8d9b675fc997",
+          "new_fingerprint": "d530bb85e18e89a2786df196842accab2a5bc061b65ac0763809ace1283de272"
+        }
+      ],
+      "quarantined": false
+    },
+    {
+      "name": "sixty_five_key_changes",
+      "description": "A record whose KeyChanges holds 65 entries, one more than the format allows (the last entry repeats the first). The reader quarantines the record.",
+      "object_id": "d49fe5f3-7f72-490b-8389-3de2286a0d2a",
+      "title": null,
+      "card_type": null,
+      "fields": [],
+      "custom_fields": null,
+      "history": null,
+      "history_item_count": null,
+      "dropped_history_items": null,
+      "key_changes": null,
+      "quarantined": true
     }
   ]
 }

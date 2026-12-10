@@ -16,12 +16,12 @@
     {
       "name": "B",
       "file": "t7-base-b.klv",
-      "description": "A two-epoch vault: the epoch-2 core and link have ReId set and an IdKeyCommit, and the Kind 9 object is present.",
+      "description": "A two-epoch vault made by a real ChangeProtection: created at epoch 1 with two passphrase slots and one record, then the second slot removed and the kept slot raised to the writer-minimum Argon2id parameters. The removal re-IDs the vault: the epoch-2 core and link have ReId set and an IdKeyCommit, and the re-ID key history (Kind 9) holds the epoch-2 ID key.",
       "passphrase": "t7 base passphrase",
       "hint": null,
       "kdf": {
-        "memory_kib": 19456,
-        "iterations": 2,
+        "memory_kib": 65536,
+        "iterations": 3,
         "parallelism": 1
       }
     },
@@ -424,7 +424,69 @@
       "observed": null
     },
     {
-      "file": "t7-negative/49-core-reid-cleared.klv",
+      "file": "t7-negative/49-link-signature-ecdsa-half.klv",
+      "base": "A",
+      "description": "Flip bit 0 of byte 3,309 of the link LinkSignature, the first byte of its ECDSA half: the ML-DSA-65 half still verifies.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/50-core-epoch-verify-key-p384-half.klv",
+      "base": "A",
+      "description": "Flip bit 0 of byte 1,952 of the core EpochVerifyKey, the first byte (0x04) of its P-384 point.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/51-manifest-entries-swapped.klv",
+      "base": "A",
+      "description": "The manifest is sealed again with its first two Objects entries swapped.",
+      "stage": "unlock",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/52-open-tombstone-previous-kind-5.klv",
+      "base": "A",
+      "description": "A tombstone with PreviousKind 5 is added (and the manifest sealed again): the file opens and that object is quarantined.",
+      "stage": "open",
+      "expected": "Opens",
+      "observed": {
+        "display_hint": null,
+        "urls": null,
+        "file_names": null,
+        "quarantined": [
+          "dd567c48-15a0-4b4a-9e1f-38ca3ba624b4"
+        ]
+      }
+    },
+    {
+      "file": "t7-negative/53-open-shard-entries-swapped.klv",
+      "base": "A",
+      "description": "Deleted-set shard 0 with two entries is added, sealed with its entries swapped (and the manifest sealed again): the file opens and the shard is quarantined.",
+      "stage": "open",
+      "expected": "Opens",
+      "observed": {
+        "display_hint": null,
+        "urls": null,
+        "file_names": null,
+        "quarantined": [
+          "42976e46-e780-4339-9f79-d0bd031a1234"
+        ]
+      }
+    },
+    {
+      "file": "t7-negative/54-keyblock-unknown-65537-bytes.klv",
+      "base": "A",
+      "description": "An ignorable element 0x8010 (Bytes) whose complete encoding is 65,537 bytes is appended to the key-block root, and keyblock_length adjusted: over the 64 KiB limit of unknown key-block data.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/55-core-reid-cleared.klv",
       "base": "B",
       "description": "Epoch-2 core: ReId 1 becomes 0 while IdKeyCommit is still present.",
       "stage": "read",
@@ -432,7 +494,7 @@
       "observed": null
     },
     {
-      "file": "t7-negative/50-core-id-key-commit.klv",
+      "file": "t7-negative/56-core-id-key-commit.klv",
       "base": "B",
       "description": "Flip bit 0 of the epoch-2 core IdKeyCommit.",
       "stage": "read",
@@ -440,7 +502,7 @@
       "observed": null
     },
     {
-      "file": "t7-negative/51-link-reid-cleared.klv",
+      "file": "t7-negative/57-link-reid-cleared.klv",
       "base": "B",
       "description": "Epoch-2 link: ReId 1 becomes 0 while IdKeyCommit is still present.",
       "stage": "read",
@@ -448,7 +510,7 @@
       "observed": null
     },
     {
-      "file": "t7-negative/52-link-id-key-commit.klv",
+      "file": "t7-negative/58-link-id-key-commit.klv",
       "base": "B",
       "description": "Flip bit 0 of the epoch-2 link IdKeyCommit.",
       "stage": "read",
@@ -456,7 +518,31 @@
       "observed": null
     },
     {
-      "file": "t7-negative/53-recipient-cert-hash-mismatch.klv",
+      "file": "t7-negative/59-links-swapped.klv",
+      "base": "B",
+      "description": "The two links of the lineage are swapped.",
+      "stage": "read",
+      "expected": "Tampered",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/60-core-slots-swapped.klv",
+      "base": "C",
+      "description": "The two slots of the core are swapped.",
+      "stage": "read",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/61-recipients-swapped.klv",
+      "base": "C",
+      "description": "The epoch-recipients object (Kind 8) is sealed again with its two Recipient entries swapped, and the manifest sealed again.",
+      "stage": "unlock",
+      "expected": "Corrupt",
+      "observed": null
+    },
+    {
+      "file": "t7-negative/62-recipient-cert-hash-mismatch.klv",
       "base": "C",
       "description": "The type-2 slot\u0027s CertSha256 is not the SHA-256 of the Certificate in its epoch-recipients entry.",
       "stage": "unlock",
@@ -464,7 +550,7 @@
       "observed": null
     },
     {
-      "file": "t7-negative/54-open-hint-with-bidi-and-control-characters.klv",
+      "file": "t7-negative/63-open-hint-with-bidi-and-control-characters.klv",
       "base": "A",
       "description": "The hint holds a right-to-left override and a bell character (written with the hint rules skipped); the file opens and the displayed hint has them removed.",
       "stage": "open",
@@ -472,11 +558,12 @@
       "observed": {
         "display_hint": "petname",
         "urls": null,
-        "file_names": null
+        "file_names": null,
+        "quarantined": null
       }
     },
     {
-      "file": "t7-negative/55-open-url-schemes.klv",
+      "file": "t7-negative/64-open-url-schemes.klv",
       "base": "A",
       "description": "A record holds url values with the schemes file: and ms-msdt:; the file opens and a reader must ask before opening them.",
       "stage": "open",
@@ -493,11 +580,12 @@
             "action": "ConfirmFirst"
           }
         ],
-        "file_names": null
+        "file_names": null,
+        "quarantined": null
       }
     },
     {
-      "file": "t7-negative/56-open-attachment-names.klv",
+      "file": "t7-negative/65-open-attachment-names.klv",
       "base": "A",
       "description": "A record has attachments named ..\\x and CON; the file opens and a reader must sanitize the names before using them as file names.",
       "stage": "open",
@@ -514,7 +602,8 @@
             "name": "CON",
             "sanitized": "_CON"
           }
-        ]
+        ],
+        "quarantined": null
       }
     }
   ]
