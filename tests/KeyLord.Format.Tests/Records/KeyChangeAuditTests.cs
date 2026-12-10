@@ -271,7 +271,7 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
-    public void Audit_FieldOverMaxCount_MarkedOnlyNeverChecked()
+    public void Audit_FieldOverMaxCount_StillChecked()
     {
         var held = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(5)]);
         var newer = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(6)]);
@@ -279,8 +279,20 @@ public class KeyChangeAuditTests
         var verdict = Descendant(held, newer);
 
         Assert.True(verdict.ChangedKey);
-        Assert.False(verdict.Alert);
+        Assert.True(verdict.Alert);
         Assert.Equal([new ChangedKeyPart("ssh_key", 4, "public_key")], verdict.ChangedParts);
+    }
+
+    [Fact]
+    public void Audit_FieldOverMaxCountWithMatchingEntry_Holds()
+    {
+        var held = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(5)]);
+        var newer = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(6)], Kc(5, 6));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.True(verdict.ChangedKey);
+        Assert.False(verdict.Alert);
     }
 
     [Fact]
@@ -296,7 +308,7 @@ public class KeyChangeAuditTests
     }
 
     [Fact]
-    public void Audit_OnlyNewerOverMaxCount_MarkedOnlyNeverChecked()
+    public void Audit_OnlyNewerOverMaxCount_StillChecked()
     {
         var held = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4)]);
         var newer = Record(Server, [Pk(1), Pk(2), Pk(3), Pk(4), Pk(5)]);
@@ -304,12 +316,12 @@ public class KeyChangeAuditTests
         var verdict = Descendant(held, newer);
 
         Assert.True(verdict.ChangedKey);
-        Assert.False(verdict.Alert);
+        Assert.True(verdict.Alert);
         Assert.Equal([new ChangedKeyPart("ssh_key", 4, "public_key")], verdict.ChangedParts);
     }
 
     [Fact]
-    public void Audit_CardChanged_EachVersionMeasuredAgainstItsOwnCard()
+    public void Audit_CardChanged_CheckedWhateverTheCard()
     {
         // Two values are within kl.server's maximum of 4, but over kl.ssh_key's, whose ssh_key is not repeatable.
         var heldOnServer = Record(Server, [Pk(1), Pk(2)]);
@@ -319,20 +331,13 @@ public class KeyChangeAuditTests
         var withinBoth = Record(SshKeyCard, [Pk(1)]);
         var changedWithinBoth = Record(Server, [Pk(3)]);
 
-        var newerOver = Descendant(heldOnServer, newerOnSshKeyCard);
-        var heldOver = Descendant(heldOnSshKeyCard, newerOnServer);
-        var neitherOver = Descendant(withinBoth, changedWithinBoth);
-
-        Assert.True(newerOver.ChangedKey);
-        Assert.False(newerOver.Alert);
-        Assert.True(heldOver.ChangedKey);
-        Assert.False(heldOver.Alert);
-        Assert.True(neitherOver.ChangedKey);
-        Assert.True(neitherOver.Alert);
+        Assert.True(Descendant(heldOnServer, newerOnSshKeyCard).Alert);
+        Assert.True(Descendant(heldOnSshKeyCard, newerOnServer).Alert);
+        Assert.True(Descendant(withinBoth, changedWithinBoth).Alert);
     }
 
     [Fact]
-    public void Audit_NonRepeatableFieldWithTwoValues_MarkedOnlyNeverChecked()
+    public void Audit_NonRepeatableFieldWithTwoValues_StillChecked()
     {
         var held = Record(SshKeyCard, [Pk(1), Pk(2)]);
         var newer = Record(SshKeyCard, [Pk(1), Pk(3)]);
@@ -340,7 +345,7 @@ public class KeyChangeAuditTests
         var verdict = Descendant(held, newer);
 
         Assert.True(verdict.ChangedKey);
-        Assert.False(verdict.Alert);
+        Assert.True(verdict.Alert);
     }
 
     [Fact]
@@ -352,6 +357,84 @@ public class KeyChangeAuditTests
         var verdict = Descendant(held, newer);
 
         Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_JunkEntryForFieldNeitherVersionHolds_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], Filler(1));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_AddedThenRemovedInFieldNeitherVersionHolds_Holds()
+    {
+        var added = new KeyChange(Earlier, "pkcs12", "file", null, Fp(5));
+        var removed = new KeyChange(Earlier, "pkcs12", "file", Fp(5), null);
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], added, removed);
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_EntryForPartThatIsNotKeyBearing_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], new KeyChange(Earlier, "ssh_key", "comment", null, Fp(9)));
+
+        var verdict = Descendant(held, newer);
+
+        Assert.False(verdict.ChangedKey);
+        Assert.True(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_EntryForPartUnknownToTheFormat_Alert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], new KeyChange(Earlier, "ssh_key", "not_a_part", Fp(1), Fp(1)));
+
+        Assert.True(Descendant(held, newer).Alert);
+    }
+
+    [Theory]
+    [InlineData("password")]
+    [InlineData("key_text")]
+    [InlineData("not_in_registry")]
+    public void Audit_EntryForFieldWithoutGroupFormat_Alert(string fieldId)
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], new KeyChange(Earlier, fieldId, "file", Fp(1), Fp(1)));
+
+        Assert.True(Descendant(held, newer).Alert);
+    }
+
+    [Fact]
+    public void Audit_JunkEntryInConflictWinner_NoAlert()
+    {
+        var held = Record(Server, [Pk(1)]);
+        var newer = Record(Server, [Pk(1)], Filler(1));
+
+        var verdict = KeyChangeAudit.Compare(held, newer, CardCatalog.Default, newerDescendsFromHeld: false);
+
+        Assert.False(verdict.Alert);
+    }
+
+    [Fact]
+    public void Audit_JunkEntryHeldAlready_NotReplayedAgain()
+    {
+        var held = Record(Server, [Pk(1)], Filler(1));
+        var newer = Record(Server, [Pk(2)], Filler(1), Kc(1, 2));
+
+        Assert.False(Descendant(held, newer).Alert);
     }
 
     [Fact]

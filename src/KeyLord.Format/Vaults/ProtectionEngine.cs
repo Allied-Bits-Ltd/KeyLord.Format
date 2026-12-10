@@ -149,7 +149,6 @@ internal sealed class ProtectionEngine
         var epoch = built.KeyBlock.Core.Epoch;
         return new ProtectionChangeReport(epoch, map is not null, ProtectionRules.IsNearEpochCap(epoch), addedIds, plan.RemovedSlotIds, plan.ChangedSlotIds, save)
         {
-            WeakSlots = plan.WeakSlotIds,
             KeyBlockUnknowns = outcome,
             DroppedDerivedIdQuarantined = move.Dropped,
             ObjectIdMap = move.ReIdObjects,

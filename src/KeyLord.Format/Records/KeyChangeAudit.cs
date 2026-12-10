@@ -21,7 +21,7 @@ public static class KeyChangeAudit
     /// <summary>Compares the device's own version of a record with a newer one.</summary>
     /// <param name="held">The version the device holds.</param>
     /// <param name="newer">The newer version the device takes.</param>
-    /// <param name="catalog">The card catalog: its registry gives the group format of each field, its cards the value counts.</param>
+    /// <param name="catalog">The card catalog: its registry gives the group format of each field.</param>
     /// <param name="newerDescendsFromHeld">
     /// <see langword="true"/> when <paramref name="newer"/> descends from <paramref name="held"/>; <see langword="false"/> when it
     /// is the winner of a conflict, whose losing side's entries live in the conflict copy, so that no alert is raised.
@@ -33,7 +33,7 @@ public static class KeyChangeAudit
         ArgumentNullException.ThrowIfNull(newer);
         ArgumentNullException.ThrowIfNull(catalog);
         var changedParts = new List<ChangedKeyPart>();
-        var checks = new List<(string FieldId, string PartId, List<byte[]> Held, List<byte[]> Newer)>();
+        var checks = new List<ReplayCheck>();
         foreach (var fieldId in held.Fields.Concat(newer.Fields).Select(static f => f.FieldId).Distinct(StringComparer.Ordinal))
         {
             var heldValues = ValuesOf(held, fieldId);
@@ -50,12 +50,9 @@ public static class KeyChangeAudit
                 continue;
             }
 
-            if (heldValues.Length <= MaxCount(catalog, held, fieldId) && newerValues.Length <= MaxCount(catalog, newer, fieldId))
+            foreach (var part in KeyFingerprint.KeyBearingParts(format))
             {
-                foreach (var part in KeyFingerprint.KeyBearingParts(format))
-                {
-                    checks.Add((fieldId, part.PartId, Fingerprints(format, part, heldValues), Fingerprints(format, part, newerValues)));
-                }
+                checks.Add(new ReplayCheck(fieldId, part.PartId, Fingerprints(format, part, heldValues), Fingerprints(format, part, newerValues)));
             }
 
             foreach (var (heldIndex, newerIndex) in KeyValueMatcher.Pair(format, heldValues, newerValues))
@@ -74,34 +71,57 @@ public static class KeyChangeAudit
             }
         }
 
-        var alert = newerDescendsFromHeld && !LogIsContinuous(held.KeyChanges, newer.KeyChanges, checks);
+        var alert = newerDescendsFromHeld && !LogIsContinuous(held, newer, catalog, checks);
         return new KeyChangeVerdict(changedParts.Count > 0, alert, changedParts);
     }
 
     /// <summary>
     /// Checks the key-change log of a descendant: <paramref name="held"/>'s entries must still be there (other than the oldest,
-    /// dropped because <paramref name="newer"/> holds 64), and the entries appended after them must replay every check.
-    /// When the cap removed all of <paramref name="held"/>'s entries, continuity cannot be judged and the log passes.
+    /// dropped because <paramref name="newer"/> holds 64), and the entries appended after them must replay every check. The
+    /// checks are every key-bearing part of every group field either version holds, plus every (field, part) pair an appended
+    /// entry names, even for a field neither version holds; an entry naming a part that is not key-bearing in its field's group
+    /// format, or a field without a group format, cannot be applied. When the cap removed all of <paramref name="held"/>'s
+    /// entries, continuity cannot be judged and the log passes.
     /// </summary>
-    private static bool LogIsContinuous(
-        IReadOnlyList<KeyChange> held,
-        IReadOnlyList<KeyChange> newer,
-        List<(string FieldId, string PartId, List<byte[]> Held, List<byte[]> Newer)> checks)
+    private static bool LogIsContinuous(RecordBody held, RecordBody newer, CardCatalog catalog, List<ReplayCheck> checks)
     {
-        if (KeptHeldEntries(held, newer) is not { } kept)
+        if (KeptHeldEntries(held.KeyChanges, newer.KeyChanges) is not { } kept)
         {
             return false;
         }
 
-        if (held.Count > 0 && kept == 0)
+        if (held.KeyChanges.Count > 0 && kept == 0)
         {
             return true;
         }
 
-        var remaining = newer.Skip(kept).ToArray();
-        foreach (var (fieldId, partId, heldFingerprints, newerFingerprints) in checks)
+        var remaining = newer.KeyChanges.Skip(kept).ToArray();
+        var checkedPairs = checks.Select(static c => (c.FieldId, c.PartId)).ToHashSet();
+        foreach (var entry in remaining)
         {
-            if (!Replay(remaining, fieldId, partId, heldFingerprints, newerFingerprints))
+            if (checkedPairs.Contains((entry.FieldId, entry.PartId)))
+            {
+                continue;
+            }
+
+            catalog.Registry.TryGetValue(entry.FieldId, out var registryEntry);
+            if (registryEntry is not { Storage: StorageKind.Group, GroupFormat: { } format }
+                || KeyFingerprint.KeyBearingParts(format).FirstOrDefault(p => string.Equals(p.PartId, entry.PartId, StringComparison.Ordinal)) is not { } part)
+            {
+                return false;
+            }
+
+            checks.Add(new ReplayCheck(
+                entry.FieldId,
+                entry.PartId,
+                Fingerprints(format, part, ValuesOf(held, entry.FieldId)),
+                Fingerprints(format, part, ValuesOf(newer, entry.FieldId))));
+            checkedPairs.Add((entry.FieldId, entry.PartId));
+        }
+
+        foreach (var check in checks)
+        {
+            if (!Replay(remaining, check.FieldId, check.PartId, check.Held, check.Newer))
             {
                 return false;
             }
@@ -228,16 +248,6 @@ public static class KeyChangeAudit
         }
     }
 
-    /// <summary>
-    /// The largest number of values of a field that the check follows: the card's maximum for a repeatable field, 1 for a field
-    /// the card does not mark repeatable or does not define.
-    /// </summary>
-    private static int MaxCount(CardCatalog catalog, RecordBody record, string fieldId)
-    {
-        var definition = catalog.FindCard(record.CardType)?.Fields.FirstOrDefault(f => string.Equals(f.Id, fieldId, StringComparison.Ordinal));
-        return definition is { Repeatable: true } ? definition.EffectiveMaxCount : 1;
-    }
-
     private static FieldValue[] ValuesOf(RecordBody body, string fieldId) =>
         body.Fields.Where(f => string.Equals(f.FieldId, fieldId, StringComparison.Ordinal)).Select(static f => f.Value).ToArray();
 
@@ -257,6 +267,9 @@ public static class KeyChangeAudit
         && SameFingerprint(a.OldFingerprint, b.OldFingerprint)
         && SameFingerprint(a.NewFingerprint, b.NewFingerprint)
         && FieldValueComparer.ElementsEqual(a.UnknownElements, b.UnknownElements);
+
+    /// <summary>One replay: a field and key-bearing part, with the fingerprint multisets of the held and the newer version.</summary>
+    private sealed record ReplayCheck(string FieldId, string PartId, List<byte[]> Held, List<byte[]> Newer);
 }
 
 /// <summary>The outcome of the changed-key check for one newer version of a record.</summary>

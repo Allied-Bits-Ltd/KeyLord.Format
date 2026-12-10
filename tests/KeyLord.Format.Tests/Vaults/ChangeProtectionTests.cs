@@ -782,7 +782,6 @@ public partial class ChangeProtectionTests
         Assert.NotEqual(keptSlot, added);
         Assert.Empty(report.RemovedSlots);
         Assert.Equal([keptSlot], report.ChangedSlots);
-        Assert.Empty(report.WeakSlots);
         Assert.Equal(3, reopened.KeyBlock.Lineage.Count);
         Assert.Equal(reopened.KeyBlock.Lineage[^1].Identity, report.Save.Head);
         Assert.Equal(3u, report.Save.Head.Epoch);

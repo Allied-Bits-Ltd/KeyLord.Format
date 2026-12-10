@@ -44,7 +44,11 @@ public sealed record DroppedQuarantined(Id16 ObjectId, Id16 ChangeId, bool Authe
 /// </param>
 /// <param name="AddedSlots">The identifiers of the slots added, in the order of <see cref="ProtectionChange.Add"/>.</param>
 /// <param name="RemovedSlots">The identifiers of the slots of the old core that the new core does not have, in slot order.</param>
-/// <param name="ChangedSlots">The kept slots whose salt, parameters or hint changed.</param>
+/// <param name="ChangedSlots">
+/// The kept slots whose salt, parameters or hint changed. Every kept slot below the writer minimum is raised, so it is listed
+/// here; for a slot in the trust store's <c>last_slot</c>, the notice says its parameters were raised, never that its
+/// passphrase is unchanged.
+/// </param>
 /// <param name="Save">
 /// What was written and seen, as for a save: the head and key block of the new epoch, the new versions written (the epoch
 /// recipients, this device's state and repaired or extended deleted-set shards, under their new identifiers; under re-ID also
@@ -61,9 +65,6 @@ public sealed record ProtectionChangeReport(
     IReadOnlyList<Id16> ChangedSlots,
     SaveReport Save)
 {
-    /// <summary>Gets the kept slots whose parameters stay below the writer minimum, so the application can warn and offer an upgrade.</summary>
-    public IReadOnlyList<Id16> WeakSlots { get; init; } = [];
-
     /// <summary>
     /// Gets the renaming of object identifiers by a re-ID (old to new) for every object carried into the new file: content
     /// objects and authenticated quarantined objects through the mapping, other devices' states to their new derived

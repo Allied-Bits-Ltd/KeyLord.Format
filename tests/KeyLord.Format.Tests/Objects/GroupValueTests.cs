@@ -353,6 +353,27 @@ public class GroupValueTests
     }
 
     [Fact]
+    public void Open_GroupHeaderNotAContainer_RecordQuarantined_OthersReadable()
+    {
+        var field = TlvElement.OfContainer(0x0022, [Str(0x0001, "key"), Str(GroupTag, "text")]);
+        using var tv = TestVaults.Build();
+        var recordId = tv.NewObjectId();
+        tv.Put(tv.SealPlaintext(recordId, EncodePlaintext(Common().Append(field).ToList())));
+        var (goodChildren, _) = FaultRecord("critical_tag");
+        var goodId = tv.NewObjectId();
+        tv.Put(tv.SealPlaintext(goodId, EncodePlaintext(goodChildren)));
+        tv.RefreshDeviceState();
+
+        using var vault = Open(tv.ToBytes());
+
+        var quarantined = Assert.Single(vault.Quarantined);
+        Assert.Equal(recordId, quarantined.ObjectId);
+        Assert.Equal(QuarantineReason.MalformedPlaintext, quarantined.Reason);
+        Assert.Null(vault.Find(recordId));
+        Assert.IsType<RecordBody>(vault.Find(goodId)!.Body);
+    }
+
+    [Fact]
     public void Group_HeaderLengthExceedsItsContainer_IsCorrupt()
     {
         var content = Raw(0x0001, TlvType.Container, Raw(0x0001, TlvType.String, "a"u8.ToArray()));

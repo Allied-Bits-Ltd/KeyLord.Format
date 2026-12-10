@@ -166,7 +166,6 @@ public class ProtectionPlannerTests
         Assert.Equal(ExpectedSecret(passphrase, decision.KdfSalt, decision.Kdf), decision.SlotSecret.Span.ToArray());
         Assert.Equal(change == "label_only" ? [] : [slotId], plan.ChangedSlotIds);
         Assert.False(plan.ReId);
-        Assert.Empty(plan.WeakSlotIds);
     }
 
     [Fact]
@@ -489,7 +488,6 @@ public class ProtectionPlannerTests
         var passphrase = change == "new_passphrase" ? "a new passphrase" : TestVaults.Passphrase;
         Assert.Equal(ExpectedSecret(passphrase, decision.KdfSalt, expectedKdf), decision.SlotSecret.Span.ToArray());
         Assert.Equal([slotId], plan.ChangedSlotIds);
-        Assert.Empty(plan.WeakSlotIds);
         Assert.False(plan.ReId);
     }
 

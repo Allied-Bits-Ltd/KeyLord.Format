@@ -121,7 +121,6 @@ internal static class ProtectionPlanner
                 change.Add.ToArray(),
                 removed,
                 decisions.Where(static d => d.Changed).Select(static d => d.SlotId).ToArray(),
-                decisions.Where(static d => !d.Kdf.IsAllowedForWriters).Select(static d => d.SlotId).ToArray(),
                 reId);
             Array.Clear(secrets);
             return plan;
@@ -284,21 +283,18 @@ internal sealed class ProtectionPlan : IDisposable
     /// <param name="addedSlots">The slots to add.</param>
     /// <param name="removedSlotIds">The slots of the current core that are not kept, in slot order.</param>
     /// <param name="changedSlotIds">The kept slots whose salt, parameters or hint change.</param>
-    /// <param name="weakSlotIds">The kept slots that stay below the writer minimum.</param>
     /// <param name="reId">Whether the new epoch re-IDs the vault.</param>
     internal ProtectionPlan(
         IReadOnlyList<KeptSlotPlan> keptSlots,
         IReadOnlyList<PassphraseSlotSpec> addedSlots,
         IReadOnlyList<Id16> removedSlotIds,
         IReadOnlyList<Id16> changedSlotIds,
-        IReadOnlyList<Id16> weakSlotIds,
         bool reId)
     {
         KeptSlots = keptSlots;
         AddedSlots = addedSlots;
         RemovedSlotIds = removedSlotIds;
         ChangedSlotIds = changedSlotIds;
-        WeakSlotIds = weakSlotIds;
         ReId = reId;
     }
 
@@ -312,8 +308,8 @@ internal sealed class ProtectionPlan : IDisposable
     public IReadOnlyList<Id16> RemovedSlotIds { get; }
 
     /// <summary>
-    /// Gets the kept slots whose salt, parameters or hint change (a new passphrase always gets a new salt), in the order of
-    /// <see cref="ProtectionChange.Keep"/>. A label-only change is not a slot change: the label is in the epoch recipients.
+    /// Gets the kept slots whose salt, parameters or hint change (a new passphrase always gets a new salt, and a slot below the
+    /// writer minimum is always raised), in the order of <see cref="ProtectionChange.Keep"/>. A label-only change is not a slot change: the label is in the epoch recipients.
     /// </summary>
     public IReadOnlyList<Id16> ChangedSlotIds { get; }
 
@@ -322,13 +318,6 @@ internal sealed class ProtectionPlan : IDisposable
     /// and <see cref="ProtectionChange.TreatPassphraseChangeAsRemoval"/> is set.
     /// </summary>
     public bool ReId { get; }
-
-    /// <summary>
-    /// Gets the kept slots whose parameters stay below the writer minimum, so the app can warn that they are weak and offer an
-    /// upgrade. Raising a slot needs its passphrase; this request takes every kept slot's passphrase and raises every weak
-    /// kept slot, so the list is always empty today. It exists for kept slots whose passphrase is not entered.
-    /// </summary>
-    public IReadOnlyList<Id16> WeakSlotIds { get; }
 
     /// <inheritdoc/>
     public void Dispose()
