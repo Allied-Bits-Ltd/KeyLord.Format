@@ -848,6 +848,7 @@ Any change to the slot set is a ChangeProtection: adding or removing a recipient
    - Refuse while the core contains slot types this app does not understand, unless the user explicitly removes those slots.
    - Every passphrase slot that is to remain must have its passphrase entered now. A passphrase slot whose passphrase is not entered is **removed**, and the UI says so. S, KEKs and passphrases MUST NOT be persisted to make this easier.
    - **Each re-entered passphrase is verified** by unwrapping its current slot, which costs one Argon2 run per kept slot. A typo is reported instead of silently changing the passphrase. A kept slot keeps its `SlotId`, and keeps its salt unless the passphrase or the parameters change.
+   - **Weak parameters** (inside the reader bounds but below the writer minimum, O9). A slot whose passphrase changes is a newly written credential: its parameters are raised to the caller's new parameters, or else to the defaults (m = 262,144 KiB, t = 3, p = 1), never kept below the minimum. A kept slot whose passphrase doesn't change is also raised to the defaults, with a new salt, whenever its passphrase is available at this ChangeProtection (one more Argon2 run). Otherwise it keeps its parameters, because raising them needs the passphrase: ChangeProtection never fails or blocks because of them, and the app warns that the slot is weak and offers to upgrade it, as it does whenever it finds one.
    - The operator does not need to know other people's passphrases. A slot whose owner is absent is removed, and the owner is re-added later by any member, with the owner typing the new passphrase themselves.
    - Other recipients come from the verified epoch-recipients object (Kind 8). If any is missing, ChangeProtection is blocked. A recipient whose keys are all ineligible (expired or revoked) is listed for removal or refresh, and does not block.
    - New X.509 recipients are checked when added: validity period, `keyEncipherment` or `keyAgreement` key usage, RSA ≥ 3,072 bits or an EC key on P-384 or P-521 (P-256 certificates are refused), and a warning near expiry.
@@ -1732,3 +1733,9 @@ These settle questions the text left open while planning the implementation. Non
 |---|---|---|
 | Re-ID walk | Refs found by type in walked containers only; a container whose direct children don't parse structurally is left unchanged as a whole; value faults aren't structural; refs not 16 bytes long are left unchanged | §9.4a |
 | Deleted-set entries | At most one per `ObjectId`; on conflict the greatest (`DeletedAt`, `FinalChangeId`) wins in merges, salvage and rebuilds; "adds entries" includes a replaced entry | §8.4 |
+
+### 2026-12-10: weak Argon2 parameters at ChangeProtection
+
+| Topic | Change | Section |
+|---|---|---|
+| Weak passphrase slots | A changed passphrase never keeps parameters below the writer minimum; a kept slot is raised when its passphrase is available, otherwise kept with a warning and an upgrade offer; never blocks | §9.4 |
