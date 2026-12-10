@@ -118,7 +118,7 @@ public class TlvReaderTests
 
     [Fact]
     public void ReadString_C3A9_IsEAcute()
-        => Assert.Equal("é", TlvValues.ReadString(Convert.FromHexString("C3A9")));
+        => Assert.Equal("\u00e9", TlvValues.ReadString(Convert.FromHexString("C3A9")));
 
     [Fact]
     public void ReadScalars_DecodeLittleEndian()

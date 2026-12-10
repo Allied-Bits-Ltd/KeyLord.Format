@@ -8,7 +8,7 @@ using System.Text;
 /// <summary>Computes the core digest of a key block.</summary>
 public static class CoreDigest
 {
-    /// <summary>Computes SHA-256(<c>"KLCORE4"</c> ‖ u8(4) ‖ vault_id ‖ the encoded Core element).</summary>
+    /// <summary>Computes SHA-256(<c>"KLCORE4"</c> || u8(4) || vault_id || the encoded Core element).</summary>
     /// <param name="vaultId">The vault identifier.</param>
     /// <param name="encodedCoreElement">The complete Core element, including its seven-byte header, exactly as stored.</param>
     /// <returns>The 32-byte digest.</returns>

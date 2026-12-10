@@ -14,13 +14,13 @@ public sealed record KdfParameters(long MemoryKiB, long Iterations, long Paralle
     /// <summary>Gets the weakest parameters a writer may use: m = 65,536 KiB, t = 3, p = 1.</summary>
     public static KdfParameters WriterMinimum { get; } = new(65_536, 3, 1);
 
-    /// <summary>Gets a value indicating whether a reader may use these parameters: m 19,456–2,097,152 KiB, t 2–10, p 1–4.</summary>
+    /// <summary>Gets a value indicating whether a reader may use these parameters: m 19,456-2,097,152 KiB, t 2-10, p 1-4.</summary>
     public bool IsWithinReaderBounds =>
         MemoryKiB is >= 19_456 and <= 2_097_152
         && Iterations is >= 2 and <= 10
         && Parallelism is >= 1 and <= 4;
 
-    /// <summary>Gets a value indicating whether a writer may use these parameters: within the reader bounds, with m ≥ 65,536 KiB and t ≥ 3.</summary>
+    /// <summary>Gets a value indicating whether a writer may use these parameters: within the reader bounds, with m >= 65,536 KiB and t >= 3.</summary>
     public bool IsAllowedForWriters =>
         IsWithinReaderBounds
         && MemoryKiB >= WriterMinimum.MemoryKiB

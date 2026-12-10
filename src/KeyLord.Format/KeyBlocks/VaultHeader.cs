@@ -6,7 +6,7 @@ using System.Buffers.Binary;
 
 /// <summary>The fixed 32-byte header at the start of a vault file.</summary>
 /// <param name="FormatMinor">The <c>format_minor</c>; any value is accepted on read, and writers emit 0.</param>
-/// <param name="Flags">The flags. Bits 0–7 are informational; bits 8–15 are critical.</param>
+/// <param name="Flags">The flags. Bits 0-7 are informational; bits 8-15 are critical.</param>
 /// <param name="VaultId">The vault identifier.</param>
 /// <param name="KeyBlockLength">The length of the key block in bytes.</param>
 public sealed record VaultHeader(byte FormatMinor, ushort Flags, Id16 VaultId, uint KeyBlockLength)

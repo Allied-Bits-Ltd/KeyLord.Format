@@ -48,7 +48,7 @@ dotnet test --solution KeyLord.Format.slnx
 | `src/KeyLord.Format/` | The library |
 | `tests/KeyLord.Format.Tests/` | Tests (xUnit v3) |
 | `tests/KeyLord.Format.VectorGenerator/` | The console program that writes and checks the test vectors |
-| `testvectors/` | Published test vectors (specification §16) and their README |
+| `testvectors/` | Published test vectors (specification section 16) and their README |
 | `docs/spec/` | The format and card catalog specifications |
 
 ## License

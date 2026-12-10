@@ -234,7 +234,7 @@ public class TlvDecoderTests
             [
                 TlvElement.OfInt64(0x0001, -5),
                 TlvElement.OfBool(0x0002, true),
-                TlvElement.OfString(0x0003, "héllo"),
+                TlvElement.OfString(0x0003, "h\u00e9llo"),
                 TlvElement.OfId(0x0004, TlvType.ObjectRef, id),
                 TlvElement.OfTimestamp(0x0005, new VaultTimestamp(42)),
                 TlvElement.OfBytes(0x0006, new byte[] { 1, 2, 3 }),
@@ -243,7 +243,7 @@ public class TlvDecoderTests
         Assert.Null(container.Raw);
         Assert.Equal(-5, container.Single(0x0001)!.AsInt64());
         Assert.True(container.Single(0x0002)!.AsBool());
-        Assert.Equal("héllo", container.Single(0x0003)!.AsString());
+        Assert.Equal("h\u00e9llo", container.Single(0x0003)!.AsString());
         Assert.Equal(id, container.Single(0x0004)!.AsId());
         Assert.Equal(42, container.Single(0x0005)!.AsTimestamp().UnixMilliseconds);
         Assert.Equal(new byte[] { 1, 2, 3 }, container.Single(0x0006)!.AsBytes().ToArray());

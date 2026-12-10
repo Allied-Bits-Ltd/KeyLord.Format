@@ -139,6 +139,6 @@ public class PrimitivesTests
         using var builder = new ByteBuilder();
         builder.AppendAscii("KLCORE4");
         Assert.Equal(7, builder.Length);
-        Assert.Throws<EncoderFallbackException>(() => builder.AppendAscii("café"));
+        Assert.Throws<EncoderFallbackException>(() => builder.AppendAscii("caf\u00e9"));
     }
 }
