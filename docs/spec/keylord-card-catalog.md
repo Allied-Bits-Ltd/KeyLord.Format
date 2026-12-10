@@ -38,7 +38,7 @@ These rules are what keep vaults from different app versions compatible. A unit 
 **Safe to change**
 - **R5.** These may be added at any time: new fields on a card (shown empty on existing records), new cards, new choice options, and new validators.
 - **R6.** Restrictions may be loosened at any time. Tightening one only affects later edits, because stored values are never validated on load (format spec §8.1).
-- **R7.** Captions, hints, field order, icons and grouping may change freely.
+- **R7.** Captions, hints, field order, icons and grouping may change freely, and so may a card field's `flags` (§4.3): they change only how the app presents and acts on a value, never what is stored.
 
 **Secrecy**
 - **R9.** `secret` and `history` belong to the **field ID** in the registry (§5.2), not to a card, so a field is equally protected on every card. They may change only from `false` to `true`, never back. A secret field is never `searchable`. **For a `Group` field**, the registry's `secret` flag is derived ("has secret parts") and does not govern search: search and masking are decided per part, by the parts' own `secret` flags (§4.1).
@@ -80,6 +80,7 @@ These rules are what keep vaults from different app versions compatible. A unit 
           "generator": false,              // offer the password generator
           "searchable": true,
           "role": "url",                   // optional autofill role, for future integrations
+          "flags": ["important", "canCopy"], // §4.3; optional, default none
           "hintKey": null,
           "restrictions": { }              // §4.2
         }
@@ -150,30 +151,51 @@ Restrictions are checked **only when the user edits**. They are never checked wh
 
 A value that fails a restriction is still kept. The editor shows a warning and asks for confirmation before saving, except for `required`, which blocks saving a *new* record.
 
+### 4.3 Field flags
+
+`flags` is an optional list of flag names on a card's field entry. A flag describes how the app treats that field **on that card**; the same field ID may carry different flags on different cards. Flags are part of the built-in catalog only: nothing about them is stored in a vault, so they need no change to the file format.
+
+| Flag | Meaning |
+|---|---|
+| `important` | The field is one of the card's main fields. The app shows it prominently, for example first in the record view and in list previews or tooltips. How it is emphasised is up to the UI. |
+| `canCopy` | A **Copy to Clipboard** operation is defined for a value of this field. The copied text is given below. Secret fields are copied with clipboard auto-clear (§6). |
+
+**What `canCopy` copies.**
+- Text formats (`text`, `multiline`, `url`, `email`, `phone`, `hostname`, `decimal`): the stored value.
+- `integer`, `date`, `month_year`, `datetime`: the value as displayed in the current locale.
+- `totp`: the current code, never the key URI.
+- `ssh_key`: the one-line OpenSSH public key (derived from `private_key` where possible, otherwise the stored `public_key`), never the private key.
+- `x509_certificate`: the certificate as PEM, never the private key.
+- For a repeatable field, the operation is offered per value.
+
+`canCopy` is not allowed on `boolean`, `choice`, `blob` and `pkcs12`, which have no defined clipboard text. Exporting a private key or a file is a separate action defined by the format (§4.1), not a copy.
+
+The list holds each flag at most once. An unknown flag name is a schema error (§7, test 1); since the catalog is built into the app, an app never meets a catalog with flags it doesn't know.
+
 ## 5. Initial catalog (catalogVersion 1)
 
 ### 5.1 Cards
 
-Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, **Q** = required.
+Flags: **S** = secret, **H** = history, **G** = generator, **R** = repeatable, **Q** = required, **I** = `important`, **C** = `canCopy` (§4.3).
 
 | Card ID | Name | Fields (field ID: format, flags) |
 |---|---|---|
-| `kl.classic` | Classic record (for records converted from `.ek6`) | `location`: text · `location2`: text · `username`: text · `account`: text · `password`: text S H G |
-| `kl.login` | Website or app login | `url`: url R · `username`: text · `email`: email · `password`: text S H G · `totp`: totp S |
-| `kl.payment_card` | Payment card | `holder_name`: text · `card_number`: text S (validator `luhn`, pattern digits and spaces) · `card_expiry`: month_year · `cvv`: text S (pattern `^[0-9]{3,4}$`) · `pin`: text S H (validator `digits`) · `issuer`: text · `support_phone`: phone |
-| `kl.bank_account` | Bank account | `bank_name`: text · `holder_name`: text · `iban`: text (validator `iban`) · `bic`: text (validator `bic`) · `account_number`: text · `routing_number`: text · `url`: url R · `username`: text · `password`: text S H G |
-| `kl.identity` | Identity document | `document_type`: choice (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text · `document_number`: text · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date · `birth_date`: date · `nationality`: text |
-| `kl.wifi` | Wi-Fi network | `ssid`: text Q · `password`: text S H G · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
-| `kl.server` | Server or remote access | `hostname`: hostname R · `port`: integer (1–65535) · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text · `password`: text S H G · `ssh_key`: ssh_key S H R (`maxCount` 4) · `key_text`: multiline S H |
-| `kl.email_account` | Email account | `email`: email · `username`: text · `password`: text S H G · `incoming_server`: hostname · `incoming_port`: integer (1–65535) · `outgoing_server`: hostname · `outgoing_port`: integer (1–65535) |
-| `kl.license` | Software license | `product`: text · `license_key`: multiline S · `licensed_to`: text · `email`: email · `purchase_date`: date · `order_number`: text |
+| `kl.classic` | Classic record (for records converted from `.ek6`) | `location`: text C · `location2`: text C · `username`: text I C · `account`: text C · `password`: text S H G I C |
+| `kl.login` | Website or app login | `url`: url R I C · `username`: text I C · `email`: email C · `password`: text S H G I C · `totp`: totp S I C |
+| `kl.payment_card` | Payment card | `holder_name`: text C · `card_number`: text S I C (validator `luhn`, pattern digits and spaces) · `card_expiry`: month_year I C · `cvv`: text S C (pattern `^[0-9]{3,4}$`) · `pin`: text S H C (validator `digits`) · `issuer`: text · `support_phone`: phone C |
+| `kl.bank_account` | Bank account | `bank_name`: text I · `holder_name`: text C · `iban`: text I C (validator `iban`) · `bic`: text C (validator `bic`) · `account_number`: text I C · `routing_number`: text C · `url`: url R C · `username`: text C · `password`: text S H G C |
+| `kl.identity` | Identity document | `document_type`: choice I (`passport`, `national_id`, `driving_licence`, `residence_permit`, `other`) · `full_name`: text I C · `document_number`: text I C · `issuing_authority`: text · `issue_date`: date · `expiry_date`: date I · `birth_date`: date · `nationality`: text |
+| `kl.wifi` | Wi-Fi network | `ssid`: text Q I C · `password`: text S H G I C · `security`: choice (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `enterprise`) |
+| `kl.server` | Server or remote access | `hostname`: hostname R I C · `port`: integer (1–65535) C · `protocol`: choice (`ssh`, `sftp`, `ftp`, `rdp`, `vnc`, `http`, `other`) · `username`: text I C · `password`: text S H G I C · `ssh_key`: ssh_key S H R C (`maxCount` 4) · `key_text`: multiline S H C |
+| `kl.email_account` | Email account | `email`: email I C · `username`: text C · `password`: text S H G I C · `incoming_server`: hostname C · `incoming_port`: integer (1–65535) C · `outgoing_server`: hostname C · `outgoing_port`: integer (1–65535) C |
+| `kl.license` | Software license | `product`: text I · `license_key`: multiline S I C · `licensed_to`: text C · `email`: email C · `purchase_date`: date · `order_number`: text C |
 | `kl.note` | Secure note | none (the record's Notes is the content) |
-| `kl.crypto_wallet` | Crypto wallet | `wallet_type`: text · `address`: text R · `seed_phrase`: multiline S · `password`: text S H G · `pin`: text S H (validator `digits`) · `derivation_path`: text |
-| `kl.api_key` | API key or token | `service`: text · `url`: url R · `key_id`: text · `api_secret`: multiline S H · `expiry_date`: date · `scopes`: multiline |
-| `kl.membership` | Membership or loyalty | `program`: text · `member_number`: text · `holder_name`: text · `pin`: text S H (validator `digits`) · `expiry_date`: date · `support_phone`: phone · `url`: url R |
-| `kl.ssh_key` | SSH key | `ssh_key`: ssh_key S H Q · `hostname`: hostname R · `username`: text · `key_text`: multiline S H |
-| `kl.certificate` | Certificate | `certificate`: x509_certificate S H · `pkcs12`: pkcs12 S H · `expiry_date`: date · `key_text`: multiline S H |
-| `kl.database` | Database | `db_type`: choice (`postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `mongodb`, `redis`, `other`) · `hostname`: hostname · `port`: integer (1–65535) · `database_name`: text · `username`: text · `password`: text S H G · `connection_string`: multiline S |
+| `kl.crypto_wallet` | Crypto wallet | `wallet_type`: text I · `address`: text R I C · `seed_phrase`: multiline S C · `password`: text S H G C · `pin`: text S H C (validator `digits`) · `derivation_path`: text C |
+| `kl.api_key` | API key or token | `service`: text I · `url`: url R C · `key_id`: text I C · `api_secret`: multiline S H I C · `expiry_date`: date I · `scopes`: multiline |
+| `kl.membership` | Membership or loyalty | `program`: text I · `member_number`: text I C · `holder_name`: text C · `pin`: text S H C (validator `digits`) · `expiry_date`: date · `support_phone`: phone C · `url`: url R C |
+| `kl.ssh_key` | SSH key | `ssh_key`: ssh_key S H Q I C · `hostname`: hostname R I C · `username`: text C · `key_text`: multiline S H C |
+| `kl.certificate` | Certificate | `certificate`: x509_certificate S H I C · `pkcs12`: pkcs12 S H · `expiry_date`: date I · `key_text`: multiline S H C |
+| `kl.database` | Database | `db_type`: choice I (`postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `mongodb`, `redis`, `other`) · `hostname`: hostname I C · `port`: integer (1–65535) C · `database_name`: text C · `username`: text C · `password`: text S H G I C · `connection_string`: multiline S C |
 
 ### 5.2 Field registry
 
@@ -265,7 +287,7 @@ These rules are restated from format spec §8.1 so that this document stands on 
 
 ## 7. Tests the catalog must pass
 
-1. Schema validity. Every format and validator name is known. Every field's format matches the storage kind in the field registry.
+1. Schema validity. Every format, validator and flag name is known; no field lists a flag twice; `canCopy` appears only on formats that define clipboard text (§4.3). Every field's format matches the storage kind in the field registry.
 2. **Compatibility against the previous release.** A golden copy of every released catalog is checked in. The test fails if:
    - any released card or field ID is missing;
    - a field's storage kind changed;
@@ -345,3 +367,9 @@ Catalog version 1 is still unreleased, so it stays version 1.
 | Topic | Change | Section |
 |---|---|---|
 | `private_key` | Removed from `kl.server` and the registry: server keys go to `ssh_key`, or to `key_text` if they don't decode, so every key value has history and the changed-key marker. Catalog version 1 is still unreleased. | §5.1, §5.2 |
+
+### 2026-12-10: field flags
+
+| Topic | Change | Section |
+|---|---|---|
+| Field flags | Optional `flags` on a card's field entry: `important` (shown prominently) and `canCopy` (a Copy to Clipboard operation is defined, with the copied text fixed per format). Catalog only, nothing stored in vaults; flags may change freely between catalog versions. Assigned in catalog version 1, which is still unreleased | §3 R7, §4, §4.3, §5.1, §7 |
