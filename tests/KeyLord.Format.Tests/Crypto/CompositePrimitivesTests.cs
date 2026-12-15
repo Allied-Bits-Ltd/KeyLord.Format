@@ -20,6 +20,13 @@ public class CompositePrimitivesTests
     private const string P384OrderHex =
         "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973";
 
+    // The coordinates of the P-384 base point G, from the same sources.
+    private const string P384GeneratorXHex =
+        "AA87CA22BE8B05378EB1C71EF320AD746E1D3B628BA79B9859F741E082542A385502F25DBF55296C3A545E3872760AB7";
+
+    private const string P384GeneratorYHex =
+        "3617DE4A96262C6F5D9E98BF9292DC29F8F41DBD289A147CE9DA3113B5F0B8C00A60B1CE1D7E819D7A431D7C90EA0E5F";
+
     private static readonly Id16 VaultId = Id16.Parse("11111111-2222-4333-8444-555555555555");
     private static readonly byte[] Vdk = TestBytes.Seq(100, 32);
     private static readonly byte[] Message = Encoding.ASCII.GetBytes("composite epoch signature test message");
@@ -158,11 +165,21 @@ public class CompositePrimitivesTests
         var d = EcdsaP384.ScalarFromSeed(new byte[64]);
         Assert.Equal(BigInteger.One, d);
 
-        using var platform = ECDsa.Create(ECCurve.NamedCurves.nistP384);
-        var g = platform.ExportExplicitParameters(false).Curve.G;
-        var expected = new byte[] { 0x04 }.Concat(g.X!).Concat(g.Y!).ToArray();
-        Assert.Equal(expected, EcdsaP384.PublicPoint(d));
+        // The generator as published in SEC 2 (version 2), section 2.5.1, and FIPS 186-5. The platform is not asked to export it:
+        // macOS cannot export explicit curve parameters (PlatformNotSupportedException), only named curves.
+        var expected = TestBytes.Hex("04" + P384GeneratorXHex + P384GeneratorYHex);
+        var point = EcdsaP384.PublicPoint(d);
+        Assert.Equal(expected, point);
         Assert.Equal(EcdsaP384.PointLength, expected.Length);
+
+        // The platform's own generator must agree: a signature made with d = 1 only verifies under a public point equal to
+        // 1*G if the platform's G is the point we computed.
+        using var platform = ECDsa.Create(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP384,
+            Q = new ECPoint { X = point[1..49], Y = point[49..97] },
+        });
+        Assert.True(platform.VerifyData(Message, EcdsaP384.Sign(d, Message), HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
     }
 
     [Fact]
@@ -188,8 +205,17 @@ public class CompositePrimitivesTests
     {
         var n = new BigInteger(P384OrderHex, 16);
         Assert.Equal(n, NistNamedCurves.GetByName("P-384").N);
-        using var platform = ECDsa.Create(ECCurve.NamedCurves.nistP384);
-        Assert.Equal(Convert.FromHexString(P384OrderHex), platform.ExportExplicitParameters(false).Curve.Order);
+
+        // The platform cannot be asked for the order (macOS does not export explicit curve parameters), so check it by use:
+        // a signature made with the largest scalar, n - 1, verifies on the platform only if both sides agree on n.
+        var d = n.Subtract(BigInteger.One);
+        var point = EcdsaP384.PublicPoint(d);
+        using var platform = ECDsa.Create(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP384,
+            Q = new ECPoint { X = point[1..49], Y = point[49..97] },
+        });
+        Assert.True(platform.VerifyData(Message, EcdsaP384.Sign(d, Message), HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
     }
 
     [Fact]
