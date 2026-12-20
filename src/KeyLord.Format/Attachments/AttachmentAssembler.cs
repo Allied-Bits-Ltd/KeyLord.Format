@@ -6,7 +6,9 @@ using System.Security.Cryptography;
 using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
 
-/// <summary>Reassembles an attachment into a file, handing over nothing until the content is verified.</summary>
+/// <summary>
+/// Reassembles an attachment into a file, handing over nothing until the content is verified, or into a caller-supplied stream.
+/// </summary>
 internal static class AttachmentAssembler
 {
     /// <summary>
@@ -32,14 +34,10 @@ internal static class AttachmentAssembler
         ArgumentException.ThrowIfNullOrEmpty(destinationPath);
         ArgumentNullException.ThrowIfNull(random);
 
-        if (attachment.Size is < 0 or > FormatLimits.MaxAttachmentSize)
+        var shape = CheckShape(attachment);
+        if (shape != AttachmentExtractStatus.Ok)
         {
-            return AttachmentExtractStatus.SizeMismatch;
-        }
-
-        if (attachment.Chunks.Count != AttachmentChunkReader.ChunkCount(attachment.Size))
-        {
-            return AttachmentExtractStatus.ChunkCountMismatch;
+            return shape;
         }
 
         var destination = Path.GetFullPath(destinationPath);
@@ -51,20 +49,13 @@ internal static class AttachmentAssembler
         var written = false;
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                status = WriteChunks(attachmentId, attachment, chunk, output, hash);
+                status = CopyVerified(attachmentId, attachment, chunk, output);
                 if (status == AttachmentExtractStatus.Ok)
                 {
                     output.Flush(flushToDisk: true);
                 }
-            }
-
-            if (status == AttachmentExtractStatus.Ok
-                && !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), attachment.Sha256.Span))
-            {
-                status = AttachmentExtractStatus.HashMismatch;
             }
 
             if (status == AttachmentExtractStatus.Ok)
@@ -84,11 +75,72 @@ internal static class AttachmentAssembler
         return status;
     }
 
+    /// <summary>
+    /// Writes the attachment content to a caller-supplied stream as the chunks are read, and checks it. Nothing else is written
+    /// anywhere: no temporary file is created.
+    /// </summary>
+    /// <param name="attachmentId">The object identifier of the attachment.</param>
+    /// <param name="attachment">The attachment body.</param>
+    /// <param name="chunk">Looks a chunk up by its object identifier; null when it is not available.</param>
+    /// <param name="destination">The writable stream that receives the content.</param>
+    /// <returns>
+    /// The outcome. Unless it is <see cref="AttachmentExtractStatus.Ok"/>, the stream may already hold part or all of the content,
+    /// which is unverified and must be discarded by the caller.
+    /// </returns>
+    /// <exception cref="ArgumentException">The stream cannot be written.</exception>
+    public static AttachmentExtractStatus Extract(
+        Id16 attachmentId,
+        AttachmentBody attachment,
+        Func<Id16, (ObjectInfo Info, ChunkBody Body)?> chunk,
+        Stream destination)
+    {
+        ArgumentNullException.ThrowIfNull(attachment);
+        ArgumentNullException.ThrowIfNull(chunk);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("The stream cannot be written.", nameof(destination));
+        }
+
+        var shape = CheckShape(attachment);
+        return shape != AttachmentExtractStatus.Ok ? shape : CopyVerified(attachmentId, attachment, chunk, destination);
+    }
+
+    private static AttachmentExtractStatus CheckShape(AttachmentBody attachment)
+    {
+        if (attachment.Size is < 0 or > FormatLimits.MaxAttachmentSize)
+        {
+            return AttachmentExtractStatus.SizeMismatch;
+        }
+
+        return attachment.Chunks.Count != AttachmentChunkReader.ChunkCount(attachment.Size)
+            ? AttachmentExtractStatus.ChunkCountMismatch
+            : AttachmentExtractStatus.Ok;
+    }
+
+    /// <summary>Writes the chunks in order, then checks the SHA-256 of what was written against the attachment.</summary>
+    private static AttachmentExtractStatus CopyVerified(
+        Id16 attachmentId,
+        AttachmentBody attachment,
+        Func<Id16, (ObjectInfo Info, ChunkBody Body)?> chunk,
+        Stream output)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var status = WriteChunks(attachmentId, attachment, chunk, output, hash);
+        if (status == AttachmentExtractStatus.Ok
+            && !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), attachment.Sha256.Span))
+        {
+            status = AttachmentExtractStatus.HashMismatch;
+        }
+
+        return status;
+    }
+
     private static AttachmentExtractStatus WriteChunks(
         Id16 attachmentId,
         AttachmentBody attachment,
         Func<Id16, (ObjectInfo Info, ChunkBody Body)?> chunk,
-        FileStream output,
+        Stream output,
         IncrementalHash hash)
     {
         long total = 0;

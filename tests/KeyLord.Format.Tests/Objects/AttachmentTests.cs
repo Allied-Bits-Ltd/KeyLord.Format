@@ -97,6 +97,9 @@ public sealed class AttachmentTests : IDisposable
     private static AttachmentExtractStatus Extract(AttachmentBody attachment, Dictionary<Id16, (ObjectInfo Info, ChunkBody Body)> chunks, string destination) =>
         AttachmentAssembler.Extract(AttachmentId, attachment, Lookup(chunks), destination, new DeterministicRandom("tmp"));
 
+    private static AttachmentExtractStatus ExtractToStream(AttachmentBody attachment, Dictionary<Id16, (ObjectInfo Info, ChunkBody Body)> chunks, Stream destination) =>
+        AttachmentAssembler.Extract(AttachmentId, attachment, Lookup(chunks), destination);
+
     private string Destination() => Path.Combine(_folder, "out.bin");
 
     private void AssertNoFileNoTemp() => Assert.Empty(Directory.GetFileSystemEntries(_folder));
@@ -308,6 +311,74 @@ public sealed class AttachmentTests : IDisposable
         Assert.Equal(new[] { destination }, Directory.GetFileSystemEntries(_folder));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(1_047_552)]
+    [InlineData(1_047_553)]
+    [InlineData(2_621_440)]
+    public void ExtractToStream_RoundTrips_AndCreatesNoFile(int size)
+    {
+        var content = Content(size);
+        var (attachment, chunks) = Build(content);
+
+        using var output = new WriteOnlyStream();
+        Assert.Equal(AttachmentExtractStatus.Ok, ExtractToStream(attachment, chunks, output));
+        Assert.Equal(content, output.Written.ToArray());
+        AssertNoFileNoTemp();
+    }
+
+    [Fact]
+    public void ExtractToStream_HashMismatch_ReportsIt_AfterWritingUnverifiedContent()
+    {
+        var content = Content(1_047_553);
+        var (attachment, chunks) = Build(content);
+        var wrong = new AttachmentBody(attachment.Name, attachment.Size, new byte[32], attachment.Chunks, null, Stamp);
+
+        using var output = new MemoryStream();
+        Assert.Equal(AttachmentExtractStatus.HashMismatch, ExtractToStream(wrong, chunks, output));
+        Assert.Equal(content, output.ToArray());
+        AssertNoFileNoTemp();
+    }
+
+    [Fact]
+    public void ExtractToStream_SizeMismatch()
+    {
+        var (attachment, chunks) = Build(Content(1_047_600));
+        var wrong = new AttachmentBody(attachment.Name, attachment.Size - 1, attachment.Sha256, attachment.Chunks, null, Stamp);
+        Assert.Equal(AttachmentExtractStatus.SizeMismatch, ExtractToStream(wrong, chunks, new MemoryStream()));
+        var negative = new AttachmentBody(attachment.Name, -1, attachment.Sha256, attachment.Chunks, null, Stamp);
+        Assert.Equal(AttachmentExtractStatus.SizeMismatch, ExtractToStream(negative, chunks, new MemoryStream()));
+    }
+
+    [Fact]
+    public void ExtractToStream_ChunkChecks()
+    {
+        var (attachment, chunks) = Build(Content(1_047_553));
+        var swapped = new AttachmentBody(attachment.Name, attachment.Size, attachment.Sha256, [attachment.Chunks[1], attachment.Chunks[0]], null, Stamp);
+        Assert.Equal(AttachmentExtractStatus.ChunkIndexMismatch, ExtractToStream(swapped, chunks, new MemoryStream()));
+
+        var shorter = new AttachmentBody(attachment.Name, attachment.Size, attachment.Sha256, [attachment.Chunks[0]], null, Stamp);
+        Assert.Equal(AttachmentExtractStatus.ChunkCountMismatch, ExtractToStream(shorter, chunks, new MemoryStream()));
+
+        var first = attachment.Chunks[0];
+        var foreign = new Dictionary<Id16, (ObjectInfo Info, ChunkBody Body)>(chunks) { [first] = (ChunkInfo(ChunkId(99)), chunks[first].Body) };
+        Assert.Equal(AttachmentExtractStatus.ChunkParentMismatch, ExtractToStream(attachment, foreign, new MemoryStream()));
+
+        chunks.Remove(attachment.Chunks[1]);
+        Assert.Equal(AttachmentExtractStatus.MissingChunk, ExtractToStream(attachment, chunks, new MemoryStream()));
+        AssertNoFileNoTemp();
+    }
+
+    [Fact]
+    public void ExtractToStream_UnwritableOrNullStream_Throws()
+    {
+        var (attachment, chunks) = Build(Content(10));
+        using var readOnly = new MemoryStream(new byte[4], writable: false);
+        Assert.Throws<ArgumentException>(() => ExtractToStream(attachment, chunks, readOnly));
+        Assert.Throws<ArgumentNullException>(() => ExtractToStream(attachment, chunks, null!));
+    }
+
     [Fact]
     public void AttachmentAndChunkBodies_ImplementIObjectBody_WithKinds3And7()
     {
@@ -337,6 +408,50 @@ public sealed class AttachmentTests : IDisposable
         var count = reader.ReadChunks().Count();
         Assert.Equal(257, count);
         Assert.Equal(FormatLimits.MaxAttachmentSize, reader.Size);
+    }
+
+    /// <summary>A forward-only, write-only stream: the extraction must not seek, read back or rely on a file.</summary>
+    private sealed class WriteOnlyStream : Stream
+    {
+        public MemoryStream Written { get; } = new();
+
+        public override bool CanRead => false;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => Written.Write(buffer, offset, count);
+
+        public override void Write(ReadOnlySpan<byte> buffer) => Written.Write(buffer);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Written.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class ZeroStream : Stream

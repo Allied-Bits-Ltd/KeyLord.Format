@@ -43,6 +43,7 @@ public class UnlockedVaultTests
         Assert.Throws<ObjectDisposedException>(() => vault.Find(recordId));
         Assert.Throws<ObjectDisposedException>(() => vault.BeginChanges());
         Assert.Throws<ObjectDisposedException>(() => vault.ExtractAttachment(recordId, "unused"));
+        Assert.Throws<ObjectDisposedException>(() => vault.ExtractAttachment(recordId, new MemoryStream()));
         Assert.Throws<ObjectDisposedException>(() => vault.Save(changes, TestVaults.Writer(), new MemoryStream()));
         Assert.Throws<ObjectDisposedException>(() => vault.SaveToFile(changes, TestVaults.Writer(), "unused"));
     }

@@ -475,6 +475,39 @@ public sealed class UnlockedVault : IDisposable
     /// <exception cref="ArgumentException">The identifier is not that of a decoded attachment.</exception>
     /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
     public AttachmentExtractStatus ExtractAttachment(Id16 attachmentId, string destinationPath)
+        => ExtractAttachmentCore(attachmentId, (attachment, chunk) => AttachmentAssembler.Extract(attachmentId, attachment, chunk, destinationPath, Context.Random));
+
+    /// <summary>
+    /// Writes the content of an attachment to a caller-supplied stream, without creating any file. The chunks are unsealed again
+    /// and each one is written to <paramref name="destination"/> as soon as it is unsealed; the chunk order, the chunk parents, the
+    /// attachment's size and its SHA-256 are checked as for <see cref="ExtractAttachment(Id16, string)"/>, so the full check is
+    /// known only when the method returns.
+    /// </summary>
+    /// <remarks>
+    /// A stream cannot be un-written: unless the result is <see cref="AttachmentExtractStatus.Ok"/>, <paramref name="destination"/>
+    /// may already hold part or all of the content, which is unverified, and the caller must discard it. The stream is neither
+    /// flushed nor disposed; its position is left after the last byte written. To keep the content off the disk, pass a stream
+    /// that holds it in memory, and clear that memory once done.
+    /// </remarks>
+    /// <param name="attachmentId">The identifier of a decoded attachment.</param>
+    /// <param name="destination">The writable stream that receives the content.</param>
+    /// <returns>The outcome; the content written to <paramref name="destination"/> is verified only when it is <see cref="AttachmentExtractStatus.Ok"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="destination"/> is null.</exception>
+    /// <exception cref="ArgumentException">The identifier is not that of a decoded attachment, or the stream cannot be written.</exception>
+    /// <exception cref="ObjectDisposedException">The vault has been disposed.</exception>
+    public AttachmentExtractStatus ExtractAttachment(Id16 attachmentId, Stream destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return ExtractAttachmentCore(attachmentId, (attachment, chunk) => AttachmentAssembler.Extract(attachmentId, attachment, chunk, destination));
+    }
+
+    /// <summary>
+    /// Finds the attachment and runs an extraction over it with a chunk lookup that unseals each chunk again and wipes the
+    /// previous chunk's content as the next one is loaded, and the last one when the extraction ends.
+    /// </summary>
+    private AttachmentExtractStatus ExtractAttachmentCore(
+        Id16 attachmentId,
+        Func<AttachmentBody, Func<Id16, (ObjectInfo Info, ChunkBody Body)?>, AttachmentExtractStatus> extract)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (Find(attachmentId) is not { Body: AttachmentBody attachment })
@@ -485,8 +518,7 @@ public sealed class UnlockedVault : IDisposable
         ReadOnlyMemory<byte> previous = default;
         try
         {
-            return AttachmentAssembler.Extract(
-                attachmentId,
+            return extract(
                 attachment,
                 id =>
                 {
@@ -494,9 +526,7 @@ public sealed class UnlockedVault : IDisposable
                     var chunk = LoadChunk(id);
                     previous = chunk?.Body.Data ?? default;
                     return chunk;
-                },
-                destinationPath,
-                Context.Random);
+                });
         }
         finally
         {
