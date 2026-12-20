@@ -7,7 +7,7 @@ using KeyLord.Format.Objects;
 using KeyLord.Format.Objects.Bodies;
 
 /// <summary>
-/// Reassembles an attachment into a file, handing over nothing until the content is verified, or into a caller-supplied stream.
+/// Reassembles an attachment into a file or a caller-supplied stream. Neither receives anything that has not been verified.
 /// </summary>
 internal static class AttachmentAssembler
 {
@@ -76,16 +76,17 @@ internal static class AttachmentAssembler
     }
 
     /// <summary>
-    /// Writes the attachment content to a caller-supplied stream as the chunks are read, and checks it. Nothing else is written
-    /// anywhere: no temporary file is created.
+    /// Writes the attachment content to a caller-supplied stream in two passes. The first pass reads every chunk and checks the
+    /// chunk order and parents, the size and the SHA-256 without writing anything; only when it succeeds does the second pass
+    /// read the chunks again and write them to the stream. Nothing else is written anywhere: no temporary file is created.
     /// </summary>
     /// <param name="attachmentId">The object identifier of the attachment.</param>
     /// <param name="attachment">The attachment body.</param>
     /// <param name="chunk">Looks a chunk up by its object identifier; null when it is not available.</param>
     /// <param name="destination">The writable stream that receives the content.</param>
     /// <returns>
-    /// The outcome. Unless it is <see cref="AttachmentExtractStatus.Ok"/>, the stream may already hold part or all of the content,
-    /// which is unverified and must be discarded by the caller.
+    /// The outcome. When the first pass fails, nothing has been written to the stream. The second pass only fails if the chunk
+    /// lookup returns different content the second time; the stream may then hold part of the content.
     /// </returns>
     /// <exception cref="ArgumentException">The stream cannot be written.</exception>
     public static AttachmentExtractStatus Extract(
@@ -102,8 +103,13 @@ internal static class AttachmentAssembler
             throw new ArgumentException("The stream cannot be written.", nameof(destination));
         }
 
-        var shape = CheckShape(attachment);
-        return shape != AttachmentExtractStatus.Ok ? shape : CopyVerified(attachmentId, attachment, chunk, destination);
+        var status = CheckShape(attachment);
+        if (status == AttachmentExtractStatus.Ok)
+        {
+            status = CopyVerified(attachmentId, attachment, chunk, Stream.Null);
+        }
+
+        return status == AttachmentExtractStatus.Ok ? CopyVerified(attachmentId, attachment, chunk, destination) : status;
     }
 
     private static AttachmentExtractStatus CheckShape(AttachmentBody attachment)
